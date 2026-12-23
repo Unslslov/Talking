@@ -3,19 +3,23 @@ mod acp;
 mod agent;
 mod audio;
 mod direct;
+mod draw;
 mod hand;
 mod health;
 mod keeper;
+mod lang;
 mod models;
 mod overlay;
 mod pc;
 mod phone;
 mod policy;
 mod process;
+mod series;
 mod skin;
 mod sources;
 mod watch;
 use anyhow::{bail, ensure, Context, Result};
+use lang::tr;
 use serde_json::{json, Value as V};
 use std::{
     collections::VecDeque,
@@ -39,7 +43,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"wake":"Дипсик","halt":"Стоп, Дипсик","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -68,6 +72,7 @@ fn validate(mut v: V) -> Result<V> {
         matches!(s(&v, "theme"), "auto" | "light" | "dark"),
         "Неизвестное оформление"
     );
+    ensure!(lang::KNOWN.contains(&s(&v, "language")), "Неизвестный язык");
     ensure!(
         matches!(s(&v, "connection"), "auto" | "direct" | "harness"),
         "Неизвестный способ подключения"
@@ -178,6 +183,7 @@ struct Runtime {
     stop: Flag,
     listen_stop: Flag,
     finish: AtomicBool,
+    board: Mutex<overlay::Board>,
 }
 impl Runtime {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -189,7 +195,7 @@ impl Runtime {
             .emit_to("main", "talking", json!({"kind":kind,"data":data}));
     }
     fn note(&self, msg: impl ToString) {
-        self.emit("log", json!(msg.to_string()))
+        self.emit("log", json!(tr(&msg.to_string())))
     }
     fn status(&self) -> V {
         let (key, straight) = (direct::ready(), self.straight());
@@ -295,7 +301,14 @@ impl Runtime {
         }
         self.emit(
             "ask",
-            json!({"key":key,"message":message,"choices":choices,"title":title}),
+            json!({
+                "key": key,
+                "message": tr(message),
+                "title": tr(title),
+                // The answer comes back in the original words.
+                "choices": choices,
+                "labels": choices.as_ref().map(|c| c.iter().map(|v| tr(v)).collect::<Vec<_>>()),
+            }),
         );
         let reply = wait(&rx, &self.stop, limit.map(Duration::from_secs));
         keeper::REST.store(false, SeqCst);
@@ -355,10 +368,17 @@ impl Runtime {
     }
     /// Facts for questions about Talking. Without them the model guesses.
     fn myself(&self) -> String {
+        let text = self.facts();
+        if s(&self.lock().options, "language") == "ru" {
+            return text;
+        }
+        text.replace("«Своя мышь»", "«Own mouse»")
+    }
+    fn facts(&self) -> String {
         let d = self.lock();
         let own = d.options["background"] == true;
         format!(
-            " Факты о тебе для ответов на вопросы о себе: ты Talking, приложение для Windows. {} {} Ты также умеешь работать с сайтами в фоновых вкладках Chrome, показывать подсказки поверх экрана, принимать уточнения во время задачи и менять вид своей мыши. Не утверждай о себе того, чего нет в фактах, и не обещай изменить поведение: оно меняется в настройках. ",
+            " Факты о тебе для ответов на вопросы о себе: ты Talking, приложение для Windows. {} {} Ты также умеешь работать с сайтами в фоновых вкладках Chrome, показывать подсказки поверх экрана, принимать уточнения во время задачи и менять вид своей мыши. Не утверждай о себе того, чего нет в фактах, и не обещай изменить поведение: оно меняется в настройках. Язык интерфейса выбирается там же, поле language: en или ru. ",
             if own {
                 "Настройка «Своя мышь» включена: у тебя отдельная виртуальная мышь и ввод, мышь и фокус пользователя ты не трогаешь, а если программа сама выходит вперёд, Talking сразу возвращает фокус. На экране она отмечена подписью Talking."
             } else {
@@ -450,6 +470,11 @@ impl Runtime {
             (1..=2000).contains(&text.chars().count()),
             "Введите от 1 до 2000 символов"
         );
+        if self.drawn() && draw::wipe(text) {
+            self.clear_marks();
+            self.note("Рисунок убран");
+            return Ok(());
+        }
         {
             let mut d = self.lock();
             ensure!(d.busy, "Задача уже завершена");
@@ -457,7 +482,7 @@ impl Runtime {
             d.notes.push(text.into());
         }
         self.resume();
-        self.emit("task", json!(format!("Уточнение · {text}")));
+        self.emit("task", json!(tr(&format!("Уточнение · {text}"))));
         Ok(())
     }
     /// Starts Harness ahead of the first command. The task waits for it if needed.
@@ -519,6 +544,7 @@ impl Runtime {
         if d.options["model"] != values["model"] {
             Self::reset(&mut d)
         }
+        lang::set(&values);
         d.options = values.clone();
         d.skin = false;
         d.ignore = Instant::now();
@@ -542,6 +568,18 @@ impl Runtime {
             (1..=8000).contains(&text.chars().count()),
             "Введите от 1 до 8000 символов"
         );
+        if self.drawn() && draw::wipe(&text) {
+            self.clear_marks();
+            self.note("Рисунок убран");
+            let key = id();
+            let mut d = self.lock();
+            if d.jobs.len() >= 20 {
+                d.jobs.pop_front();
+            }
+            let done = json!({"state":"done","text":tr("Рисунок убран")});
+            d.jobs.push_back((key.clone(), done));
+            return Ok(json!({"task_id":key}));
+        }
         let mut d = self.lock();
         ensure!(
             !d.busy && d.ask.is_none() && d.mic != "record",
@@ -576,6 +614,7 @@ impl Runtime {
                 Ok(v) => ("done", v),
                 Err(e) => ("error", format!("{e:#}")),
             };
+            let msg = tr(&msg);
             let mut d = rt.lock();
             d.busy = false;
             d.notes.clear();
@@ -649,7 +688,7 @@ impl Runtime {
                 }
                 let next = validate(next)?;
                 if old == next {
-                    return Ok(json!({"applied":false,"reason":"Значения уже установлены"}));
+                    return Ok(json!({"applied":false,"reason":tr("Значения уже установлены")}));
                 }
                 let diff = next
                     .as_object()
@@ -779,7 +818,7 @@ async fn command(
         return Ok(V::Null);
     }
     if op == "clearMarks" {
-        rt.clear_marks();
+        rt.rest_hints();
         return Ok(V::Null);
     }
     if op == "open" {
@@ -791,12 +830,20 @@ async fn command(
         }
         return Ok(V::Null);
     }
-    if window.label() != "main" && op != "reply" {
-        return Err("Недоступно".into());
+    if op == "link" {
+        return pc::browse(s(&args, "url"))
+            .map(|_| V::Null)
+            .map_err(|e| tr(&format!("{e:#}")));
     }
-    tauri::async_runtime::spawn_blocking(move || rt.ui(&op, &args).map_err(|e| format!("{e:#}")))
-        .await
-        .map_err(|e| e.to_string())?
+    if window.label() != "main" && op != "reply" {
+        return Err(tr("Недоступно"));
+    }
+    tauri::async_runtime::spawn_blocking(move || match rt.ui(&op, &args) {
+        Ok(V::String(v)) => Ok(json!(tr(&v))),
+        r => r.map_err(|e| tr(&format!("{e:#}"))),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 fn main() {
     if let Some(h) = std::env::args()
@@ -827,6 +874,7 @@ fn main() {
             } else {
                 defaults()
             };
+            lang::set(&options);
             let rt = Arc::new(Runtime {
                 app: app.handle().clone(),
                 state: Mutex::new(State {
@@ -856,12 +904,14 @@ fn main() {
                 stop: Flag::default(),
                 listen_stop: Flag::default(),
                 finish: AtomicBool::new(false),
+                board: Mutex::default(),
             });
             app.manage(rt.clone());
             pc::emergency(rt.clone());
             pc::prepare();
             let ep = talking::serve("mcp", move |q| {
                 rt.tool(s(&q, "name"), &q["arguments"], false)
+                    .map_err(|e| anyhow::anyhow!(tr(&format!("{e:#}"))))
             })?;
             app.manage(Mutex::new(Some(ep)));
             // Pages call the backend as soon as they load, so the state comes first.

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -7,173 +7,173 @@
   </head>
   <body>
     <header class="top" data-tauri-drag-region>
-      <button id="reset" title="Новая сессия" aria-label="Новая сессия">
-        <i data-lucide="square-pen"></i><span>Новая сессия</span>
+      <button id="reset" title="New session" aria-label="New session">
+        <i data-lucide="square-pen"></i><span>New session</span>
       </button>
-      <nav aria-label="Рабочая среда">
+      <nav aria-label="Environment">
         <button data-mode="computer" class="selected">
-          <i data-lucide="monitor"></i>Мой компьютер
+          <i data-lucide="monitor"></i>My Computer
         </button>
         <button data-mode="window">
-          <i data-lucide="panels-top-left"></i>Окно
+          <i data-lucide="panels-top-left"></i>Window
         </button>
         <button data-mode="ubuntu"><i data-lucide="box"></i>Ubuntu</button>
       </nav>
       <div class="tools" data-tauri-drag-region>
-        <button id="journal" title="Журнал" aria-label="Журнал">
+        <button id="journal" title="Journal" aria-label="Journal">
           <i data-lucide="list"></i>
         </button>
-        <button id="integrations" title="Подключения" aria-label="Подключения">
+        <button id="integrations" title="Connections" aria-label="Connections">
           <i data-lucide="plug"></i>
         </button>
-        <button id="settings" title="Настройки" aria-label="Настройки">
+        <button id="settings" title="Settings" aria-label="Settings">
           <i data-lucide="settings"></i>
         </button>
         <div class="frame-controls">
-          <button id="minWin" aria-label="Свернуть" title="Свернуть">
+          <button id="minWin" aria-label="Minimize" title="Minimize">
             <i data-lucide="minus"></i>
           </button>
-          <button id="maxWin" aria-label="Развернуть" title="Развернуть">
+          <button id="maxWin" aria-label="Maximize" title="Maximize">
             <i data-lucide="square"></i><i data-lucide="copy"></i>
           </button>
-          <button id="closeWin" aria-label="Закрыть" title="Закрыть">
+          <button id="closeWin" aria-label="Close" title="Close">
             <i data-lucide="x"></i>
           </button>
         </div>
       </div>
     </header>
     <main>
-      <h1 id="area" class="sr">Мой компьютер</h1>
+      <h1 id="area" class="sr">My Computer</h1>
       <div class="hero">
         <div id="orb" aria-hidden="true"></div>
         <canvas id="stage" aria-hidden="true"></canvas>
         <canvas id="vapor" aria-hidden="true"></canvas>
-        <div id="status" role="status">Чем займёмся?</div>
-        <p id="subtitle">Windows и личный Chrome · Автовыбор</p>
+        <div id="status" role="status">What shall we do?</div>
+        <p id="subtitle">Windows and your Chrome · Automatic</p>
       </div>
       <div id="targetBox" hidden>
-        <select id="target" aria-label="Выбери окно"></select
-        ><button id="refresh" title="Обновить список">
+        <select id="target" aria-label="Select a window"></select
+        ><button id="refresh" title="Refresh the list">
           <i data-lucide="refresh-cw"></i>
         </button>
       </div>
       <section class="composer">
         <textarea
-          aria-label="Текст команды"
-          placeholder="Напиши команду или нажми F8 для диктовки…"
+          aria-label="Command text"
+          placeholder="Type a command or press F8 to dictate…"
           maxlength="8000"
           id="input"
         ></textarea>
         <div class="actions">
-          <button id="model" title="Выбрать модель">
+          <button id="model" title="Choose a model">
             <i id="modelIcon"></i><span></span
             ><i data-lucide="chevron-down"></i>
           </button>
           <div class="spacer"></div>
-          <button
-            id="record"
-            aria-label="Диктовать (F8)"
-            title="Диктовать (F8)"
-          >
+          <button id="record" aria-label="Dictate (F8)" title="Dictate (F8)">
             <i data-lucide="mic"></i><i data-lucide="square"></i>
           </button>
           <button id="stop" disabled hidden>
-            <i data-lucide="x"></i>Отменить запись</button
+            <i data-lucide="x"></i>Cancel recording</button
           ><button class="primary" id="send">
-            <span id="sendLabel">Выполнить</span> <kbd>Ctrl ↵</kbd>
+            <span id="sendLabel">Run</span> <kbd>Ctrl ↵</kbd>
           </button>
         </div>
       </section>
       <div class="chips">
         <label class="toggle"
           ><input id="voice" type="checkbox" /><span
-            >Слушать «<span id="word">Дипсик</span>»</span
+            >Listen for “<span id="word">DeepSeek</span>”</span
           ></label
         ><button
           type="button"
           id="editWake"
-          title="Изменить слово обращения и фразу остановки"
-          aria-label="Изменить слово обращения и фразу остановки"
+          title="Change the wake word and the stop phrase"
+          aria-label="Change the wake word and the stop phrase"
         >
           <i data-lucide="pencil"></i></button
         ><button id="micSetup">
           <i data-lucide="sliders-horizontal"></i
-          ><span id="micLabel">Микрофон ПК</span></button
+          ><span id="micLabel">PC microphone</span></button
         ><label class="toggle"
           ><input id="auto" type="checkbox" /><span
-            >Без подтверждений</span
+            >No confirmations</span
           ></label
         >
       </div>
       <small id="warning" hidden
-        >Действия выполняются сами. Перед оплатой, отправкой и удалением будет
-        пауза, если она включена в настройках.</small
+        >Actions run on their own. Talking pauses before paying, sending and
+        deleting if this is on in Settings.</small
       >
-      <button id="latest" hidden title="Открыть журнал">
+      <button id="latest" hidden title="Open the journal">
         <b></b><span></span>
       </button>
-      <div class="hint">Остановить: Esc дважды или Ctrl + Alt + F12</div>
+      <div class="hint">Stop: press Esc twice or Ctrl + Alt + F12</div>
     </main>
-    <aside id="drawer" aria-label="Журнал" inert>
+    <aside id="drawer" aria-label="Journal" inert>
       <div class="row heading">
-        <h3>Журнал</h3>
+        <h3>Journal</h3>
         <span class="spacer"></span
-        ><button hidden id="preview">Экран Ubuntu</button
-        ><button title="Очистить журнал" id="clear">
+        ><button hidden id="preview">Ubuntu screen</button
+        ><button title="Clear the journal" id="clear">
           <i data-lucide="trash-2"></i></button
-        ><button title="Закрыть журнал" id="closeJournal">
+        ><button title="Close the journal" id="closeJournal">
           <i data-lucide="x"></i>
         </button>
       </div>
       <section id="log" role="log" aria-live="polite"></section>
       <footer>
-        <span id="session">Новая сессия</span>
+        <span id="session">New session</span>
         <div class="spacer"></div>
-        <span id="context">Контекст 0%</span
+        <span id="context">Context 0%</span
         ><progress max="100" value="0"></progress>
       </footer>
     </aside>
-    <div id="dock" role="toolbar" aria-label="Управление агентом" hidden>
-      <i class="pulse"></i><span id="dockText">Работаю</span>
-      <button id="hold" title="Приостановить и дать новое указание">
+    <div id="dock" role="toolbar" aria-label="Agent controls" hidden>
+      <i class="pulse"></i><span id="dockText">Working</span>
+      <button id="hold" title="Pause and give a new instruction">
         <i data-lucide="pause"></i><i data-lucide="play"></i
-        ><span id="holdLabel">Пауза</span>
+        ><span id="holdLabel">Pause</span>
       </button>
-      <button id="dockStop" title="Остановить задачу">
-        <i data-lucide="square"></i>Стоп
+      <button id="dockStop" title="Stop the task">
+        <i data-lucide="square"></i>Stop
       </button>
     </div>
     <dialog id="panel">
       <div class="row">
         <h2 id="panelTitle"></h2>
-        <button class="close" title="Закрыть"><i data-lucide="x"></i></button>
+        <button class="close" title="Close"><i data-lucide="x"></i></button>
       </div>
       <form id="options" hidden>
         <input name="model" type="hidden" />
         <label
-          >Слово обращения<input name="wake" maxlength="36" required /></label
-        ><label
-          >Фраза остановки<input name="halt" maxlength="36" required
-        /></label>
+          >Language · Язык<select name="language">
+            <option value="en">English</option>
+            <option value="ru">Русский</option>
+          </select></label
+        >
+        <label>Wake word<input name="wake" maxlength="36" required /></label
+        ><label>Stop phrase<input name="halt" maxlength="36" required /></label>
         <input name="theme" type="hidden" />
+
         <label
-          >Связь с моделью<select name="connection">
-            <option value="auto">Автоматически</option>
-            <option value="direct">Напрямую, без WSL</option>
-            <option value="harness">Через Harness в WSL</option>
+          >Model connection<select name="connection">
+            <option value="auto">Automatic</option>
+            <option value="direct">Direct, without WSL</option>
+            <option value="harness">Through Harness in WSL</option>
           </select></label
         >
         <div class="row">
           <label
-            >Мышь Talking<select name="cursor" id="cursorKind">
-              <option value="system">Как в Windows</option>
-              <option value="talking">Курсор Talking</option>
-              <option value="file">Свой файл</option>
-              <option value="off">Не показывать</option>
+            >Talking pointer<select name="cursor" id="cursorKind">
+              <option value="system">Same as Windows</option>
+              <option value="talking">Talking cursor</option>
+              <option value="file">Your own file</option>
+              <option value="off">Hidden</option>
             </select></label
           >
-          <div id="cursorView" aria-label="Вид курсора"></div>
-          <button type="button" id="cursorPick">Выбрать файл</button>
+          <div id="cursorView" aria-label="Cursor preview"></div>
+          <button type="button" id="cursorPick">Choose a file</button>
           <input
             id="cursorFile"
             type="file"
@@ -182,154 +182,155 @@
           />
         </div>
         <div id="limits"></div>
-        <button class="primary">Сохранить</button>
+        <button class="primary">Save</button>
       </form>
       <form id="phrases" hidden>
-        <label
-          >Слово обращения<input
-            id="wakeInput"
-            maxlength="36"
-            required /></label
+        <label>Wake word<input id="wakeInput" maxlength="36" required /></label
         ><label
-          >Фраза остановки<input id="haltInput" maxlength="36" required
+          >Stop phrase<input id="haltInput" maxlength="36" required
         /></label>
         <small
-          >Пиши так, как произносишь. Лучше работают слова из двух и более
-          слогов, которые не звучат в обычном разговоре.</small
+          >Write it the way you say it. Speech is recognized in Russian. Words
+          of two or more syllables that do not come up in ordinary talk work
+          best.</small
         >
-        <button class="primary">Сохранить</button>
+        <button class="primary">Save</button>
       </form>
       <div id="connections" hidden>
-        <h3>Модель без WSL</h3>
+        <h3>Model without WSL</h3>
         <p>
-          Сохрани ключ OpenCode, и Talking будет обращаться к модели напрямую.
-          Windows зашифрует его для твоей учётной записи.
+          Save an OpenCode key, and Talking will reach the model directly.
+          Windows encrypts it for your account.
         </p>
         <div class="row">
           <input
             id="apiKey"
             type="password"
             autocomplete="off"
-            placeholder="Ключ OpenCode"
-            aria-label="Ключ OpenCode"
-          /><button id="saveKey">Сохранить</button
-          ><button id="dropKey">Удалить</button>
+            placeholder="OpenCode key"
+            aria-label="OpenCode key"
+          /><button id="saveKey">Save</button
+          ><button id="dropKey">Remove</button>
         </div>
         <hr />
-        <h3>Компоненты</h3>
-        <p>Обязательна только связь с моделью. Остальное ставь, если нужно.</p>
-        <div id="health"></div>
-        <button id="check">Проверить компоненты</button>
-        <hr />
-        <h3>Личный Chrome</h3>
+        <h3>Components</h3>
         <p>
-          Загрузи распакованное расширение в chrome://extensions из этой папки.
+          Only a connection to a model is required. Install the rest if you need
+          it.
+        </p>
+        <div id="health"></div>
+        <button id="check">Check components</button>
+        <hr />
+        <h3>Your Chrome</h3>
+        <p>
+          Load the unpacked extension in chrome://extensions from this folder.
         </p>
         <code id="ext"></code>
         <p>
-          Регистрация заменит обработчик Talking для текущего пользователя
-          Windows. Затем перезагрузи расширение.
+          Registering replaces the Talking handler for the current Windows user.
+          Then reload the extension.
         </p>
         <div class="row">
-          <button id="register">Зарегистрировать</button
-          ><button id="ping">Проверить</button>
+          <button id="register">Register</button
+          ><button id="ping">Check</button>
         </div>
         <hr />
         <h3>Talking MCP</h3>
         <p>
-          Добавь этот блок в конфигурацию своего клиента. Для подключения
-          запусти Talking.
+          Add this block to your client's configuration. Talking must be running
+          to connect.
         </p>
         <div class="row">
           <select id="format">
             <option>Windows</option>
             <option>WSL</option>
             <option>Codex</option></select
-          ><button id="copy">Копировать</button>
+          ><button id="copy">Copy</button>
         </div>
         <pre id="config"></pre>
       </div>
       <div id="sources" hidden>
         <label
-          >Источник звука<select id="type">
-            <option value="pc">Микрофон ПК</option>
-            <option value="wifi">Телефон по Wi-Fi</option>
-            <option value="adb">Android через ADB</option>
+          >Sound source<select id="type">
+            <option value="pc">PC microphone</option>
+            <option value="wifi">Phone over Wi-Fi</option>
+            <option value="adb">Android over ADB</option>
           </select></label
         >
         <div id="wifi" hidden>
           <p>
-            Телефон и компьютер должны быть в одной сети. Выбери адрес ПК и
-            включи прослушивание. Введи полученный код в Talking Mic.
+            The phone and the computer must be on the same network. Select the
+            PC address and start listening. Enter the code you get in Talking
+            Mic.
           </p>
           <select id="address"></select
           ><button id="download">
-            <i data-lucide="qr-code"></i>Установить Talking Mic
+            <i data-lucide="qr-code"></i>Install Talking Mic
           </button>
           <div id="qr" hidden>
             <canvas></canvas
             ><small
-              >Ссылка на APK доступна в этой сети до 5 минут, пока открыто
-              окно.</small
+              >The APK link works on this network for up to 5 minutes while this
+              window is open.</small
             >
           </div>
         </div>
         <div id="adb" hidden>
           <label
-            >Адрес и порт телефона<input
+            >Phone address and port<input
               id="host"
               placeholder="192.168.1.25:39501" /></label
           ><label
-            >Код сопряжения<input
+            >Pairing code<input
               id="code"
               type="password"
               maxlength="6"
               autocomplete="off"
           /></label>
           <div class="row">
-            <button id="pair">Создать пару</button
-            ><button id="connect">Подключить</button>
+            <button id="pair">Create pair</button
+            ><button id="connect">Connect</button>
           </div>
-          <p>Выбери подключённое устройство</p>
+          <p>Select a connected device</p>
           <div class="row">
             <select id="device"></select
-            ><button id="devices">Обновить</button>
+            ><button id="devices">Refresh</button>
           </div>
         </div>
-        <button id="use" class="primary">Выбрать</button>
+        <button id="use" class="primary">Select</button>
       </div>
       <div id="viewer" hidden>
-        <img alt="Рабочий стол Ubuntu" />
+        <img alt="Ubuntu desktop" />
         <pre id="saved"></pre>
-        <button id="saveFile">Сохранить Result.txt</button>
+        <button id="saveFile">Save Result.txt</button>
       </div>
       <div id="pinBox" hidden>
         <p>
-          Введи адрес и одноразовый PIN в приложении Talking Mic. Никому не
-          передавай этот код.
+          Enter the address and the one-time PIN in the Talking Mic app. Do not
+          share this code with anyone.
         </p>
         <h3 id="ip"></h3>
         <strong id="digits"></strong
-        ><button class="close">Отменить подключение</button>
+        ><button class="close">Cancel connection</button>
       </div>
       <div id="message" role="status"></div>
     </dialog>
     <dialog id="models">
       <div class="row">
-        <h2>Модель</h2>
-        <button class="close" title="Закрыть"><i data-lucide="x"></i></button>
+        <h2>Model</h2>
+        <button class="close" title="Close"><i data-lucide="x"></i></button>
       </div>
       <div
         id="wheel"
         tabindex="0"
         role="listbox"
-        aria-label="Модели. Листай колёсиком или стрелками"
+        aria-label="Models. Scroll with the wheel or arrow keys"
       ></div>
       <div class="row">
-        <button id="coinImage">Своё изображение</button
-        ><button id="coinReset" hidden>Вернуть обычное</button>
+        <button id="coinImage">Your own image</button
+        ><button id="coinReset" hidden>Restore the default</button>
         <div class="spacer"></div>
-        <button class="primary" id="coinUse">Выбрать</button>
+        <button class="primary" id="coinUse">Select</button>
       </div>
       <input
         id="coinFile"
@@ -343,10 +344,10 @@
       <h2></h2>
       <pre></pre>
       <div id="choices"></div>
-      <input id="answer" placeholder="Напиши свой вариант" />
+      <input id="answer" placeholder="Type your own option" />
       <div class="row">
-        <button id="deny">Отменить</button
-        ><button class="primary" id="allow">Разрешить</button>
+        <button id="deny">Cancel</button
+        ><button class="primary" id="allow">Allow</button>
       </div>
     </dialog>
     <script type="module" src="/ui/main.ts"></script>

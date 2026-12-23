@@ -23,7 +23,7 @@ use windows::{
 fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }
-fn title(h: HWND) -> String {
+pub fn title(h: HWND) -> String {
     let mut b = [0; 1024];
     let len = unsafe { GetWindowTextW(h, &mut b) };
     String::from_utf16_lossy(&b[..len as usize])
@@ -358,6 +358,32 @@ pub fn quick(rt: &Runtime, task: &str, options: &V) -> Result<Option<String>> {
         format!("Открыл «{title}».")
     }))
 }
+/// Opens a link from an answer in the user's browser. An answer may repeat text
+/// of a web page, so only a plain https address is accepted.
+pub fn browse(url: &str) -> Result<()> {
+    ensure!(link(url), "Ссылка недоступна.");
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(url),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    ensure!(r.0 as usize > 32, "Ошибка запуска");
+    Ok(())
+}
+fn link(url: &str) -> bool {
+    url.len() <= 2000
+        && url.strip_prefix("https://").is_some_and(|v| {
+            v.starts_with(|c: char| c.is_alphanumeric())
+                && !v
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '<' | '>'))
+        })
+}
 /// Launches a program and returns as soon as its window appears.
 fn start(rt: &Runtime, name: &str, path: &str, bg: bool) -> Result<Vec<Target>> {
     rt.approve(&format!("Запустить программу?\n{name}\n{path}"))?;
@@ -682,6 +708,45 @@ pub struct Computer {
     secrets: Vec<RECT>,
     borrowed: bool,
     linked: Option<bool>,
+    views: Views,
+}
+/// Browser windows that were opened only to look at. They stay so until the
+/// task ends, however the model selects them later.
+#[derive(Default)]
+struct Views(HashSet<isize>);
+impl Views {
+    fn add(&mut self, window: isize) {
+        self.0.insert(window);
+    }
+    fn check(&self, window: Option<isize>, op: &str) -> Result<()> {
+        // These steps do not touch the current window.
+        let free = matches!(
+            op,
+            "inspect" | "screenshot" | "show" | "select" | "search" | "launch"
+        );
+        ensure!(
+            free || !window.is_some_and(|h| self.0.contains(&h)),
+            "Окно открыто только для просмотра. Доступны inspect, screenshot и show"
+        );
+        Ok(())
+    }
+}
+fn browser(h: HWND) -> bool {
+    class(h) == "Chrome_WidgetWin_1"
+        && process_name(pid(h))
+            .unwrap_or_default()
+            .eq_ignore_ascii_case("chrome")
+}
+/// A series of steps in progress.
+pub struct Run {
+    known: HashSet<isize>,
+    before: Option<watch::Sign>,
+    since: Instant,
+    pub fault: Option<String>,
+    halted: bool,
+    /// Something was entered in the background and should have changed the screen.
+    quiet: bool,
+    pub done: usize,
 }
 /// Where a step is aimed, in pixels of the screen.
 enum Aim {
@@ -714,6 +779,7 @@ impl Computer {
             secrets: vec![],
             borrowed: false,
             linked: None,
+            views: Views::default(),
         })
     }
     fn spot(&self, h: HWND, a: &V, x: &str, y: &str) -> Result<POINT> {
@@ -986,66 +1052,97 @@ impl Computer {
         }
     }
     /// Runs prepared steps back to back and looks at the window once at the end.
-    pub fn step(&mut self, rt: &Runtime, acts: &[V]) -> Result<V> {
-        let mut fault = None;
-        let mut halted = false;
-        let mut done = 0;
-        let known: HashSet<isize> = if acts.len() > 1 {
-            windows()?.iter().map(|t| t.h).collect()
-        } else {
-            HashSet::new()
-        };
-        let before = self.eyes.as_ref().and_then(|e| e.sign());
-        let since = Instant::now();
+    pub fn step(&mut self, rt: &Core, acts: &[V]) -> Result<V> {
+        let mut run = self.begin(acts.len() > 1)?;
         for a in acts {
-            check(&rt.stop)?;
-            if rt.called() {
-                halted = true;
+            if !self.advance(rt, &mut run, a)? {
                 break;
             }
-            // A new dialog changes the meaning of the prepared steps.
-            if done > 0 {
-                let pid = self.current.as_ref().map(|t| t.pid);
-                if let Some(t) = windows()?
-                    .into_iter()
-                    .find(|t| Some(t.pid) == pid && !known.contains(&t.h))
-                {
-                    fault = Some(format!("Появилось окно «{}»", t.name));
-                    break;
-                }
-            }
-            // The user has moved the mouse between two direct steps and takes over.
-            if done > 0
-                && !self.bg
-                && (pointing(s(a, "action")) || matches!(s(a, "action"), "type" | "key" | "focus"))
-                && moved(self.cursor, cursor())
+        }
+        self.finish(rt, run)
+    }
+    /// Starts a series. Its steps may arrive one by one.
+    pub fn begin(&self, many: bool) -> Result<Run> {
+        Ok(Run {
+            known: if many {
+                windows()?.iter().map(|t| t.h).collect()
+            } else {
+                HashSet::new()
+            },
+            before: self.eyes.as_ref().and_then(|e| e.sign()),
+            since: Instant::now(),
+            fault: None,
+            halted: false,
+            quiet: false,
+            done: 0,
+        })
+    }
+    /// Carries out one step. Returns false if the series must not go on.
+    pub fn advance(&mut self, rt: &Core, run: &mut Run, a: &V) -> Result<bool> {
+        check(&rt.stop)?;
+        if rt.called() {
+            run.halted = true;
+            return Ok(false);
+        }
+        let op = s(a, "action");
+        // A new dialog changes the meaning of the prepared steps.
+        if run.done > 0 {
+            let pid = self.current.as_ref().map(|t| t.pid);
+            if let Some(t) = windows()?
+                .into_iter()
+                .find(|t| Some(t.pid) == pid && !run.known.contains(&t.h))
             {
-                bail!("Ты взял управление мышью. Остановился.")
-            }
-            match self.act(rt, a) {
-                Ok(()) => {
-                    done += 1;
-                    self.cursor = cursor()
-                }
-                // A stale element is reported to the model. A refusal, a stop and
-                // lost focus still end the task.
-                Err(e)
-                    if (self.bg
-                        || !pointing(s(a, "action"))
-                            && !matches!(s(a, "action"), "type" | "key" | "focus")
-                        || e.to_string() == "Нужен новый снимок")
-                        && !e.is::<Denied>()
-                        && !rt.stop.load(SeqCst) =>
-                {
-                    if e.to_string() == "Нужен новый снимок" {
-                        self.force = true
-                    }
-                    fault = Some(format!("{e:#}"));
-                    break;
-                }
-                Err(e) => return Err(e),
+                run.fault = Some(format!("Появилось окно «{}»", t.name));
+                return Ok(false);
             }
         }
+        let direct = pointing(op) || matches!(op, "type" | "key" | "focus");
+        // The user has moved the mouse between two direct steps and takes over.
+        if run.done > 0 && !self.bg && direct && moved(self.cursor, cursor()) {
+            bail!("Ты взял управление мышью. Остановился.")
+        }
+        // A page opened to point something out is never clicked or typed into.
+        if let Err(e) = self.views.check(self.current.as_ref().map(|t| t.h), op) {
+            run.fault = Some(e.to_string());
+            return Ok(false);
+        }
+        // The final look waits for a picture taken after the last step.
+        run.since = Instant::now();
+        match self.act(rt, a) {
+            Ok(()) => {
+                run.done += 1;
+                run.quiet |=
+                    self.bg && (pointing(op) && op != "hover" || matches!(op, "type" | "key"));
+                self.cursor = cursor();
+                Ok(true)
+            }
+            // A stale element is reported to the model. A refusal, a stop and
+            // lost focus still end the task.
+            Err(e)
+                if (self.bg || !direct || e.to_string() == "Нужен новый снимок")
+                    && !e.is::<Denied>()
+                    && !rt.stop.load(SeqCst) =>
+            {
+                if e.to_string() == "Нужен новый снимок" {
+                    self.force = true
+                }
+                run.fault = Some(format!("{e:#}"));
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
+    }
+    /// Looks at the window after the last step and tells what came of the series.
+    pub fn finish(&mut self, rt: &Runtime, run: Run) -> Result<V> {
+        let Run {
+            before,
+            since,
+            mut fault,
+            halted,
+            quiet,
+            done,
+            ..
+        } = run;
         let mut state = match self.observe(rt) {
             // The window closed or stopped answering. The others are still available.
             Err(e) if !self.single && !rt.stop.load(SeqCst) => {
@@ -1063,10 +1160,6 @@ impl Computer {
         {
             state["image_size"] = json!([shot.w, shot.h])
         }
-        let quiet = acts.iter().any(|a| {
-            let op = s(a, "action");
-            self.bg && (pointing(op) && op != "hover" || matches!(op, "type" | "key"))
-        });
         if quiet && fault.is_none() && !halted {
             if let (Some(a), Some(b)) = (before, self.eyes.as_ref().and_then(|e| e.sign())) {
                 if watch::diff(&a, &b) < 0.001 {
@@ -1076,55 +1169,48 @@ impl Computer {
         }
         if halted {
             state["note"] = json!(format!(
-                "Пользователь прервал серию. Выполнено шагов {done} из {}",
-                acts.len()
+                "Пользователь прервал серию. Выполнено шагов: {done}"
             ))
         }
         if let Some(e) = fault {
-            state["error"] = json!(format!("{e}. Выполнено шагов {done} из {}", acts.len()))
+            state["error"] = json!(format!("{e}. Выполнено шагов: {done}, остальные отброшены"))
         }
         Ok(state)
     }
-    fn show(&self, rt: &Runtime, a: &V) -> Result<()> {
+    fn show(&self, rt: &Core, a: &V) -> Result<()> {
         let h = self
             .current
             .as_ref()
             .context("Сначала выбери окно")?
             .valid()?;
         ensure!(!unsafe { IsIconic(h).as_bool() }, "Окно свёрнуто");
-        let mut marks = vec![];
-        for m in a["marks"].as_array().context("marks")?.iter().take(6) {
-            let label = s(m, "label").chars().take(120).collect::<String>();
-            let area = if m["id"].is_u64() {
-                area(&self.items.get(&choose(m)?).context("Устаревший ID")?.e)?
-            } else {
-                let shot = self.shot.as_ref().context("Нужен новый снимок")?;
-                let r = rect(h)?;
-                ensure!(r == shot.rect, "Окно переместилось");
-                let (x, y) = (
-                    m["x"].as_i64().context("x")? as i32,
-                    m["y"].as_i64().context("y")? as i32,
-                );
-                ensure!(
-                    (0..shot.w).contains(&x) && (0..shot.h).contains(&y),
-                    "Точка вне снимка"
-                );
-                let (x, y) = (
-                    r.left + x * (r.right - r.left) / shot.w,
-                    r.top + y * (r.bottom - r.top) / shot.h,
-                );
-                RECT {
-                    left: x - 18,
-                    top: y - 18,
-                    right: x + 18,
-                    bottom: y + 18,
-                }
-            };
-            marks.push((area, label))
-        }
-        rt.marks(&marks)
+        let shapes = draw::shapes(
+            a,
+            &draw::View {
+                item: &|v| area(&self.items.get(&choose(v)?).context("Устаревший ID")?.e),
+                shot: &|| {
+                    let shot = self
+                        .shot
+                        .as_ref()
+                        .filter(|x| x.window == h.0 as isize)
+                        .context("Нужен новый снимок")?;
+                    ensure!(rect(h)? == shot.rect, "Окно переместилось");
+                    // The page may have moved while the model was thinking.
+                    let now = self.eyes.as_ref().and_then(|e| e.sign());
+                    if let (Some(old), Some(now)) = (&self.sent, now) {
+                        ensure!(watch::diff(old, &now) < 0.6, "Нужен новый снимок")
+                    }
+                    Ok(draw::Shot {
+                        rect: shot.rect,
+                        w: shot.w,
+                        h: shot.h,
+                    })
+                },
+            },
+        )?;
+        rt.draw(h, &shapes, browser(h))
     }
-    fn act(&mut self, rt: &Runtime, a: &V) -> Result<()> {
+    fn act(&mut self, rt: &Core, a: &V) -> Result<()> {
         let op = s(a, "action");
         let text = s(a, "text");
         match op {
@@ -1137,21 +1223,27 @@ impl Computer {
                     .context("Устаревший номер окна")?
                     .clone();
                 t.valid()?;
+                let view = a["view"] == true && !self.single && browser(hwnd(t.h));
+                if view {
+                    self.views.add(t.h)
+                }
                 // In its own window Chrome takes the focus. Sites have a quiet way.
-                if self.bg
+                if !view
+                    && self.bg
                     && !self.single
-                    && class(hwnd(t.h)) == "Chrome_WidgetWin_1"
-                    && process_name(t.pid)
-                        .unwrap_or_default()
-                        .eq_ignore_ascii_case("chrome")
+                    && browser(hwnd(t.h))
                     && *self
                         .linked
                         .get_or_insert_with(|| chrome(json!({"action":"ping"})).is_ok())
                 {
-                    bail!("Окно Chrome в фоне не трогай. Для сайтов верни {{\"action\":\"switch\",\"text\":\"chrome\"}}")
+                    bail!("Окно Chrome в фоне не трогай. Для сайтов верни {{\"action\":\"switch\",\"text\":\"chrome\"}}. Чтобы только показать что-то на открытой странице, добавь в select \"view\":true")
                 }
                 if self.access.insert((t.h, t.pid)) {
-                    rt.approve(&format!("Открыть доступ до конца задачи?\n{}", t.name))?
+                    rt.approve(&if view {
+                        format!("Посмотреть окно без управления?\n{}", t.name)
+                    } else {
+                        format!("Открыть доступ до конца задачи?\n{}", t.name)
+                    })?
                 }
                 // A minimized window has no picture. It appears without taking the focus.
                 if self.bg && self.live && unsafe { IsIconic(hwnd(t.h)).as_bool() } {
@@ -1284,6 +1376,13 @@ impl Computer {
             }
         }
         state["controls"] = json!(rows);
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|t| self.views.check(Some(t.h), "click").is_err())
+        {
+            state["view"] = json!("только просмотр: inspect, screenshot, show")
+        }
         if !self.single {
             self.targets = windows()?;
             state["windows"] = json!(self
@@ -1325,6 +1424,39 @@ mod tests {
         ] {
             assert!(codes(bad).is_err(), "{bad}")
         }
+    }
+    #[test]
+    fn links() {
+        assert!(link("https://example.com/a?b=c#d") && link("https://пример.рф/"));
+        for bad in [
+            "http://example.com",
+            "https://",
+            "file:///c:/windows/system32/calc.exe",
+            "calc.exe",
+            "https:///x",
+            "https://a.com\" --flag",
+            "https://a.com b",
+            "javascript:alert(1)",
+        ] {
+            assert!(!link(bad), "{bad}")
+        }
+    }
+    #[test]
+    fn viewing_only() {
+        let mut views = Views::default();
+        views.add(5);
+        for op in [
+            "click", "fill", "type", "key", "focus", "point", "double", "right", "drag", "hover",
+            "scroll",
+        ] {
+            assert!(views.check(Some(5), op).is_err(), "{op}");
+            assert!(views.check(Some(6), op).is_ok(), "{op}");
+        }
+        // Selecting the window again as an ordinary one does not lift the ban.
+        for op in ["inspect", "screenshot", "show", "select"] {
+            assert!(views.check(Some(5), op).is_ok(), "{op}");
+        }
+        assert!(views.check(Some(5), "click").is_err());
     }
     #[test]
     fn simple_commands() {

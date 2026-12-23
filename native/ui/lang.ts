@@ -1,0 +1,221 @@
+// The interface is written in English. Russian comes from this table.
+const russian: Record<string, string> = {
+  "New session": "Новая сессия",
+  Environment: "Рабочая среда",
+  "My Computer": "Мой компьютер",
+  Window: "Окно",
+  Journal: "Журнал",
+  Connections: "Подключения",
+  Settings: "Настройки",
+  Minimize: "Свернуть",
+  Maximize: "Развернуть",
+  Restore: "Восстановить",
+  Close: "Закрыть",
+  "What shall we do?": "Чем займёмся?",
+  "Windows and your Chrome · Automatic": "Windows и личный Chrome · Автовыбор",
+  "Select a window": "Выбери окно",
+  "Refresh the list": "Обновить список",
+  "Command text": "Текст команды",
+  "Type a command or press F8 to dictate…":
+    "Напиши команду или нажми F8 для диктовки…",
+  "Choose a model": "Выбрать модель",
+  "Dictate (F8)": "Диктовать (F8)",
+  "Cancel recording": "Отменить запись",
+  Run: "Выполнить",
+  "Change the wake word and the stop phrase":
+    "Изменить слово обращения и фразу остановки",
+  "PC microphone": "Микрофон ПК",
+  "No confirmations": "Без подтверждений",
+  "Actions run on their own. Talking pauses before paying, sending and deleting if this is on in Settings.":
+    "Действия выполняются сами. Перед оплатой, отправкой и удалением будет пауза, если она включена в настройках.",
+  "Open the journal": "Открыть журнал",
+  "Stop: press Esc twice or Ctrl + Alt + F12":
+    "Остановить: Esc дважды или Ctrl + Alt + F12",
+  "Ubuntu screen": "Экран Ubuntu",
+  "Clear the journal": "Очистить журнал",
+  "Close the journal": "Закрыть журнал",
+  "Context 0%": "Контекст 0%",
+  "Agent controls": "Управление агентом",
+  Working: "Работаю",
+  "Pause and give a new instruction": "Приостановить и дать новое указание",
+  Pause: "Пауза",
+  "Stop the task": "Остановить задачу",
+  Stop: "Стоп",
+  "Wake word": "Слово обращения",
+  "Stop phrase": "Фраза остановки",
+  "Model connection": "Связь с моделью",
+  Automatic: "Автоматически",
+  "Direct, without WSL": "Напрямую, без WSL",
+  "Through Harness in WSL": "Через Harness в WSL",
+  "Talking pointer": "Мышь Talking",
+  "Same as Windows": "Как в Windows",
+  "Talking cursor": "Курсор Talking",
+  "Your own file": "Свой файл",
+  Hidden: "Не показывать",
+  "Cursor preview": "Вид курсора",
+  "Choose a file": "Выбрать файл",
+  Save: "Сохранить",
+  "Write it the way you say it. Speech is recognized in Russian. Words of two or more syllables that do not come up in ordinary talk work best.":
+    "Пиши так, как произносишь. Лучше работают слова из двух и более слогов, которые не звучат в обычном разговоре.",
+  "Model without WSL": "Модель без WSL",
+  "Save an OpenCode key, and Talking will reach the model directly. Windows encrypts it for your account.":
+    "Сохрани ключ OpenCode, и Talking будет обращаться к модели напрямую. Windows зашифрует его для твоей учётной записи.",
+  "OpenCode key": "Ключ OpenCode",
+  Remove: "Удалить",
+  Components: "Компоненты",
+  "Only a connection to a model is required. Install the rest if you need it.":
+    "Обязательна только связь с моделью. Остальное ставь, если нужно.",
+  "Check components": "Проверить компоненты",
+  "Your Chrome": "Личный Chrome",
+  "Load the unpacked extension in chrome://extensions from this folder.":
+    "Загрузи распакованное расширение в chrome://extensions из этой папки.",
+  "Registering replaces the Talking handler for the current Windows user. Then reload the extension.":
+    "Регистрация заменит обработчик Talking для текущего пользователя Windows. Затем перезагрузи расширение.",
+  Register: "Зарегистрировать",
+  Check: "Проверить",
+  "Add this block to your client's configuration. Talking must be running to connect.":
+    "Добавь этот блок в конфигурацию своего клиента. Для подключения запусти Talking.",
+  Copy: "Копировать",
+  "Sound source": "Источник звука",
+  "Phone over Wi-Fi": "Телефон по Wi-Fi",
+  "Android over ADB": "Android через ADB",
+  "The phone and the computer must be on the same network. Select the PC address and start listening. Enter the code you get in Talking Mic.":
+    "Телефон и компьютер должны быть в одной сети. Выбери адрес ПК и включи прослушивание. Введи полученный код в Talking Mic.",
+  "Install Talking Mic": "Установить Talking Mic",
+  "The APK link works on this network for up to 5 minutes while this window is open.":
+    "Ссылка на APK доступна в этой сети до 5 минут, пока открыто окно.",
+  "Phone address and port": "Адрес и порт телефона",
+  "Pairing code": "Код сопряжения",
+  "Create pair": "Создать пару",
+  Connect: "Подключить",
+  "Select a connected device": "Выбери подключённое устройство",
+  Refresh: "Обновить",
+  Select: "Выбрать",
+  "Ubuntu desktop": "Рабочий стол Ubuntu",
+  "Save Result.txt": "Сохранить Result.txt",
+  "Enter the address and the one-time PIN in the Talking Mic app. Do not share this code with anyone.":
+    "Введи адрес и одноразовый PIN в приложении Talking Mic. Никому не передавай этот код.",
+  "Cancel connection": "Отменить подключение",
+  Model: "Модель",
+  "Models. Scroll with the wheel or arrow keys":
+    "Модели. Листай колёсиком или стрелками",
+  "Your own image": "Своё изображение",
+  "Restore the default": "Вернуть обычное",
+  "Type your own option": "Напиши свой вариант",
+  Cancel: "Отменить",
+  Allow: "Разрешить",
+  "Listen for “": "Слушать «",
+  "”": "»",
+  "Single window": "Отдельное окно",
+  "Access to the selected Windows window only":
+    "Доступ только к выбранному окну Windows",
+  "A temporary desktop without network access":
+    "Временный рабочий стол без доступа к сети",
+  Task: "Задача",
+  Done: "Готово",
+  Failed: "Не вышло",
+  Stopped: "Остановлено",
+  "Listening to you": "Слушаю тебя",
+  "Thinking it over": "Думаю над задачей",
+  "Speak, F8 to finish": "Говори, F8 — закончить",
+  "Listening for a command…": "Слушаю команду…",
+  "Your answer is needed": "Нужен твой ответ",
+  Refine: "Уточнить",
+  "Refine the task as it runs…": "Уточни задачу на ходу…",
+  Resume: "Продолжить",
+  "Stop listening": "Выключить прослушивание",
+  "Finish dictation (F8)": "Завершить диктовку (F8)",
+  "Direct connection": "Прямое подключение",
+  "Select a window…": "Выбери окно…",
+  "New session. The history of the previous one is not passed on.":
+    "Новая сессия. История предыдущей сессии не передаётся.",
+  "Own mouse: leave my mouse and focus alone":
+    "Своя мышь: не трогать мою мышь и фокус",
+  "Keep watching the working window": "Постоянно смотреть на рабочее окно",
+  "Pause before paying, sending and deleting":
+    "Пауза перед оплатой, отправкой и удалением",
+  "Forbid deleting files": "Запретить удаление файлов",
+  "Forbid editing files": "Запретить изменение файлов",
+  "Forbid sending messages": "Запретить отправку сообщений",
+  "Forbid starting programs": "Запретить запуск программ",
+  "Forbid screenshots of Windows windows": "Запретить снимки окон Windows",
+  "No file": "Нет файла",
+  "The cursor is loaded. Press Save": "Курсор загружен. Нажми «Сохранить»",
+  "The key is saved": "Ключ сохранён",
+  "The key is removed": "Ключ удалён",
+  "Paste a key": "Вставь ключ",
+  "Checking…": "Проверяю…",
+  "The file must be up to 2 MB": "Файл до 2 МБ",
+  "Settings are saved": "Настройки сохранены",
+  "Voice phrases": "Голосовое обращение",
+  Copied: "Скопировано",
+  "Chrome is connected": "Chrome подключён",
+  "No connection": "Нет связи",
+  "Get a PIN and listen": "Получить PIN и слушать",
+  Microphone: "Микрофон",
+  "Select an address or a device": "Выбери адрес или устройство",
+  "Phone · Wi-Fi": "Телефон · Wi-Fi",
+  "Wi-Fi connection": "Подключение по Wi-Fi",
+  "Clarify the command": "Уточни команду",
+  "Allow this action?": "Разрешить действие?",
+  Answer: "Ответить",
+  "F8 to dictate and check the text. Ctrl + Enter to run.":
+    "F8 — диктовка с проверкой текста. Ctrl + Enter — выполнить.",
+  Reply: "Ответ",
+  "Waiting for “{}”": "Жду «{}»",
+  "Session {} · Compaction at 50%": "Сессия {} · Сжатие 50%",
+  "Context {}%": "Контекст {}%",
+  "Model · {}": "Модель · {}",
+  "Wake word “{}”, stop phrase “{}”": "Обращение «{}», остановка «{}»",
+  "{} + {} s": "{} + {} с",
+  "Action {} s, model reply {} s": "Действие {} с, ответ модели {} с",
+};
+const english = Object.fromEntries(
+  Object.entries(russian).map(([en, ru]) => [ru, en]),
+);
+const STORE = "talking-language";
+let current = "en";
+export const language = () => current;
+/** The text in the chosen language. Every {} takes the next value. */
+export function tr(text: string, ...values: (string | number)[]) {
+  let i = 0;
+  const form = current === "ru" ? (russian[text] ?? text) : text;
+  return form.replace(/\{\}/g, () => String(values[i++] ?? ""));
+}
+/** Text that belongs to the user or is drawn by its own code. */
+const OWN =
+  "#log, #word, #status span, #question pre, #question h2, #choices, #config, #saved, #body";
+function translate() {
+  const table = current === "ru" ? russian : english;
+  const swap = (text: string) => {
+    const key = text.replace(/\s+/g, " ").trim();
+    return key in table ? text.replace(text.trim(), () => table[key]) : text;
+  };
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    if (node.parentElement!.closest(OWN)) continue;
+    const next = swap(node.data);
+    if (next !== node.data) node.data = next;
+  }
+  for (const name of ["title", "aria-label", "placeholder", "alt"])
+    for (const node of document.querySelectorAll(`[${name}]`))
+      node.setAttribute(name, swap(node.getAttribute(name)!));
+}
+export function setLanguage(value: string) {
+  if (value === current) return;
+  current = value;
+  document.documentElement.lang = value;
+  translate();
+  try {
+    localStorage.setItem(STORE, value);
+  } catch {
+    // Only the first moment after the start depends on it.
+  }
+}
+// Settings arrive a little later, so the last language is applied at once.
+try {
+  setLanguage(localStorage.getItem(STORE) ?? "en");
+} catch {
+  // Settings will bring the language.
+}

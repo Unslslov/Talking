@@ -20,17 +20,27 @@ Talking performs the action
 The new state goes back to the model
 ```
 
+With a direct connection, Talking does not wait for the closing bracket of a Windows series. It reads the reply as it arrives and starts a step as soon as that step is complete:
+
+```text
+Before:  [writes 1, 2, 3] → [step 1] → [step 2] → [step 3]
+Now:     [writes 1][writes 2][writes 3]
+                  → [step 1] → [step 2] → [step 3]
+```
+
+This helps most with long series. A single step takes about the same time as before.
+
 The cycle repeats until the model returns `done`, the task is stopped or the steps run out. An ordinary question is answered right away, without this cycle.
 
 | Capability | Current implementation |
 | --- | --- |
 | Reasoning and planning | Depends on the selected model |
-| Controlling Windows | Finding and starting programs, choosing windows, elements and fields, pointer, scrolling, dragging, typing and keys, on-screen hints. Ctrl, Shift and Alt shortcuts work only with Own mouse turned off |
+| Controlling Windows | Finding and starting programs, choosing windows, elements and fields, pointer, scrolling, dragging, typing and keys, drawing on the screen. Ctrl, Shift and Alt shortcuts work only with Own mouse turned off |
 | Working with files | No separate tool. In Windows through program interfaces, in Ubuntu through programs and the terminal |
 | PowerShell and CMD | No separate action. The model's instructions forbid typing shell commands into Windows windows, but nothing technically blocks it |
 | Bash | Only inside the temporary virtual Ubuntu, up to 25 seconds per command |
 | Internet | Through the extension in your Chrome. The virtual Ubuntu has no outbound access |
-| Controlling the browser | Content of its own background tabs only. Tab groups can be listed, expanded and collapsed |
+| Controlling the browser | Content of its own background tabs. A page you have open can be viewed and drawn on, but not controlled. Tab groups can be listed, expanded and collapsed |
 | Talking source code | Files from `list_sources`, one fragment at a time after review |
 | Task length | Up to 350 steps |
 | Harness tools | Terminal, files, web, skills and subagents are disabled in `account.yml`. Harness runs in read-only mode |

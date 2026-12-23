@@ -9,7 +9,7 @@ Remove real user commands, addresses, screenshots, keys, PINs and logs from your
 ## Before you run it
 
 - Leave confirmations on. Check the selected window, the address and the action before typing, paying, sending or deleting. The content of websites and documents can influence the model's reply.
-- Start with a test window that has no personal data. The model provider may receive commands, interface text and window screenshots. Window mode («Окно») limits the choice of target, but apps can open dialogs and change the focus.
+- Start with a test window that has no personal data. The model provider may receive commands, interface text and window screenshots. Window mode limits the choice of target, but apps can open dialogs and change the focus.
 - Use **Ctrl + Alt + F12** to request a stop, turn off listening and bring confirmations back. An action that has already started may finish.
 - Turn on voice activation only where recording nearby speech is acceptable. Talking does not verify the speaker's identity.
 - Connect only MCP clients you trust. Review code changes before approving them and rebuilding. Give the Chrome extension access only to the sites you need.

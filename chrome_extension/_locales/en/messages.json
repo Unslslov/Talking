@@ -1,0 +1,32 @@
+{
+  "name": {
+    "message": "Talking · My Chrome"
+  },
+  "description": {
+    "message": "Controls Talking's own background tabs in this Chrome profile"
+  },
+  "title": {
+    "message": "Talking · Website access"
+  },
+  "checking": {
+    "message": "Checking the connection…"
+  },
+  "about": {
+    "message": "Access to all HTTP and HTTPS sites in this profile. Talking sends the model the text of pages in its background tabs. To take a tab over, select it."
+  },
+  "disable": {
+    "message": "Turn access off"
+  },
+  "enable": {
+    "message": "Connect all sites"
+  },
+  "off": {
+    "message": "Turned off"
+  },
+  "connected": {
+    "message": "Connected"
+  },
+  "retry": {
+    "message": "Open the Chrome settings in Talking and try again"
+  }
+}

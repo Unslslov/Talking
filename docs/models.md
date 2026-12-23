@@ -15,7 +15,7 @@ Everything else is optional: the extension for websites in Chrome, `bin\hex.exe`
 
 Click the coin with the model name in the input field. Scroll through the coins with the wheel, use the arrow keys or click one, then press Enter to select. Three models are built in. If an OpenCode key is saved in Connections, the list also includes OpenCode Go models, which work only directly, without Harness. Models that need a different exchange format (GPT, Gemini, Grok, Muse) are not shown.
 
-For known models Talking downloads an icon from the developer's official website and keeps it in `%LOCALAPPDATA%\Talking\logos`. Without an icon the coin shows letters. You can set your own image of up to 2 MB («Своё изображение») or go back to the standard one («Вернуть обычное»).
+For known models Talking downloads an icon from the developer's official website and keeps it in `%LOCALAPPDATA%\Talking\logos`. Without an icon the coin shows letters. You can set your own image of up to 2 MB or go back to the standard one.
 
 ## How the model is called
 

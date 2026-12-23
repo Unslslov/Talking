@@ -30,7 +30,7 @@ pub fn report(rt: &Runtime) -> V {
         .parent()
         .is_some_and(|p| p.join("TalkingMic/server.pem").is_file());
     let adb = root().join("bin/scrcpy-win64-v5.0.1/adb.exe").is_file();
-    let row = |name: &str, ok: bool, text: &str| json!({"name":name,"ok":ok,"text":text});
+    let row = |name: &str, ok: bool, text: &str| json!({"name":tr(name),"ok":ok,"text":tr(text)});
     json!({"model":key || harness || rt.straight(),"rows":[
         row("Прямое подключение", key, if key {"Ключ сохранён. WSL и Harness не нужны"} else {"Сохрани ключ OpenCode выше, и WSL с Harness не понадобятся"}),
         row("Harness в WSL", harness, "Другой способ связи с моделью. Не нужен, если есть ключ"),

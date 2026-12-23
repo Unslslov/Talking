@@ -26,7 +26,7 @@
 Talking turns a request into actions in Windows programs, your own Chrome or a disposable Ubuntu desktop. The model proposes steps, and Talking checks each one before carrying it out. You can keep working in another window, correct the agent as it goes, or stop it at any moment.
 
 > [!NOTE]
-> The interface and voice recognition are in Russian for now. Labels in the screenshots are translated. The [user guide](docs/guide.md#interface-language) lists every button and phrase in both languages.
+> Talking starts in English. You can switch to Russian in Settings, and the app remembers your choice. Voice recognition is set up for Russian speech, so [voice commands](docs/guide.md#voice-phrases) are spoken in Russian.
 
 ## Install
 
@@ -64,7 +64,8 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 - **Windows programs.** Finds and starts apps, presses buttons, fills in fields, scrolls, drags and types.
 - **Your own Chrome.** Works in background tabs of your profile, with your existing sign-ins.
 - **Ubuntu desktop.** Runs a separate virtual machine that resets after every task.
-- **On-screen hints.** Ask where something is, and Talking outlines and labels it without clicking.
+- **Drawing on the screen.** Ask where something is, and Talking points it out with boxes, arrows, lines and labels, over programs and over open pages in Chrome. It does not click anything.
+- **Short answers.** The result comes first, in a sentence or two, with lists and links where they help.
 
 **Working alongside you**
 
@@ -76,7 +77,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 **Speed**
 
 - **Simple commands run locally.** Opening a known app needs no model.
-- **Action series.** One model reply can contain up to 8 steps.
+- **Actions on the fly.** One model reply can contain up to 8 steps. With a direct connection, steps in Windows run while the model is still writing the rest.
 - **Live vision.** The selected window is watched at about five frames per second, and the model gets a fresh image when it changes.
 
 **Safety**
@@ -101,7 +102,7 @@ Esc Esc             Stop the task from any window
 Ctrl + Alt + F12    Stop everything and turn the microphone off
 ```
 
-"DeepSeek" is the default wake word. You can change it and the stop phrase in the app. Voice commands are spoken in Russian, and the [phrase list](docs/guide.md#interface-language) shows what to say.
+"DeepSeek" is the default wake word. You can change it and the stop phrase in the app. Voice commands are spoken in Russian, and the [phrase list](docs/guide.md#voice-phrases) shows what to say.
 
 ## Optional components
 
@@ -119,7 +120,7 @@ Version 3.9.1 of Hex was used locally. In the app, **Check components** shows wh
 
 | Page | What is inside |
 | --- | --- |
-| [User guide](docs/guide.md) | Commands, voice, settings, confirmations, button names in both languages |
+| [User guide](docs/guide.md) | Commands, voice, settings, confirmations and the interface language |
 | [Chrome](docs/chrome.md) | Connecting the extension, tab groups, what the agent can see |
 | [Models](docs/models.md) | Direct connection and Harness, choosing a model, sessions and context |
 | [Talking MCP](docs/mcp.md) | Controlling Talking from other AI clients |

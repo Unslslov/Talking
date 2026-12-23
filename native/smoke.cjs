@@ -138,7 +138,7 @@ async function main() {
       () => false,
       (e) => {
         console.log("MCP decision", e.message);
-        return /не разрешил этот шаг/.test(e.message);
+        return /did not allow this step/.test(e.message);
       },
     );
     await page.locator("#deny").click();
@@ -156,6 +156,20 @@ async function main() {
     await page.locator("#options button.primary").click();
     await page.locator("#options").waitFor({ state: "hidden" });
     assert.equal((await tool("status")).settings.no_edit, true);
+    // English comes first. The choice is applied at once and stored.
+    assert.equal(await page.locator("#sendLabel").textContent(), "Run");
+    for (const [language, label] of [
+      ["ru", "Выполнить"],
+      ["en", "Run"],
+    ]) {
+      await page.locator("#settings").click();
+      await page.locator("[name=language]").selectOption(language);
+      await page.locator("#options button.primary").click();
+      await page.locator("#options").waitFor({ state: "hidden" });
+      await page.locator("#sendLabel").getByText(label).waitFor();
+      const file = path.join(temp, "Talking", "settings.json");
+      assert.equal(JSON.parse(fs.readFileSync(file)).language, language);
+    }
     assert.equal((await tool("status")).settings.halt, "Орбита, отбой");
     await assert.rejects(
       tool("edit_source", {
@@ -163,7 +177,7 @@ async function main() {
         old: "not-present",
         new: "",
       }),
-      /запрещено/,
+      /forbidden/,
     );
     await page.locator("[data-mode=window]").click();
     await page.locator("#targetBox").waitFor();
@@ -238,7 +252,10 @@ async function main() {
     await run("test-web", "Chrome OK");
     await page.locator("[data-mode=computer]").click();
     const asked = await tool("run_task", { text: "test-ask" });
-    await page.locator("#question h2").getByText("Нужна твоя помощь").waitFor();
+    await page
+      .locator("#question h2")
+      .getByText("Your help is needed")
+      .waitFor();
     await page.locator("#answer").fill("синий");
     await page.locator("#allow").click();
     for (let i = 0; i < 80; i++) {
@@ -249,7 +266,7 @@ async function main() {
     const steer = await tool("run_task", { text: "test-steer" });
     await wait(900);
     await page.locator("#hold").click();
-    await page.locator("#holdLabel").getByText("Продолжить").waitFor();
+    await page.locator("#holdLabel").getByText("Resume").waitFor();
     assert.equal((await tool("status")).paused, true);
     await page.locator("#input").fill("другой вариант");
     await page.locator("#send").click();

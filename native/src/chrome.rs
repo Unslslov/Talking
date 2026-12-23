@@ -92,15 +92,12 @@ pub fn group(rt: &Runtime, a: &V, task: &str) -> Result<String> {
         return Ok(list
             .iter()
             .map(|g| {
-                format!(
-                    "{} · {}",
-                    s(g, "title"),
-                    if g["collapsed"] == true {
-                        "свёрнута"
-                    } else {
-                        "раскрыта"
-                    }
-                )
+                let state = if g["collapsed"] == true {
+                    "свёрнута"
+                } else {
+                    "раскрыта"
+                };
+                format!("{} · {}", s(g, "title"), tr(state))
             })
             .collect::<Vec<_>>()
             .join("\n"));

@@ -1,11 +1,13 @@
 const origins=['https://*/*','http://*/*']
 const btn=document.querySelector('button'), state=document.querySelector('#state')
 let enabled=false
+const say=name=>chrome.i18n.getMessage(name)
+for(const node of document.querySelectorAll('[data-text]')) node.textContent=say(node.dataset.text)
 async function render(){
   enabled=await chrome.permissions.contains({origins})
-  btn.textContent=enabled?'Отключить доступ':'Подключить все сайты'
+  btn.textContent=say(enabled?'disable':'enable')
   btn.disabled=false
-  state.textContent=!enabled?'Отключено':(await chrome.runtime.sendMessage('status'))?.connected?'Подключено':'Открой настройку Chrome в Talking и повтори'
+  state.textContent=say(!enabled?'off':(await chrome.runtime.sendMessage('status'))?.connected?'connected':'retry')
 }
 btn.onclick=async()=>{
   if(enabled) await chrome.permissions.remove({origins})

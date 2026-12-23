@@ -39,6 +39,83 @@ pub fn diff_at(a: &[u8], b: &[u8], x: f32, y: f32) -> f32 {
     }
     changed as f32 / all.max(1) as f32
 }
+/// A finer picture that tells scrolling from a video on the page.
+pub const FINE: (usize, usize) = (64, 360);
+/// The tabs and the address bar stay in place while the page moves.
+const BAR: usize = FINE.1 / 8;
+const TILE: (usize, usize) = (8, 15);
+#[derive(Debug, PartialEq)]
+pub enum Motion {
+    /// The same page, perhaps with a video or an animation on it.
+    Same,
+    Scrolled,
+    /// Nearly everything is different.
+    Replaced,
+}
+pub fn motion(old: &[u8], new: &[u8]) -> Motion {
+    let (w, h) = FINE;
+    if old.len() != w * h || new.len() != w * h {
+        return Motion::Same;
+    }
+    // The mean difference of one tile, where the old picture is moved by dy.
+    let apart = |x: usize, y: usize, dy: isize| {
+        let mut sum = 0u32;
+        for j in 0..TILE.1 {
+            let a = ((y + j) as isize + dy) as usize * w + x;
+            let b = (y + j) * w + x;
+            for i in 0..TILE.0 {
+                sum += old[a + i].abs_diff(new[b + i]) as u32
+            }
+        }
+        sum as f32 / (TILE.0 * TILE.1) as f32
+    };
+    // Empty margins look the same after any scrolling and say nothing.
+    let busy = |v: &[u8], x: usize, y: usize| {
+        let (mut low, mut high) = (255, 0);
+        for j in 0..TILE.1 {
+            for c in &v[(y + j) * w + x..][..TILE.0] {
+                low = low.min(*c);
+                high = high.max(*c)
+            }
+        }
+        high - low > 12
+    };
+    let mut all = 0;
+    let mut changed = vec![];
+    for y in (BAR..=h - TILE.1).step_by(TILE.1) {
+        for x in (0..w).step_by(TILE.0) {
+            if busy(old, x, y) || busy(new, x, y) {
+                all += 1;
+                let d = apart(x, y, 0);
+                if d > 3. {
+                    changed.push((x, y, d))
+                }
+            }
+        }
+    }
+    if all < 6 || changed.len() * 5 < all {
+        return Motion::Same;
+    }
+    let limit = (h - BAR) as isize * 2 / 3;
+    for dy in (-limit..=limit).filter(|v| *v != 0) {
+        let (mut seen, mut same) = (0, 0);
+        for &(x, y, d) in &changed {
+            let from = y as isize + dy;
+            if from >= BAR as isize && from + TILE.1 as isize <= h as isize {
+                seen += 1;
+                same += (apart(x, y, dy) < d * 0.45) as usize
+            }
+        }
+        if seen >= 4 && seen * 3 >= changed.len() && same * 10 >= seen * 7 {
+            return Motion::Scrolled;
+        }
+    }
+    if changed.len() * 5 >= all * 4 {
+        Motion::Replaced
+    } else {
+        Motion::Same
+    }
+}
 pub struct Frame {
     pub png: String,
     pub w: i32,
@@ -48,6 +125,7 @@ pub struct Frame {
 struct Seen {
     window: isize,
     sign: Sign,
+    fine: Vec<u8>,
     frame: Option<Frame>,
     /// When the last picture came and when it last differed from the previous one.
     tick: Option<Instant>,
@@ -84,6 +162,9 @@ impl Eyes {
                 if d.window != window || diff(&d.sign, &sign) > 0.002 {
                     d.moved = Some(now)
                 }
+                if let Some(v) = v["fine"].as_str() {
+                    d.fine = STANDARD.decode(v).unwrap_or_default()
+                }
                 d.window = window;
                 d.sign = sign;
                 d.tick = Some(now);
@@ -114,6 +195,14 @@ impl Eyes {
     pub fn sign(&self) -> Option<Sign> {
         let d = self.seen.lock().unwrap();
         (d.window == self.window && !d.sign.is_empty()).then(|| d.sign.clone())
+    }
+    /// Asks for the finer picture with every look.
+    pub fn sharpen(&mut self) -> Result<()> {
+        Ok(writeln!(self.stdin, "fine")?)
+    }
+    pub fn fine(&self) -> Option<Vec<u8>> {
+        let d = self.seen.lock().unwrap();
+        (d.window == self.window && !d.fine.is_empty()).then(|| d.fine.clone())
     }
     /// Waits for a picture taken after `since` that has stopped changing.
     /// Video never stops, so the wait is limited.
@@ -161,6 +250,7 @@ pub fn serve() -> Result<()> {
     });
     let mut window = 0;
     let mut wanted = false;
+    let mut fine = false;
     loop {
         let begin = Instant::now();
         match rx.recv_timeout(if window == 0 {
@@ -171,6 +261,7 @@ pub fn serve() -> Result<()> {
             TICK
         }) {
             Ok(line) if line == "frame" => wanted = true,
+            Ok(line) if line == "fine" => fine = true,
             Ok(line) => window = line.parse()?,
             Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             _ => (),
@@ -183,6 +274,16 @@ pub fn serve() -> Result<()> {
                 .resize_exact(GRID.0, GRID.1, image::imageops::FilterType::Triangle)
                 .into_luma8();
             let mut v = json!({"window":window,"sign":STANDARD.encode(small.as_raw())});
+            if fine {
+                let v2 = img
+                    .resize_exact(
+                        FINE.0 as u32,
+                        FINE.1 as u32,
+                        image::imageops::FilterType::Triangle,
+                    )
+                    .into_luma8();
+                v["fine"] = json!(STANDARD.encode(v2.as_raw()))
+            }
             if wanted {
                 let img = if img.width() > 1280 || img.height() > 900 {
                     img.thumbnail(1280, 900)
@@ -214,6 +315,78 @@ pub fn serve() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A page with columns of text, a sticky side column and a tool bar.
+    fn page(scroll: u32, seed: u32, side: bool) -> image::GrayImage {
+        let hash = |a: u32, b: u32| {
+            let v = (a.wrapping_mul(73_856_093) ^ b.wrapping_mul(19_349_663) ^ seed)
+                .wrapping_mul(0x9E37_79B1);
+            (v ^ (v >> 15)).wrapping_mul(0x85EB_CA77) >> 24
+        };
+        image::GrayImage::from_fn(1280, 1000, |x, y| {
+            image::Luma([if y < 110 {
+                if hash(x / 9, y / 9) > 150 {
+                    90
+                } else {
+                    230
+                }
+            } else {
+                let y = if side && x < 300 { y } else { y + scroll };
+                let word = hash(x / 34, y / 24) > 90 && x % 34 < 28;
+                let ink = hash(x / 3, y / 3 + 9999) > 120;
+                if y % 24 < 14 && word && ink {
+                    40
+                } else {
+                    250
+                }
+            }])
+        })
+    }
+    fn small(img: &image::GrayImage) -> Vec<u8> {
+        image::DynamicImage::from(img.clone())
+            .resize_exact(
+                FINE.0 as u32,
+                FINE.1 as u32,
+                image::imageops::FilterType::Triangle,
+            )
+            .into_luma8()
+            .into_raw()
+    }
+    #[test]
+    fn scrolling() {
+        for side in [false, true] {
+            let old = small(&page(0, 1, side));
+            for by in [18, 37, 100, 101, 250, 400] {
+                let now = small(&page(by, 1, side));
+                assert_ne!(motion(&old, &now), Motion::Same, "{by} {side}");
+                assert_ne!(motion(&now, &old), Motion::Same, "-{by} {side}");
+            }
+            assert_eq!(motion(&old, &old), Motion::Same);
+        }
+        // Another tab.
+        let (a, b) = (small(&page(0, 1, false)), small(&page(0, 2, false)));
+        assert_ne!(motion(&a, &b), Motion::Same);
+    }
+    #[test]
+    fn video_is_not_scrolling() {
+        let old = page(0, 1, false);
+        let base = small(&old);
+        // A small animation, an ordinary video and a large one.
+        for (w, h) in [(90, 60), (640, 360), (900, 560)] {
+            for frame in 1..12u32 {
+                let mut now = old.clone();
+                for y in 0..h {
+                    for x in 0..w {
+                        // Shapes that change and also drift, as in a real video.
+                        let v =
+                            ((x + frame * 13) / 40 * 71 + (y + frame * 7) / 30 * 37 + frame * 29)
+                                % 256;
+                        now.put_pixel(x + 60, y + 160, image::Luma([v as u8]))
+                    }
+                }
+                assert_eq!(motion(&base, &small(&now)), Motion::Same, "{w} {frame}");
+            }
+        }
+    }
     #[test]
     fn changes() {
         let n = (GRID.0 * GRID.1) as usize;

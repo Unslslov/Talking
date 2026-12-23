@@ -2,12 +2,12 @@
 
 Run `Talking.cmd` in the project root. It builds the app on the first run. After changing the source, close Talking and any talking-bridge processes, run `native\build.cmd` and start it again. See [requirements and first run](../README.md#install). Settings are stored in `%LOCALAPPDATA%\Talking\settings.json`. Listening and automatic approval are off at startup.
 
-The interface is in Russian. This document uses English names, and the user guide lists [the matching labels on screen](../docs/guide.md#interface-language).
+The app starts in English, and [the language](../docs/guide.md#interface-language) can be changed in Settings. English messages of the Rust part are in `lang.txt`, and Russian labels of the interface are in `ui/lang.ts`. Add a translation there when you add a message.
 
 ## Quick start
 
 - Ctrl + Enter runs a command. The first request creates a Harness session, unless Talking uses a direct connection. New session clears the context of the current dialogue in the app.
-- F8 or the microphone button next to Run starts and ends dictation. Cancel recording («Отменить запись») discards it. Listen turns on continuous local recognition. After the wake word alone, you have 8 seconds to say a command.
+- F8 or the microphone button next to Run starts and ends dictation. Cancel recording discards it. Listen turns on continuous local recognition. After the wake word alone, you have 8 seconds to say a command.
 - Pressing Esc twice stops the task. Ctrl + Alt + F12 stops the task and also turns off listening and automatic approval. Actions already performed are not undone.
 - In Window mode, select a window from the list. My Computer gives access to Windows and your own Chrome. Ubuntu offers a preview and export of Result.txt.
 - Restrictions check commands and their declared consequences. They do not guarantee protection from actions the model misjudged. Consider what personal data is within reach before you turn on automatic approval.
@@ -38,6 +38,6 @@ Run these from `native` with the main window closed.
     cargo build --locked --release
     node smoke.cjs release --vm
 
-The TLS test needs `python.exe` with the standard library. The `hand::tests::focus_returns` test checks that focus is returned, using two processes. The `hand::tests::window` test opens its own window and checks the virtual mouse. `fixture.py` runs in WSL through `python3`.
+The TLS test needs `python.exe` with the standard library. The `hand::tests::focus_returns` test checks that focus is returned, using two processes. The `hand::tests::window` test opens its own window and checks the virtual mouse. `overlay::tests::below_the_drawing` checks when a drawing must disappear. These window tests compete for the focus, so run them one at a time with `--test-threads=1`. `fixture.py` runs in WSL through `python3`.
 
 The second `cargo test` command also uses local WAV files, the TLS certificate and the APK, and creates and resumes a Harness session without sending text to the model. The end-to-end test starts a copy of the EXE with temporary settings, a test Windows window, and local stand-ins for ACP and Chrome. The `--vm` parameter includes a real temporary Ubuntu.

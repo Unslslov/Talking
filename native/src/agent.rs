@@ -82,9 +82,15 @@ fn passing(e: &anyhow::Error) -> bool {
 }
 /// Repeats a request after a lost connection or a timeout. An answer only
 /// describes the next step, so asking again does not repeat any action.
-fn turn(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<V> {
+/// With a sink the finished steps of a series are handed over at once.
+fn turn(
+    rt: &Runtime,
+    prompt: &str,
+    image: Option<&String>,
+    mut sink: Option<&mut series::Sink>,
+) -> Result<V> {
     for pause in [1, 4] {
-        match request(rt, prompt, image) {
+        match request(rt, prompt, image, again(&mut sink)) {
             Err(e) if passing(&e) && !rt.stop.load(SeqCst) => {
                 rt.note(format!("Модель не ответила, повторяю · {e:#}"));
                 wait(rt, pause)?
@@ -92,7 +98,13 @@ fn turn(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<V> {
             r => return r,
         }
     }
-    request(rt, prompt, image)
+    request(rt, prompt, image, sink)
+}
+fn again<'a>(sink: &'a mut Option<&mut series::Sink>) -> Option<&'a mut series::Sink<'a>> {
+    match sink {
+        Some(sink) => Some(&mut **sink),
+        None => None,
+    }
 }
 fn wait(rt: &Runtime, seconds: u64) -> Result<()> {
     let begin = Instant::now();
@@ -102,9 +114,14 @@ fn wait(rt: &Runtime, seconds: u64) -> Result<()> {
     }
     check(&rt.stop)
 }
-fn request(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<V> {
+fn request(
+    rt: &Runtime,
+    prompt: &str,
+    image: Option<&String>,
+    mut sink: Option<&mut series::Sink>,
+) -> Result<V> {
     let image = image.filter(|_| !rt.blind());
-    let raw = match send(rt, prompt, image) {
+    let raw = match send(rt, prompt, image, again(&mut sink)) {
         // Some models read only text. The task goes on by elements.
         Err(e) if image.is_some() && pictures(&e) => {
             {
@@ -112,7 +129,7 @@ fn request(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<V> {
                 d.blind = s(&d.options, "model").to_owned()
             }
             rt.note("Эта модель не принимает изображения, работаю по элементам окна");
-            send(rt, prompt, None)?
+            send(rt, prompt, None, sink)?
         }
         r => r?,
     };
@@ -125,14 +142,19 @@ fn pictures(e: &anyhow::Error) -> bool {
         .iter()
         .any(|v| text.contains(v))
 }
-fn send(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<String> {
+fn send(
+    rt: &Runtime,
+    prompt: &str,
+    image: Option<&String>,
+    sink: Option<&mut series::Sink>,
+) -> Result<String> {
     let cut = || rt.called();
     if rt.straight() {
         let (model, mut talk) = {
             let d = rt.lock();
             (s(&d.options, "model").to_owned(), d.talk.clone())
         };
-        let v = direct::prompt(&model, &mut talk, prompt, image, &rt.stop, &cut)?;
+        let v = direct::prompt(&model, &mut talk, prompt, image, &rt.stop, &cut, sink)?;
         {
             let mut d = rt.lock();
             d.talk = talk;
@@ -184,29 +206,97 @@ fn steps(a: &V, mode: &str) -> Result<Vec<V>> {
         let list = a["steps"].as_array().context("steps")?.clone();
         ensure!((1..=8).contains(&list.len()), "В серии от 1 до 8 шагов");
         for v in &list {
-            ensure!(
-                match mode {
-                    "chrome" => matches!(s(v, "action"), "click" | "fill" | "enter"),
-                    "computer" | "window" => {
-                        pc::pointing(s(v, "action"))
-                            || matches!(s(v, "action"), "click" | "fill" | "focus" | "type" | "key")
-                    }
-                    _ => false,
-                },
-                "Действие недоступно в серии"
-            );
+            serial(v, mode)?
         }
         list
     } else {
         vec![a.clone()]
     };
     for v in &mut list {
-        ensure!(v.is_object(), "Некорректный шаг");
-        // Only Talking may mark a step as confirmed.
-        v.as_object_mut().unwrap().remove("confirmed");
-        v.as_object_mut().unwrap().remove("under");
+        clean(v)?
     }
     Ok(list)
+}
+/// Whether the step may be a part of a series.
+fn serial(a: &V, mode: &str) -> Result<()> {
+    let op = s(a, "action");
+    ensure!(
+        match mode {
+            "chrome" => matches!(op, "click" | "fill" | "enter"),
+            "computer" | "window" => {
+                pc::pointing(op) || matches!(op, "click" | "fill" | "focus" | "type" | "key")
+            }
+            _ => false,
+        },
+        "Действие недоступно в серии"
+    );
+    Ok(())
+}
+fn clean(a: &mut V) -> Result<()> {
+    let a = a.as_object_mut().context("Некорректный шаг")?;
+    // Only Talking may mark a step as confirmed.
+    a.remove("confirmed");
+    a.remove("under");
+    Ok(())
+}
+/// One step of a series that is still being written goes through the same
+/// checks as a finished answer.
+fn single(raw: &str, mode: &str, state: &V, options: &V) -> Result<V> {
+    let mut a = parse(raw)?;
+    serial(&a, mode)?;
+    clean(&mut a)?;
+    let mut list = vec![a];
+    bind(&mut list, mode, state)?;
+    policy::allowed(options, mode, &list[0], state)?;
+    Ok(list.remove(0))
+}
+/// Asks for the user's consent where the step needs it.
+fn consent(
+    rt: &Runtime,
+    options: &V,
+    mode: &str,
+    state: &V,
+    pc: Option<&pc::Computer>,
+    a: &mut V,
+) -> Result<()> {
+    let op = s(a, "action").to_owned();
+    let detail = s(a, "text").to_owned();
+    if mode == "ubuntu" && (op == "terminal" || op == "launch" && detail == "terminal") {
+        rt.approve(&format!("Терминал Ubuntu · {detail}"))?
+    }
+    if let Some(name) = pc.filter(|_| pc::pointing(&op)).and_then(|p| p.under(a)) {
+        a["under"] = json!(name)
+    }
+    let row = policy::row(state, a)
+        .map(V::to_string)
+        .or_else(|| a["under"].as_str().map(str::to_owned));
+    if let Some(reason) = policy::pause(options, mode, a, state) {
+        let place = state["url"].as_str().unwrap_or(s(state, "title"));
+        let answer = rt.ask(
+            &format!(
+                "{reason} · {place}\n{op} {}\n{detail}",
+                row.as_deref().unwrap_or_default()
+            ),
+            None,
+            false,
+        )?;
+        if answer != "yes" {
+            return Err(Denied.into());
+        }
+        a["confirmed"] = json!(true)
+    }
+    if mode == "chrome" && matches!(op.as_str(), "click" | "fill" | "enter") {
+        let row = row.context("Устаревший элемент")?;
+        rt.approve_step(a, &format!("Chrome · {op} {row}\n{detail}"))?
+    }
+    Ok(())
+}
+/// A series that runs while the model is still writing it.
+struct Live {
+    run: pc::Run,
+    acts: Vec<V>,
+    spent: Duration,
+    _keep: Option<keeper::Keeper>,
 }
 /// Checks a series against the current view before anything runs. A step that
 /// refers to a missing element cuts the series there, so the valid beginning
@@ -298,6 +388,12 @@ fn chrome_step(rt: &Runtime, sid: &str, q: V) -> Result<V> {
     }
     Err(error)
 }
+fn remember(history: &mut VecDeque<V>, a: &V) {
+    if history.len() == 8 {
+        history.pop_front();
+    }
+    history.push_back(a.clone())
+}
 /// The first step that route suggested together with the type of the request.
 fn opening(intent: &V, mode: &str) -> Option<V> {
     let next = &intent["next"];
@@ -337,6 +433,7 @@ fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
             prompt += include_str!("../prompts/voice.txt")
         }
         prompt += &rt.myself();
+        prompt += lang::speech();
         prompt += &format!(
             " Уже уточнено {resolved:?}. Оцени только этот запрос: {}",
             json!(task)
@@ -344,7 +441,7 @@ fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
         let mut intent = local.take();
         if intent.is_none() {
             for _ in 0..2 {
-                match turn(rt, &prompt, None) {
+                match turn(rt, &prompt, None, None) {
                     Ok(a)
                         if matches!(
                             s(&a, "action"),
@@ -410,11 +507,12 @@ fn control(rt: &Core, task: &str) -> Result<String> {
     let mut result = rt.agent_status();
     for _ in 0..350 {
         let prompt = format!(
-            "{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
+            "{}{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
+            lang::speech(),
             include_str!("../prompts/self.txt"),
             json!(task)
         );
-        let a = turn(rt, &prompt, None)?;
+        let a = turn(rt, &prompt, None, None)?;
         if a["action"] == "done" {
             return Ok(s(&a, "text").into());
         }
@@ -590,6 +688,7 @@ fn work(
     let mut faults = 0;
     let mut carry = None;
     let mut fresh = true;
+    let mut live: Option<Live> = None;
     let sid = rt.lock().chrome.clone();
     for step in 1..=350 {
         check(&rt.stop)?;
@@ -601,9 +700,15 @@ fn work(
         let began = Instant::now();
         // Only around the actions: at other times the user may be opening a
         // program, and its window must come forward as usual.
-        let guard = (acts[0]["action"] != "inspect")
-            .then(|| rt.keep())
-            .flatten();
+        let mut spent = Duration::ZERO;
+        let guard = match &mut live {
+            Some(live) => {
+                spent = live.spent;
+                live._keep.take()
+            }
+            None if acts[0]["action"] != "inspect" => rt.keep(),
+            None => None,
+        };
         let mut image = None;
         let (state, rules) = match mode.as_str() {
             "chrome" => {
@@ -635,7 +740,11 @@ fn work(
                     )?)
                 }
                 let engine = pc.as_mut().unwrap();
-                let state = engine.step(rt, &acts)?;
+                let state = match live.take() {
+                    // Its steps have already run, only the view is needed.
+                    Some(live) => engine.finish(rt, live.run)?,
+                    None => engine.step(rt, &acts)?,
+                };
                 image = engine.image.take();
                 (
                     state,
@@ -662,7 +771,7 @@ fn work(
         if let Some((key, value)) = carry.take() {
             state[key] = value
         }
-        let acted = began.elapsed();
+        let acted = began.elapsed() + spent;
         if state["error"].is_string() {
             faults += 1;
             rt.note(format!("Не вышло, пробую иначе · {}", s(&state, "error")));
@@ -689,7 +798,7 @@ fn work(
             } else {
                 include_str!("../prompts/batch.txt")
             };
-            format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния.",include_str!("../prompts/end.txt"))
+            format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits}{} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния.",include_str!("../prompts/end.txt"),lang::speech())
         } else {
             "Продолжай по тем же правилам, ответ строго один JSON.".into()
         };
@@ -703,7 +812,80 @@ fn work(
                 *task += &format!("\nУточнение пользователя, оно важнее прежнего: {note}")
             }
             let prompt = format!("{intro}{hint} Задача: {task}\nШаг {step}/350\nПоследние действия: {}\nСостояние: {state}",json!(history));
-            let answer = turn(rt, &prompt, image.as_ref());
+            // The first error of a running series: a mistake of the model before
+            // anything ran, or a reason to end the task.
+            let mut wrong = None;
+            let mut broken = None;
+            let mut early = |head: &V, raw: &str| -> bool {
+                let a = match single(raw, mode, &state, options) {
+                    Err(e) if live.is_none() => {
+                        wrong = Some(e);
+                        return false;
+                    }
+                    a => a,
+                };
+                if live.is_none() {
+                    rt.now(s(head, "now"));
+                    match pc.as_ref().unwrap().begin(true) {
+                        Ok(run) => {
+                            live = Some(Live {
+                                run,
+                                acts: vec![],
+                                spent: Duration::ZERO,
+                                _keep: rt.keep(),
+                            })
+                        }
+                        Err(e) => {
+                            broken = Some(e);
+                            return false;
+                        }
+                    }
+                }
+                let live = live.as_mut().unwrap();
+                let begin = Instant::now();
+                let result = (|| {
+                    let mut a = match a {
+                        Ok(a) => a,
+                        Err(e) => {
+                            live.run.fault = Some(format!("{e:#}"));
+                            return Ok(false);
+                        }
+                    };
+                    let engine = pc.as_mut().unwrap();
+                    consent(rt, options, mode, &state, Some(engine), &mut a)?;
+                    let go = engine.advance(rt, &mut live.run, &a)?;
+                    if go {
+                        live.acts.push(a)
+                    }
+                    Ok(go)
+                })();
+                live.spent += begin.elapsed();
+                result.unwrap_or_else(|e| {
+                    broken = Some(e);
+                    false
+                })
+            };
+            // Chrome, Ubuntu and Harness receive the whole series at once.
+            let engaged = matches!(mode.as_str(), "computer" | "window");
+            let answer = turn(
+                rt,
+                &prompt,
+                image.as_ref(),
+                engaged.then_some(&mut early as &mut series::Sink),
+            );
+            if let Some(e) = broken {
+                return Err(e);
+            }
+            check(&rt.stop)?;
+            if let Some(live) = &live {
+                next = Some(live.acts.clone());
+                break;
+            }
+            let refused = wrong.is_some();
+            let answer = match wrong {
+                Some(e) => Err(e),
+                None => answer,
+            };
             if rt.called() {
                 rt.idle()?;
                 if rt.steered() {
@@ -711,10 +893,11 @@ fn work(
                 }
                 continue;
             }
-            if let Err(e) = &answer {
-                if e.to_string() != FORMAT {
-                    return Err(answer.unwrap_err());
-                }
+            if answer
+                .as_ref()
+                .is_err_and(|e| !refused && e.to_string() != FORMAT)
+            {
+                return Err(answer.unwrap_err());
             }
             if let Ok(v) = &answer {
                 rt.now(s(v, "now"))
@@ -742,12 +925,20 @@ fn work(
         }
         acts = next.context("Нет действия")?;
         check(&rt.stop)?;
+        let early = live.as_ref().map(|v| v.run.done);
         rt.note(format!(
             "Шаг {step}/350 · {} · действие {:.1} с · модель {:.1} с",
             state["url"].as_str().unwrap_or(s(&state, "title")),
             acted.as_secs_f32(),
             thought.elapsed().as_secs_f32()
         ));
+        if let Some(n) = early {
+            rt.note(format!("Шагов на лету: {n}"));
+            for a in &acts {
+                remember(&mut history, a)
+            }
+            continue;
+        }
         if acts[0]["action"] == "done" {
             rt.note(format!("Задача завершена · шагов {step}"));
             return Ok(s(&acts[0], "text").into());
@@ -772,10 +963,7 @@ fn work(
             continue;
         }
         for a in &acts {
-            if history.len() == 8 {
-                history.pop_front();
-            }
-            history.push_back(a.clone())
+            remember(&mut history, a)
         }
         if acts[0]["action"] == "cursor" {
             carry = Some(match rt.set_cursor(s(&acts[0], "text")) {
@@ -799,40 +987,7 @@ fn work(
             continue;
         }
         for a in &mut acts {
-            let op = s(a, "action").to_owned();
-            let detail = s(a, "text").to_owned();
-            if *mode == "ubuntu" && (op == "terminal" || op == "launch" && detail == "terminal") {
-                rt.approve(&format!("Терминал Ubuntu · {detail}"))?
-            }
-            if let Some(name) = pc
-                .as_ref()
-                .filter(|_| pc::pointing(&op))
-                .and_then(|p| p.under(a))
-            {
-                a["under"] = json!(name)
-            }
-            let row = policy::row(&state, a)
-                .map(V::to_string)
-                .or_else(|| a["under"].as_str().map(str::to_owned));
-            if let Some(reason) = policy::pause(options, mode, a, &state) {
-                let place = state["url"].as_str().unwrap_or(s(&state, "title"));
-                let answer = rt.ask(
-                    &format!(
-                        "{reason} · {place}\n{op} {}\n{detail}",
-                        row.as_deref().unwrap_or_default()
-                    ),
-                    None,
-                    false,
-                )?;
-                if answer != "yes" {
-                    return Err(Denied.into());
-                }
-                a["confirmed"] = json!(true)
-            }
-            if *mode == "chrome" && matches!(op.as_str(), "click" | "fill" | "enter") {
-                let row = row.context("Устаревший элемент")?;
-                rt.approve_step(a, &format!("Chrome · {op} {row}\n{detail}"))?
-            }
+            consent(rt, options, mode, &state, pc.as_ref(), a)?
         }
     }
     bail!("Достигнут предел в 350 шагов")
@@ -870,6 +1025,27 @@ mod tests {
             assert!(steps(&bad, "computer").is_err())
         }
         assert!(steps(&a, "ubuntu").is_err());
+    }
+    /// Every step of a running series is checked on its own.
+    #[test]
+    fn one_by_one() {
+        let state = json!({"title":"x","controls":[[7,"Button","OK",["click"]]]});
+        let free = json!({});
+        let check = |raw: &str, options: &V| single(raw, "computer", &state, options);
+        let a = check(r#"{"action":"click","id":"7","confirmed":true}"#, &free).unwrap();
+        assert_eq!(a, json!({"action":"click","id":7}));
+        for bad in [
+            r#"{"action":"click","id":8}"#,
+            r#"{"action":"click","id":7,"id":8}"#,
+            r#"{"action":"launch","id":7}"#,
+            r#"{"action":"done","text":"x"}"#,
+        ] {
+            assert!(check(bad, &free).is_err(), "{bad}")
+        }
+        let strict = json!({"no_send":true});
+        assert!(check(r#"{"action":"click","id":7,"effects":["send"]}"#, &strict).is_err());
+        assert!(check(r#"{"action":"click","id":7}"#, &strict).is_err());
+        assert!(check(r#"{"action":"click","id":7,"effects":[]}"#, &strict).is_ok());
     }
     #[test]
     fn retries() {

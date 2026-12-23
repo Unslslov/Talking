@@ -10,10 +10,22 @@ svg {
   height: 100vh;
   display: block;
 }
-.box,
-.arrow {
+/* The four colours a drawing may have. */
+.violet {
+  --ink: #7a68ff;
+}
+.red {
+  --ink: #ff4d4d;
+}
+.green {
+  --ink: #2fcf7a;
+}
+.yellow {
+  --ink: #ffc933;
+}
+.ink {
   fill: none;
-  stroke: #5a48f5;
+  stroke: var(--ink);
   stroke-width: 3.5;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -21,8 +33,36 @@ svg {
 }
 .label {
   fill: #1a1a1a;
-  stroke: #5a48f5;
+  stroke: var(--ink);
   stroke-width: 1.5;
+}
+/* Shapes appear one after another, each drawn along its own line. */
+.appear .ink {
+  stroke-dasharray: 1;
+  animation: ink 250ms var(--delay) ease-out both;
+}
+.appear .tip {
+  animation-delay: calc(var(--delay) + 130ms);
+  animation-duration: 120ms;
+}
+.appear .label,
+.appear text {
+  animation: show 200ms calc(var(--delay) + 50ms) ease-out both;
+}
+@keyframes ink {
+  from {
+    stroke-dashoffset: 1;
+    visibility: hidden;
+  }
+  to {
+    stroke-dashoffset: 0;
+    visibility: visible;
+  }
+}
+@keyframes show {
+  from {
+    opacity: 0;
+  }
 }
 text {
   fill: #fff;

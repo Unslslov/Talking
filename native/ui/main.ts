@@ -1,5 +1,8 @@
 import "@fontsource-variable/onest";
 import "./style.css";
+// The language comes first: the stage reads the greeting from the page.
+import { flat, rich } from "./rich";
+import { language, setLanguage, tr } from "./lang";
 import { setMood, setCaption } from "./stage";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coin, Wheel, type Face, type Model } from "./coins";
@@ -68,6 +71,7 @@ type Options = {
   model: string;
   wake: string;
   halt: string;
+  language: string;
   [key: string]: boolean | string;
 };
 type State = {
@@ -88,9 +92,9 @@ type State = {
   extension: string;
 };
 const modes: Record<string, string[]> = {
-  computer: ["Мой компьютер", "Windows и личный Chrome · Автовыбор"],
-  window: ["Отдельное окно", "Доступ только к выбранному окну Windows"],
-  ubuntu: ["Ubuntu", "Временный рабочий стол без доступа к сети"],
+  computer: ["My Computer", "Windows and your Chrome · Automatic"],
+  window: ["Single window", "Access to the selected Windows window only"],
+  ubuntu: ["Ubuntu", "A temporary desktop without network access"],
 };
 const panel = $<HTMLDialogElement>("#panel"),
   question = $<HTMLDialogElement>("#question"),
@@ -112,10 +116,12 @@ function log(v: string, kind = "") {
     time = document.createElement("time"),
     content = document.createElement("span");
   row.className = "entry " + kind;
-  time.textContent = new Date().toLocaleTimeString("ru-RU");
+  time.textContent = new Date().toLocaleTimeString(
+    language() === "ru" ? "ru-RU" : "en-GB",
+  );
   const step = kind
     ? null
-    : /^Шаг (\d+)\/\d+ · (.*) · действие ([\d.]+) с · модель ([\d.]+) с$/s.exec(
+    : /^(?:Step|Шаг) (\d+)\/\d+ · (.*) · (?:action|действие) ([\d.]+) [sс] · (?:model|модель) ([\d.]+) [sс]$/s.exec(
         v,
       );
   if (step) {
@@ -123,12 +129,14 @@ function log(v: string, kind = "") {
     const no = document.createElement("b"),
       spent = document.createElement("small");
     no.textContent = step[1];
-    spent.textContent = `${step[3]} + ${step[4]} с`;
-    spent.title = `Действие ${step[3]} с, ответ модели ${step[4]} с`;
+    spent.textContent = tr("{} + {} s", step[3], step[4]);
+    spent.title = tr("Action {} s, model reply {} s", step[3], step[4]);
     content.append(no, " " + step[2], spent);
   } else {
-    if (/^(Автоматически|Определяю) /.test(v)) row.classList.add("quiet");
-    content.textContent = v;
+    if (/^(Automatically|Checking the type|Автоматически|Определяю) /.test(v))
+      row.classList.add("quiet");
+    if (kind === "done") content.replaceChildren(rich(v));
+    else content.textContent = v;
   }
   row.append(time, content);
   const list = el("log");
@@ -140,12 +148,12 @@ function log(v: string, kind = "") {
     card.hidden = false;
     card.className = kind;
     card.querySelector("b")!.textContent = {
-      task: "Задача",
-      done: "Готово",
-      error: "Не вышло",
-      cancelled: "Остановлено",
+      task: tr("Task"),
+      done: tr("Done"),
+      error: tr("Failed"),
+      cancelled: tr("Stopped"),
     }[kind]!;
-    card.querySelector("span")!.textContent = v;
+    card.querySelector("span")!.textContent = kind === "done" ? flat(v) : v;
   }
 }
 function fail(e: unknown) {
@@ -195,7 +203,7 @@ async function syncFrame() {
   const max = await win.isMaximized();
   const b = btn("maxWin");
   b.classList.toggle("restore", max);
-  b.ariaLabel = b.title = max ? "Восстановить" : "Развернуть";
+  b.ariaLabel = b.title = max ? tr("Restore") : tr("Maximize");
 }
 void win.onResized(syncFrame);
 void syncFrame();
@@ -205,18 +213,19 @@ function status() {
     message ||
     (state.busy
       ? state.paused
-        ? "Слушаю тебя"
-        : doing || "Думаю над задачей"
+        ? tr("Listening to you")
+        : doing || tr("Thinking it over")
       : state.mic === "record"
-        ? "Говори, F8 — закончить"
+        ? tr("Speak, F8 to finish")
         : Date.now() < ended && finish
           ? finish
           : state.mic === "voice"
             ? Date.now() < ready
-              ? "Слушаю команду…"
-              : "Жду «" + state.settings.wake + "»"
-            : "Чем займёмся?");
-  const shown = question.open && state.busy ? "Нужен твой ответ" : phrase;
+              ? tr("Listening for a command…")
+              : tr("Waiting for “{}”", state.settings.wake)
+            : tr("What shall we do?"));
+  const shown =
+    question.open && state.busy ? tr("Your answer is needed") : phrase;
   setCaption(shown);
   setMood(
     question.open || state.paused
@@ -232,8 +241,9 @@ setInterval(status, 300);
 function render(next: State) {
   state = next;
   const { settings, mode, busy, mic, auto, usage } = state;
-  text("area", modes[mode][0]);
-  text("subtitle", modes[mode][1]);
+  setLanguage(settings.language);
+  text("area", tr(modes[mode][0]));
+  text("subtitle", tr(modes[mode][1]));
   text("word", settings.wake);
   field("auto").checked = auto;
   field("voice").checked = mic === "voice";
@@ -252,10 +262,10 @@ function render(next: State) {
     void badge();
   }
   btn("send").disabled = mic === "record";
-  text("sendLabel", busy ? "Уточнить" : "Выполнить");
+  text("sendLabel", busy ? tr("Refine") : tr("Run"));
   input.placeholder = busy
-    ? "Уточни задачу на ходу…"
-    : "Напиши команду или нажми F8 для диктовки…";
+    ? tr("Refine the task as it runs…")
+    : tr("Type a command or press F8 to dictate…");
   btn("stop").disabled = !busy && !mic;
   // During a task the floating panel has its own stop.
   btn("stop").hidden = busy || mic !== "record";
@@ -263,17 +273,17 @@ function render(next: State) {
   el("dock").hidden = !busy;
   el("dock").classList.toggle("paused", paused);
   document.body.classList.toggle("busy", busy);
-  text("dockText", paused ? "Слушаю тебя" : "Работаю");
-  text("holdLabel", paused ? "Продолжить" : "Пауза");
+  text("dockText", paused ? tr("Listening to you") : tr("Working"));
+  text("holdLabel", paused ? tr("Resume") : tr("Pause"));
   document.documentElement.dataset.theme = String(settings.theme);
   btn("record").classList.toggle("live", !!mic);
   btn("record").disabled = busy && !mic;
   btn("record").ariaLabel = btn("record").title =
     mic === "voice"
-      ? "Выключить прослушивание"
+      ? tr("Stop listening")
       : mic === "record"
-        ? "Завершить диктовку (F8)"
-        : "Диктовать (F8)";
+        ? tr("Finish dictation (F8)")
+        : tr("Dictate (F8)");
   for (const id of [
     "reset",
     "model",
@@ -288,13 +298,13 @@ function render(next: State) {
   text(
     "session",
     state.direct
-      ? "Прямое подключение"
+      ? tr("Direct connection")
       : state.session
-        ? "Сессия " + state.session.slice(0, 7) + "   ·   Сжатие 50%"
-        : "Новая сессия",
+        ? tr("Session {} · Compaction at 50%", state.session.slice(0, 7))
+        : tr("New session"),
   );
   const pct = usage?.size ? (usage.used * 100) / usage.size : 0;
-  text("context", "Контекст " + pct.toFixed(1) + "%");
+  text("context", tr("Context {}%", pct.toFixed(1)));
   $<HTMLProgressElement>("progress").value = pct;
   status();
 }
@@ -313,7 +323,7 @@ async function refresh() {
   targets = await call<Target[]>("windows");
   const node = select("target");
   node.replaceChildren(
-    new Option("Выбери окно…", ""),
+    new Option(tr("Select a window…"), ""),
     ...targets.map((w, i) => new Option(w.name + " · " + w.monitor, String(i))),
   );
   await workspace("window", null);
@@ -369,7 +379,7 @@ on("reset", async () => {
   el("log").replaceChildren();
   btn("latest").hidden = true;
   el("preview").hidden = true;
-  log("Новая сессия. История предыдущей сессии не передаётся.");
+  log(tr("New session. The history of the previous one is not passed on."));
 });
 document.addEventListener("keydown", (e) => {
   if (question.open) {
@@ -389,14 +399,14 @@ document.addEventListener("keydown", (e) => {
 });
 const form = $<HTMLFormElement>("#options");
 for (const [k, v] of Object.entries({
-  background: "Своя мышь: не трогать мою мышь и фокус",
-  live: "Постоянно смотреть на рабочее окно",
-  pause: "Пауза перед оплатой, отправкой и удалением",
-  no_delete: "Запретить удаление файлов",
-  no_edit: "Запретить изменение файлов",
-  no_send: "Запретить отправку сообщений",
-  no_launch: "Запретить запуск программ",
-  no_image: "Запретить снимки окон Windows",
+  background: "Own mouse: leave my mouse and focus alone",
+  live: "Keep watching the working window",
+  pause: "Pause before paying, sending and deleting",
+  no_delete: "Forbid deleting files",
+  no_edit: "Forbid editing files",
+  no_send: "Forbid sending messages",
+  no_launch: "Forbid starting programs",
+  no_image: "Forbid screenshots of Windows windows",
 })) {
   const l = document.createElement("label"),
     c = document.createElement("input");
@@ -413,7 +423,7 @@ function settings() {
     if (typeof v === "boolean") node.checked = v;
     else node.value = v;
   }
-  open("options", "Настройки");
+  open("options", tr("Settings"));
   void preview();
 }
 type Skin = { src: string[]; w: number } | null;
@@ -424,7 +434,8 @@ function drawSkin(skin: Skin) {
   box.replaceChildren();
   if (select("cursorKind").value === "off") return;
   if (!skin) {
-    box.textContent = select("cursorKind").value === "file" ? "Нет файла" : "➤";
+    box.textContent =
+      select("cursorKind").value === "file" ? tr("No file") : "➤";
     return;
   }
   const img = new Image();
@@ -456,30 +467,32 @@ on(
     });
     select("cursorKind").value = "file";
     drawSkin(skin);
-    text("message", "Курсор загружен. Нажми «Сохранить»");
+    text("message", tr("The cursor is loaded. Press Save"));
   },
   "change",
 );
 async function setKey(value: string) {
   await call("key", { key: value });
   field("apiKey").value = "";
-  text("message", value ? "Ключ сохранён" : "Ключ удалён");
+  text("message", value ? tr("The key is saved") : tr("The key is removed"));
   keyState();
 }
 function keyState() {
-  field("apiKey").placeholder = state.key ? "Ключ сохранён" : "Ключ OpenCode";
+  field("apiKey").placeholder = state.key
+    ? tr("The key is saved")
+    : tr("OpenCode key");
   btn("dropKey").disabled = !state.key;
 }
 on("saveKey", async () => {
   const v = field("apiKey").value.trim();
-  if (!v) throw Error("Вставь ключ");
+  if (!v) throw Error(tr("Paste a key"));
   await setKey(v);
 });
 on("dropKey", () => setKey(""));
 type Health = { rows: { name: string; ok: boolean; text: string }[] };
 on("check", async () => {
   btn("check").disabled = true;
-  text("message", "Проверяю…");
+  text("message", tr("Checking…"));
   try {
     const { rows } = await call<Health>("health");
     el("health").replaceChildren(
@@ -567,7 +580,7 @@ on("coinUse", async () => {
   try {
     await call("save", { ...state.settings, model: wheel.current.id });
     models.close();
-    log(`Модель · ${wheel.current.name}`);
+    log(tr("Model · {}", wheel.current.name));
   } catch (e) {
     text("coinMessage", String(e));
   }
@@ -586,7 +599,7 @@ async function setFace(data: string) {
   }
 }
 async function encode(file: File) {
-  if (file.size > 2_000_000) throw Error("Файл до 2 МБ");
+  if (file.size > 2_000_000) throw Error(tr("The file must be up to 2 MB"));
   let data = "";
   for (const b of new Uint8Array(await file.arrayBuffer()))
     data += String.fromCharCode(b);
@@ -630,7 +643,7 @@ form.onsubmit = async (e) => {
   try {
     await call("save", values);
     panel.close();
-    log("Настройки сохранены");
+    log(tr("Settings are saved"));
   } catch (e) {
     fail(e);
   }
@@ -638,7 +651,7 @@ form.onsubmit = async (e) => {
 on("editWake", () => {
   field("wakeInput").value = state.settings.wake;
   field("haltInput").value = state.settings.halt;
-  open("phrases", "Голосовое обращение");
+  open("phrases", tr("Voice phrases"));
   field("wakeInput").select();
 });
 $<HTMLFormElement>("#phrases").onsubmit = async (e) => {
@@ -651,7 +664,11 @@ $<HTMLFormElement>("#phrases").onsubmit = async (e) => {
     });
     panel.close();
     log(
-      `Обращение «${state.settings.wake}», остановка «${state.settings.halt}»`,
+      tr(
+        "Wake word “{}”, stop phrase “{}”",
+        state.settings.wake,
+        state.settings.halt,
+      ),
     );
   } catch (err) {
     fail(err);
@@ -681,20 +698,20 @@ on("integrations", () => {
   text("ext", state.extension);
   config();
   keyState();
-  open("connections", "Подключения");
+  open("connections", tr("Connections"));
 });
 on("format", config, "change");
 on("copy", async () => {
   await navigator.clipboard.writeText(el("config").textContent || "");
-  text("message", "Скопировано");
+  text("message", tr("Copied"));
 });
 on("register", async () => text("message", await call<string>("register")));
 on("ping", async () =>
   text(
     "message",
     (await call<{ connected: boolean }>("chrome", { action: "ping" })).connected
-      ? "Chrome подключён"
-      : "Нет связи",
+      ? tr("Chrome is connected")
+      : tr("No connection"),
   ),
 );
 async function devices() {
@@ -705,13 +722,14 @@ async function type() {
   el("wifi").hidden = t !== "wifi";
   el("adb").hidden = t !== "adb";
   text("message", "");
-  btn("use").textContent = t === "wifi" ? "Получить PIN и слушать" : "Выбрать";
+  btn("use").textContent =
+    t === "wifi" ? tr("Get a PIN and listen") : tr("Select");
   if (t === "wifi")
     options(select("address"), await call<string[]>("addresses"));
   if (t === "adb") await devices();
 }
 on("micSetup", async () => {
-  open("sources", "Микрофон");
+  open("sources", tr("Microphone"));
   select("type").value = source.split(":")[0];
   await type();
 });
@@ -743,15 +761,15 @@ on("download", async () => {
 on("use", async () => {
   const type = select("type").value,
     id = select(type === "wifi" ? "address" : "device").value;
-  if (type !== "pc" && !id) throw Error("Выбери адрес или устройство");
+  if (type !== "pc" && !id) throw Error(tr("Select an address or a device"));
   source = type === "pc" ? "pc" : type + ":" + id;
   text(
     "micLabel",
     type === "pc"
-      ? "Микрофон ПК"
+      ? tr("PC microphone")
       : type === "adb"
         ? "Android · ADB"
-        : "Телефон · Wi-Fi",
+        : tr("Phone · Wi-Fi"),
   );
   panel.close();
   if (type === "wifi") await audio("voice");
@@ -798,6 +816,7 @@ type EventData = {
     key: string;
     message: string;
     choices: string[] | null;
+    labels: string[] | null;
     title: string;
   };
   dismiss: string;
@@ -814,7 +833,7 @@ async function init() {
         break;
       case "task":
         log(data, "task");
-        if (!data.startsWith("Уточнение")) doing = "";
+        if (!/^(Change|Уточнение) · /.test(data)) doing = "";
         ready = 0;
         if (state.mode === "ubuntu") el("preview").hidden = true;
         break;
@@ -828,7 +847,7 @@ async function init() {
       case "result":
         log(data.text, data.state);
         ended = Date.now() + 5000;
-        finish = data.state === "done" ? "Готово" : "";
+        finish = data.state === "done" ? tr("Done") : "";
         status();
         break;
       case "listening":
@@ -854,7 +873,7 @@ async function init() {
       case "pin":
         text("ip", data.host);
         text("digits", data.pin);
-        open("pinBox", "Подключение по Wi-Fi");
+        open("pinBox", tr("Wi-Fi connection"));
         break;
       case "paired":
         if (dialog === "pinBox") {
@@ -867,15 +886,15 @@ async function init() {
         key = data.key;
         $("#question h2").textContent =
           data.title ||
-          (data.choices ? "Уточни команду" : "Разрешить действие?");
+          (data.choices ? tr("Clarify the command") : tr("Allow this action?"));
         $("#question pre").textContent = data.message;
         field("answer").hidden = !data.choices;
         field("answer").value = "";
-        text("allow", data.choices ? "Ответить" : "Разрешить");
+        text("allow", data.choices ? tr("Answer") : tr("Allow"));
         el("choices").replaceChildren(
-          ...(data.choices || []).map((v) => {
+          ...(data.choices || []).map((v, i) => {
             const b = document.createElement("button");
-            b.textContent = v;
+            b.textContent = data.labels?.[i] ?? v;
             b.onclick = () => reply(v).catch(fail);
             return b;
           }),
@@ -895,6 +914,6 @@ async function init() {
     }
   });
   render(await call<State>("status"));
-  log("F8 — диктовка с проверкой текста. Ctrl + Enter — выполнить.");
+  log(tr("F8 to dictate and check the text. Ctrl + Enter to run."));
 }
 void init().catch(fail);

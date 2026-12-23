@@ -1127,3 +1127,33 @@ dialog:has(#viewer:not([hidden])) {
     transition: none !important;
   }
 }
+
+/* Answers with lists, bold text and links. */
+.entry p,
+#body p {
+  margin: 0;
+  color: inherit;
+}
+.entry span > * + *,
+#body > * + * {
+  margin-top: 6px;
+}
+.entry ul,
+.entry ol,
+#body ul,
+#body ol {
+  margin: 0;
+  padding-left: 22px;
+  white-space: normal;
+}
+.entry li + li,
+#body li + li {
+  margin-top: 3px;
+}
+.entry a,
+#body a {
+  color: var(--accent, #a99cff);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

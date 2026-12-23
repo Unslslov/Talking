@@ -1,13 +1,42 @@
 import "@fontsource-variable/onest";
 import "./style.css";
 import "./overlay.css";
+import { rich } from "./rich";
+import { setLanguage, tr } from "./lang";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 const $ = (s: string) => document.querySelector<HTMLElement>(s)!;
+const clamp = (v: number, min: number, max: number) =>
+  Math.max(min, Math.min(v, max));
 let key = "",
-  timer = 0;
+  timer = 0,
+  /** Milliseconds an answer has left. A question has no limit. */
+  left: number | null = null,
+  since = 0,
+  over = false;
+/** The time on screen grows with the text and stands while the mouse is here. */
+function run() {
+  clearTimeout(timer);
+  if (left === null || over) return;
+  since = Date.now();
+  timer = window.setTimeout(() => close(), left);
+}
+function hold() {
+  if (over) return;
+  over = true;
+  clearTimeout(timer);
+  // After the mouse leaves there is a moment to come back.
+  if (left !== null) left = Math.max(left - (Date.now() - since), 1500);
+}
+document.documentElement.addEventListener("mousemove", hold);
+document.documentElement.addEventListener("mouseleave", () => {
+  over = false;
+  run();
+});
 async function close(yes = false) {
   clearTimeout(timer);
+  left = null;
+  over = false;
   await invoke("command", {
     op: key === "open" ? (yes ? "open" : "hide") : key ? "reply" : "hide",
     args: { text: yes ? "yes" : "", key },
@@ -16,20 +45,25 @@ async function close(yes = false) {
 $(".close").onclick = () => close();
 $("#no").onclick = () => close();
 $("#yes").onclick = () => close(true);
-void listen<{ text: string; key: string; title: string }>(
-  "notice",
-  ({ payload }) => {
-    clearTimeout(timer);
-    key = payload.key;
-    $("h3").textContent =
-      payload.title || (key ? "Разрешить действие?" : "Ответ");
-    $("#body").textContent = payload.text;
-    $("#body").scrollTop = 0;
-    // "open" only brings the main window forward, the answer is given there.
-    const visit = key === "open";
-    $("#no").hidden = visit;
-    $("#yes").textContent = visit ? "Ответить" : "Разрешить";
-    $(".row").hidden = !key;
-    if (!key) timer = window.setTimeout(() => close(), 22000);
-  },
-);
+void listen<{
+  text: string;
+  key: string;
+  title: string;
+  language: string;
+}>("notice", ({ payload }) => {
+  over = false;
+  key = payload.key;
+  setLanguage(payload.language);
+  $("h3").textContent =
+    payload.title || (key ? tr("Allow this action?") : tr("Reply"));
+  if (key) $("#body").textContent = payload.text;
+  else $("#body").replaceChildren(rich(payload.text));
+  $("#body").scrollTop = 0;
+  // "open" only brings the main window forward, the answer is given there.
+  const visit = key === "open";
+  $("#no").hidden = visit;
+  $("#yes").textContent = visit ? tr("Answer") : tr("Allow");
+  $(".row").hidden = !key;
+  left = key ? null : clamp(6000 + 60 * payload.text.length, 8000, 60000);
+  run();
+});

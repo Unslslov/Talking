@@ -193,10 +193,11 @@ pub fn prompt(
     image: Option<&String>,
     stop: &AtomicBool,
     cut: &dyn Fn() -> bool,
+    sink: Option<&mut series::Sink>,
 ) -> Result<V> {
     let (url, name) = endpoint(model)?;
     let key = secret(model)?;
-    exchange(url, name, &key, talk, text, image, stop, cut)
+    exchange(url, name, &key, talk, text, image, stop, cut, sink)
 }
 #[allow(clippy::too_many_arguments)]
 fn exchange(
@@ -208,6 +209,7 @@ fn exchange(
     image: Option<&String>,
     stop: &AtomicBool,
     cut: &dyn Fn() -> bool,
+    mut sink: Option<&mut series::Sink>,
 ) -> Result<V> {
     loop {
         let other = OTHER.lock().unwrap().iter().any(|m| m == name);
@@ -247,22 +249,35 @@ fn exchange(
                 let _ = tx.send(Event::Fail(0, e.to_string()));
             }
         });
-        let mut answer = String::new();
+        let mut answer = series::Series::default();
         let mut used = 0;
         loop {
             check(stop)?;
             if cut() {
+                // The steps that already ran must reach the history.
+                if answer.ran() {
+                    break;
+                }
                 return Err(Cut.into());
             }
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(Event::Text(t)) => {
-                    answer += &t;
-                    if t.contains('}') && complete(&answer) {
+                    // The network thread keeps reading while a step runs here.
+                    let more = match &mut sink {
+                        Some(sink) => answer.feed(&t, *sink),
+                        None => {
+                            answer.push(&t);
+                            true
+                        }
+                    };
+                    if !more || t.contains('}') && complete(answer.text()) {
                         break;
                     }
                 }
                 Ok(Event::Usage(n)) => used = n,
                 Ok(Event::End) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                // A request is never repeated after its first steps have run.
+                Ok(Event::Fail(..)) if answer.ran() => break,
                 Ok(Event::Fail(400 | 422, why))
                     if !plain && why.to_lowercase().contains("thinking") =>
                 {
@@ -295,6 +310,7 @@ fn exchange(
         if retry {
             continue;
         }
+        let answer = answer.answer();
         ensure!(!answer.trim().is_empty(), "Пустой ответ модели");
         talk.push(json!({"role":"user","content":shorten(text)}));
         talk.push(json!({"role":"assistant","content":answer}));
@@ -393,19 +409,112 @@ mod tests {
             Some(&png),
             &stop,
             &|| false,
+            None,
         )
         .unwrap();
         assert_eq!(v["answer"], r#"{"action":"done","text":"ok"}"#);
         assert_eq!(talk.len(), 2);
         // A correction from the user interrupts an answer at once.
         let since = Instant::now();
-        let e = exchange(&url, "m", "test-key", &mut talk, "x", None, &stop, &|| {
-            since.elapsed().as_millis() > 300
-        })
+        let cut = || since.elapsed().as_millis() > 300;
+        let e = exchange(
+            &url, "m", "test-key", &mut talk, "x", None, &stop, &cut, None,
+        )
         .unwrap_err();
         assert!(e.is::<Cut>());
         assert_eq!(talk.len(), 2);
         assert!(begin.elapsed() < Duration::from_secs(4));
+    }
+    /// Serves one answer. Between its parts the server waits.
+    fn serve(parts: &'static [(u64, &'static str)]) -> String {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.local_addr().unwrap());
+        thread::spawn(move || {
+            for mut c in server.incoming().map_while(Result::ok) {
+                read(&mut c);
+                write!(c, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n").unwrap();
+                for (pause, part) in parts {
+                    thread::sleep(Duration::from_millis(*pause));
+                    let line = json!({"choices":[{"delta":{"content":part}}]});
+                    if write!(c, "data: {line}\n\n").and(c.flush()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        url
+    }
+    fn play(url: &str, talk: &mut Vec<V>, cut: &dyn Fn() -> bool, sink: &mut series::Sink) -> V {
+        let stop = AtomicBool::new(false);
+        exchange(
+            url,
+            "m",
+            "test-key",
+            talk,
+            "x",
+            None,
+            &stop,
+            cut,
+            Some(sink),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn on_the_fly() {
+        let url = serve(&[
+            (0, r#"{"action":"batch","steps":[{"action":"click","id":1}"#),
+            (500, r#",{"action":"click","id":2}"#),
+            (500, r#",{"action":"click","id":3}]}"#),
+        ]);
+        // Steps run while the model is still writing, even if they are slow.
+        let begin = Instant::now();
+        let mut seen = vec![];
+        let v = play(&url, &mut vec![], &|| false, &mut |_, step| {
+            seen.push((begin.elapsed().as_millis(), step.to_owned()));
+            thread::sleep(Duration::from_millis(400));
+            true
+        });
+        assert_eq!(seen.len(), 3);
+        assert!(
+            seen[0].0 < 400 && begin.elapsed().as_millis() < 1900,
+            "{seen:?}"
+        );
+        assert!(s(&v, "answer").ends_with(r#""id":3}]}"#));
+        // A failed step drops the rest without waiting for it.
+        let begin = Instant::now();
+        let mut talk = vec![];
+        let mut n = 0;
+        play(&url, &mut talk, &|| false, &mut |_, _| {
+            n += 1;
+            n < 2
+        });
+        assert!(begin.elapsed().as_millis() < 950);
+        let told: V = serde_json::from_str(s(&talk[1], "content")).unwrap();
+        assert_eq!(told["steps"], json!([{"action":"click","id":1}]));
+        // The user interrupts between the steps: what has run is kept.
+        let ran = std::cell::Cell::new(false);
+        let v = play(&url, &mut vec![], &|| ran.get(), &mut |_, _| {
+            ran.set(true);
+            true
+        });
+        let v: V = serde_json::from_str(s(&v, "answer")).unwrap();
+        assert_eq!(v["steps"].as_array().unwrap().len(), 1);
+    }
+    #[test]
+    fn broken_line() {
+        // The connection ends after one step. It must not run twice.
+        let url = serve(&[(
+            0,
+            r#"{"action":"batch","steps":[{"action":"click","id":1},{"ac"#,
+        )]);
+        let mut n = 0;
+        let v = play(&url, &mut vec![], &|| false, &mut |_, _| {
+            n += 1;
+            true
+        });
+        assert_eq!(n, 1);
+        let v: V = serde_json::from_str(s(&v, "answer")).unwrap();
+        assert_eq!(v["steps"].as_array().unwrap().len(), 1);
     }
     #[test]
     fn second_protocol() {
@@ -441,6 +550,7 @@ mod tests {
             Some(&png),
             &AtomicBool::new(false),
             &|| false,
+            None,
         )
         .unwrap();
         assert_eq!(v["answer"], r#"{"action":"x"}"#);

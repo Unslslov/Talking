@@ -37,3 +37,6 @@ article .row {
 .row button {
   min-width: 120px;
 }
+#body > * {
+  white-space: pre-wrap;
+}

@@ -1,0 +1,32 @@
+{
+  "name": {
+    "message": "Talking · Мой Chrome"
+  },
+  "description": {
+    "message": "Управление собственными фоновыми вкладками Talking в этом профиле Chrome"
+  },
+  "title": {
+    "message": "Talking · Доступ к сайтам"
+  },
+  "checking": {
+    "message": "Проверяю подключение…"
+  },
+  "about": {
+    "message": "Доступ ко всем сайтам HTTP и HTTPS в этом профиле. Talking передаёт модели текст страниц в своих фоновых вкладках. Чтобы забрать вкладку, выбери её."
+  },
+  "disable": {
+    "message": "Отключить доступ"
+  },
+  "enable": {
+    "message": "Подключить все сайты"
+  },
+  "off": {
+    "message": "Отключено"
+  },
+  "connected": {
+    "message": "Подключено"
+  },
+  "retry": {
+    "message": "Открой настройку Chrome в Talking и повтори"
+  }
+}

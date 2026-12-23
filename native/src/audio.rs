@@ -249,13 +249,17 @@ fn spoken(phrase: &str) -> String {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(|w| match w {
-            "дипсик" => r"(?:дип[\s-]*с[ие]к|deep[\s-]*seek|dip[\s-]*si[ck])".into(),
+            "дипсик" | "deepseek" => {
+                r"(?:дип[\s-]*с[ие]к|deep[\s-]*seek|dip[\s-]*si[ck])".into()
+            }
+            "стоп" | "stop" => "(?:стоп|stop)".into(),
             _ => regex::escape(w),
         })
         .collect::<Vec<_>>()
         .join(r"[^\p{L}\p{N}]+")
 }
-const GO: [&str; 7] = [
+const GO: [&str; 8] = [
+    "continue",
     "продолжай",
     "продолжить",
     "продолжаем",
@@ -265,7 +269,8 @@ const GO: [&str; 7] = [
     "работай",
 ];
 /// Bare words that end a paused task. Outside a pause only the stop phrase does.
-const NO: [&str; 6] = [
+const NO: [&str; 7] = [
+    "stop",
     "стоп",
     "отмена",
     "отмени",
@@ -603,6 +608,7 @@ mod tests {
         );
         assert_eq!(activate("Дипсик", "Привет", true, true), Action::None);
         assert_eq!(activate("Дипсик", "Дипсик", false, true), Action::Hold);
+        assert_eq!(activate("DeepSeek", "Дипсик!", false, true), Action::Hold);
         assert_eq!(
             activate("Дипсик", "Дипсик, лучше в Блокноте", false, true),
             Action::Task("лучше в Блокноте".into())
@@ -655,6 +661,9 @@ mod tests {
             ("Стоп, Дипсик", "стоп, DeepSeek!", true),
             ("Стоп, Дипсик", "Стоп, Дипсик, это не то", false),
             ("Стоп, Дипсик", "Стоп", false),
+            // The English defaults understand the same Russian speech.
+            ("Stop, DeepSeek", "Стоп, Дипсик.", true),
+            ("Stop, DeepSeek", "Стоп", false),
             ("Всё, хватит", "все хватит", true),
             ("Комета, отбой", "Комета отбой", true),
             ("", "", false),

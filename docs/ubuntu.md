@@ -2,9 +2,9 @@
 
 # Ubuntu virtual desktop
 
-Try the command "Open the editor, write a three-item plan for tomorrow, save it with Ctrl+S and check Result.txt" and wait for Ubuntu to load. Then open the journal in the top right corner and press Ubuntu screen («Экран Ubuntu»). The last frame is updated after every step. Keys you press in that window are not sent to the guest system.
+Try the command "Open the editor, write a three-item plan for tomorrow, save it with Ctrl+S and check Result.txt" and wait for Ubuntu to load. Then open the journal in the top right corner and press Ubuntu screen. The last frame is updated after every step. Keys you press in that window are not sent to the guest system.
 
-The Mousepad editor, Thunar, a calculator and a terminal are available. The editor opens `~/Result.txt` by default. Save Result.txt («Сохранить Result.txt») exports the last received version to a location you choose in Windows (UTF-8, up to 256,000 bytes). Save the result before the next Ubuntu run. The VM shuts down after every task, and changes to its disk are discarded. It has no shared folder, no access to Windows drives and no outbound internet. Use My Computer for websites.
+The Mousepad editor, Thunar, a calculator and a terminal are available. The editor opens `~/Result.txt` by default. Save Result.txt exports the last received version to a location you choose in Windows (UTF-8, up to 256,000 bytes). Save the result before the next Ubuntu run. The VM shuts down after every task, and changes to its disk are discarded. It has no shared folder, no access to Windows drives and no outbound internet. Use My Computer for websites.
 
 Interface actions inside the VM run automatically. Starting a terminal through `launch` and the direct `terminal` command have a separate confirmation. Do not rely on this to prevent code from running inside the guest system. Tesseract may misread words in icons and small text. At every step the model receives the recognized words, their coordinates, the command output and the first 2,500 characters of Result.txt. The frame itself stays on your computer.
 
