@@ -1,0 +1,15 @@
+[← Talking](../README.md)
+
+# Roadmap
+
+The goal is a counterpart to Skydive for Windows. Talking does not build its own agent harness: DeepSeek Harness or a direct model connection handles the planning.
+
+| Area | Available now | Next |
+| --- | --- | --- |
+| Speed | Direct streaming connection, action series, waiting for screen changes | A model that accepts a video stream |
+| Vision | UI Automation and continuous watching of a Windows window | Images of Chrome tabs, several windows at once |
+| Working ahead | Recognition during pauses, quick program start | Streaming recognition and preparing actions mid-phrase |
+| Corrections on the go | By voice and text, the model's reply is interrupted at once | Editing a single step of a series |
+| Hints | Frames, arrows and labels for Windows elements | Step-by-step guidance, hints on Chrome pages |
+| Protection | Rules based on the action and the place, a pause before risky steps | A separate supervising model |
+| Installation | Optional components, an in-app check | A ready-made installer, the extension in the Chrome Web Store |

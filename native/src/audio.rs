@@ -241,7 +241,7 @@ enum Action {
     Hold,
     Task(String),
 }
-/// A pattern for a spoken phrase. Punctuation and spelling of "дипсик" may vary.
+/// A pattern for a spoken phrase. Punctuation and spelling of the default wake word may vary.
 fn spoken(phrase: &str) -> String {
     phrase
         .to_lowercase()

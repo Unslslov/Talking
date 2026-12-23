@@ -1,0 +1,51 @@
+[← Talking](../README.md)
+
+# How Talking works
+
+## What limits the model
+
+The model may reason and plan more broadly than Talking allows, but it controls the computer only through the actions built into the app. If there is no suitable action, the model cannot carry out its plan directly, even when it knows the solution.
+
+```text
+Voice or text command
+      ↓
+Talking sends the request and the current state
+      ↓
+The model returns JSON with one action or a series of up to 8
+      ↓
+Talking checks restrictions and asks for confirmation if needed
+      ↓
+Talking performs the action
+      ↓
+The new state goes back to the model
+```
+
+The cycle repeats until the model returns `done`, the task is stopped or the steps run out. An ordinary question is answered right away, without this cycle.
+
+| Capability | Current implementation |
+| --- | --- |
+| Reasoning and planning | Depends on the selected model |
+| Controlling Windows | Finding and starting programs, choosing windows, elements and fields, pointer, scrolling, dragging, typing and keys, on-screen hints. Ctrl, Shift and Alt shortcuts work only with Own mouse turned off |
+| Working with files | No separate tool. In Windows through program interfaces, in Ubuntu through programs and the terminal |
+| PowerShell and CMD | No separate action. The model's instructions forbid typing shell commands into Windows windows, but nothing technically blocks it |
+| Bash | Only inside the temporary virtual Ubuntu, up to 25 seconds per command |
+| Internet | Through the extension in your Chrome. The virtual Ubuntu has no outbound access |
+| Controlling the browser | Content of its own background tabs only. Tab groups can be listed, expanded and collapsed |
+| Talking source code | Files from `list_sources`, one fragment at a time after review |
+| Task length | Up to 350 steps |
+| Harness tools | Terminal, files, web, skills and subagents are disabled in `account.yml`. Harness runs in read-only mode |
+| Adding new tools | The model cannot add them itself. Talking works as an MCP server but does not connect to other servers |
+
+No confirmations removes only the requests to approve actions. The pause before sending and deleting, the set of actions, the step limit and the restrictions from Settings all remain, and changes to settings and source files through MCP still need a review. In Chrome, the only restriction that applies is the ban on sending messages.
+
+## Speed
+
+The journal shows how long each action and each model reply took. Skydive streams continuous screen video and audio to a specialized model. Talking also watches the window continuously, but its model receives separate frames and answers step by step, so speed depends mostly on the model's response time. A direct connection is usually faster than Harness: it turns off long reasoning where the server allows it, and starts an action before the reply has finished.
+
+## Access boundaries
+
+The command text, the action history of the current task and the text of elements or pages are sent to the selected provider, either directly or through Harness. Harness may store history in WSL. Do not select windows with secrets or give access to sensitive pages. The provider's subscription may have limits. The `account.yml` file gives access to the standard DSH credential store without copying passwords. The working Web profile is not changed.
+
+In the browser, reading Talking's tabs and interacting with forms and buttons needs confirmation unless No confirmations is on.
+
+Window mode works through UI Automation. Consent is needed before any content is sent for the first time. Invoke, SelectionItem, Toggle, ExpandCollapse and SetValue are supported. SetValue replaces the entire content of a field. Do not change the selected window until the action is complete. An app may open a dialog or switch the focus by itself. Graphics canvases, games, some editors and elevated windows may be unavailable. With Own mouse on, the virtual pointer and input work too. The shared mouse is never used in this mode.

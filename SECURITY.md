@@ -1,19 +1,19 @@
-# Безопасность Talking
+# Talking security
 
-## Как сообщить о проблеме
+## Reporting a problem
 
-Если на вкладке Security доступна кнопка **Report a vulnerability**, отправьте закрытый отчёт. Иначе попросите владельца репозитория организовать приватный канал, не публикуя подробности проблемы. Приложите версию Windows, хеш коммита, ожидаемое и фактическое поведение, а также шаги воспроизведения на тестовых данных.
+If the Security tab offers a **Report a vulnerability** button, send a private report. Otherwise, ask the repository owner to arrange a private channel without publishing details of the problem. Include the Windows version, the commit hash, the expected and actual behavior, and steps to reproduce the problem with test data.
 
-Удалите из примеров реальные команды пользователя, адреса, снимки экрана, ключи, PIN и журналы. Не прикладывайте содержимое папок Talking и TalkingMic из LocalAppData.
+Remove real user commands, addresses, screenshots, keys, PINs and logs from your examples. Do not attach the contents of the Talking and TalkingMic folders from LocalAppData.
 
-## Перед запуском
+## Before you run it
 
-- Оставьте подтверждения включёнными. Проверьте выбранное окно, адрес и действие перед вводом, оплатой, отправкой или удалением. Содержимое сайтов и документов может повлиять на ответ модели.
-- Начните с тестового окна без личных данных. Провайдер модели может получать команды, текст интерфейса и снимки окон. Режим «Окно» ограничивает выбор цели, но приложения могут открывать диалоги и менять фокус.
-- Используйте **Ctrl + Alt + F12**, чтобы запросить остановку, отключить прослушивание и вернуть подтверждения. Уже начатое действие может завершиться.
-- Включайте голосовую активацию только там, где допустима запись окружающей речи. Talking не проверяет личность говорящего.
-- Подключайте только доверенные MCP-клиенты. Проверяйте изменения кода до подтверждения и повторной сборки. Выдавайте расширению Chrome доступ только к нужным сайтам.
+- Leave confirmations on. Check the selected window, the address and the action before typing, paying, sending or deleting. The content of websites and documents can influence the model's reply.
+- Start with a test window that has no personal data. The model provider may receive commands, interface text and window screenshots. Window mode («Окно») limits the choice of target, but apps can open dialogs and change the focus.
+- Use **Ctrl + Alt + F12** to request a stop, turn off listening and bring confirmations back. An action that has already started may finish.
+- Turn on voice activation only where recording nearby speech is acceptable. Talking does not verify the speaker's identity.
+- Connect only MCP clients you trust. Review code changes before approving them and rebuilding. Give the Chrome extension access only to the sites you need.
 
-## Локальные файлы
+## Local files
 
-Храните ключ OpenCode в настройках приложения. В `account.yml` указывайте только имена переменных окружения. Не коммитьте `key.bin`, `server.pem`, `signing.p12`, `signpass`, SSH-ключи, образы виртуальных машин, записи речи и резервные копии. Перед отправкой проверяйте `git diff --cached`. Если секрет попал в историю, отзовите его у провайдера и замените.
+Keep the OpenCode key in the app's settings. In `account.yml`, specify only the names of environment variables. Do not commit `key.bin`, `server.pem`, `signing.p12`, `signpass`, SSH keys, virtual machine images, speech recordings or backups. Check `git diff --cached` before you push. If a secret has entered the history, revoke it with the provider and replace it.

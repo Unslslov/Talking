@@ -1,32 +1,34 @@
-# Talking для Windows
+# Talking for Windows
 
-Запустите Talking.cmd в корне проекта. При первом запуске он соберёт приложение. [Требования и первый запуск](../README.md#первый-запуск-на-windows). Настройки хранятся в %LOCALAPPDATA%\Talking\settings.json. Прослушивание и автоматические подтверждения при старте выключены.
+Run `Talking.cmd` in the project root. It builds the app on the first run. After changing the source, close Talking and any talking-bridge processes, run `native\build.cmd` and start it again. See [requirements and first run](../README.md#install). Settings are stored in `%LOCALAPPDATA%\Talking\settings.json`. Listening and automatic approval are off at startup.
 
-## Быстрый старт
+The interface is in Russian. This document uses English names, and the user guide lists [the matching labels on screen](../docs/guide.md#interface-language).
 
-- Ctrl + Enter запускает команду. При первом запросе создаётся сессия Harness. «Новая сессия» сбрасывает контекст текущего диалога в приложении.
-- F8 или кнопка микрофона рядом с «Выполнить» начинает и заканчивает диктовку. «Отменить запись» сбрасывает её. «Слушать» включает постоянное локальное распознавание. После отдельного слова активации есть 8 секунд для команды.
-- Двойное нажатие Esc останавливает задачу. Ctrl + Alt + F12 останавливает задачу, а также отключает прослушивание и автоматические подтверждения. Уже выполненные действия сохраняются.
-- В режиме «Окно» выбери нужное окно в списке. «Мой компьютер» даёт доступ к Windows и личному Chrome. В Ubuntu доступен предварительный просмотр и выгрузка Result.txt.
-- Ограничения проверяют команды и заявленные последствия. Они не гарантируют изоляцию от действий, которые неправильно распознала модель. Перед включением автоматических подтверждений учитывай доступ к личным данным.
+## Quick start
 
-## Подключения
+- Ctrl + Enter runs a command. The first request creates a Harness session, unless Talking uses a direct connection. New session clears the context of the current dialogue in the app.
+- F8 or the microphone button next to Run starts and ends dictation. Cancel recording («Отменить запись») discards it. Listen turns on continuous local recognition. After the wake word alone, you have 8 seconds to say a command.
+- Pressing Esc twice stops the task. Ctrl + Alt + F12 stops the task and also turns off listening and automatic approval. Actions already performed are not undone.
+- In Window mode, select a window from the list. My Computer gives access to Windows and your own Chrome. Ubuntu offers a preview and export of Result.txt.
+- Restrictions check commands and their declared consequences. They do not guarantee protection from actions the model misjudged. Consider what personal data is within reach before you turn on automatic approval.
 
-Chrome использует расширение chrome_extension. В разделе «Подключения» нажми «Зарегистрировать», затем обнови расширение на chrome://extensions и проверь связь. Регистрация меняет путь к обработчику local.talking.chrome в HKCU для текущего пользователя.
+## Connections
 
-Для MCP скопируй конфигурацию из «Подключения» для Windows, WSL или Codex. Она указывает на talking-bridge.exe с параметром --mcp. Клиент подключается локально к работающему приложению. Изменения настроек и исходников требуют отдельного согласия. Перед редактированием сохраняется предыдущая версия файла в %LOCALAPPDATA%\Talking\mcp-backups. Для применения правок Rust и TypeScript пересобери приложение.
+Chrome uses the extension in `chrome_extension`. In Connections press Register, then reload the extension at `chrome://extensions` and check the connection. Registration changes the path to the `local.talking.chrome` handler in HKCU for the current user.
 
-Для телефона [собери TalkingMic.apk](../README.md#микрофон-по-wi-fi-без-adb) на своём ПК. Скрипт создаст соответствующий ему %LOCALAPPDATA%\TalkingMic\server.pem. Выбери сетевой адрес ПК. Одноразовый PIN действует до пяти минут, при пяти ошибках приёмник закрывается. Для ADB нужны инструменты bin\scrcpy-win64-v5.0.1.
+For MCP, copy the configuration for Windows, WSL or Codex from Connections. It points to `talking-bridge.exe` with the `--mcp` parameter. The client connects locally to the running app. Changes to settings and source files need separate consent. Before an edit, the previous version of the file is saved in `%LOCALAPPDATA%\Talking\mcp-backups`. Rebuild the app to apply changes to Rust and TypeScript.
 
-## Сборка
+For a phone, [build TalkingMic.apk](../docs/microphone.md#wi-fi-microphone-without-adb) on your own PC. The script creates the matching `%LOCALAPPDATA%\TalkingMic\server.pem`. Select the PC's network address. The one-time PIN works for up to five minutes, and the receiver closes after five wrong attempts. ADB needs the tools in `bin\scrcpy-win64-v5.0.1`.
 
-Закрой приложение и запусти native\build.cmd. Нужны Rust для MSVC, Visual Studio Build Tools с C++, Windows SDK, Node.js и npm. Для запуска нужны WebView2 и файлы проекта. Оставь оба EXE в native\target\release. При изменении пути к обработчику перерегистрируй Chrome.
+## Build
 
-Локальное распознавание использует bin\hex.exe и модель gigaam_v3. WSL и Harness не нужны, если в «Подключениях» сохранён ключ OpenCode. Для Harness нужны Ubuntu в WSL2, настроенный dsh, account.yml и учётные данные провайдера. acp.sh запускает dsh в режиме read-only. Работа с виртуальной машиной использует runner.sh, desktop/vm.py, desktop/guest.py и установленный в WSL комплект QEMU.
+Close the app and run `native\build.cmd`. You need Rust for MSVC, Visual Studio Build Tools with C++, the Windows SDK, Node.js and npm. Running the app needs WebView2 and the project files. Keep both EXE files in `native\target\release`. If the handler path changes, register Chrome again.
 
-## Проверки
+Local recognition uses `bin\hex.exe` and the `gigaam_v3` model. Test it on your own WAV file with `.\bin\hex.exe transcribe --model gigaam_v3 --language ru .\sample.wav` from the project root. WSL and Harness are not needed if an OpenCode key is saved in Connections. Harness needs Ubuntu on WSL2, a configured `dsh`, `account.yml` and the provider's credentials. `acp.sh` starts `dsh` in read-only mode. The virtual machine uses `runner.sh`, `desktop/vm.py`, `desktop/guest.py` and a QEMU setup installed in WSL.
 
-Выполняй из native при закрытом основном окне.
+## Checks
+
+Run these from `native` with the main window closed.
 
     npm.cmd run build
     cargo fmt --check
@@ -36,4 +38,6 @@ Chrome использует расширение chrome_extension. В разде
     cargo build --locked --release
     node smoke.cjs release --vm
 
-Для теста TLS нужен python.exe со стандартной библиотекой. Тест hand::tests::focus_returns проверяет возврат фокуса на двух процессах. Тест hand::tests::window открывает своё окно и проверяет виртуальную мышь. Скрипт fixture.py запускается в WSL через python3. Вторая команда cargo test дополнительно использует локальные WAV-файлы, TLS-сертификат и APK, создаёт и возобновляет сессию Harness без отправки текста модели. Сквозная проверка запускает копию EXE с временными настройками, тестовое окно Windows, локальные имитации ACP и Chrome. Параметр --vm включает настоящую временную Ubuntu.
+The TLS test needs `python.exe` with the standard library. The `hand::tests::focus_returns` test checks that focus is returned, using two processes. The `hand::tests::window` test opens its own window and checks the virtual mouse. `fixture.py` runs in WSL through `python3`.
+
+The second `cargo test` command also uses local WAV files, the TLS certificate and the APK, and creates and resumes a Harness session without sending text to the model. The end-to-end test starts a copy of the EXE with temporary settings, a test Windows window, and local stand-ins for ACP and Chrome. The `--vm` parameter includes a real temporary Ubuntu.
