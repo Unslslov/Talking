@@ -26,7 +26,7 @@
 Talking turns a request into actions in Windows programs, your own Chrome or a disposable Ubuntu desktop. The model proposes steps, and Talking checks each one before carrying it out. You can keep working in another window, correct the agent as it goes, or stop it at any moment.
 
 > [!NOTE]
-> The interface and voice recognition are in Russian. The [user guide](docs/guide.md#interface-language) lists every button and phrase in both languages.
+> The interface and voice recognition are in Russian for now. Labels in the screenshots are translated. The [user guide](docs/guide.md#interface-language) lists every button and phrase in both languages.
 
 ## Install
 
