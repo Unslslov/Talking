@@ -24,7 +24,7 @@ For a phone, [build TalkingMic.apk](../docs/microphone.md#wi-fi-microphone-witho
 
 Close the app and run `native\build.cmd`. You need Rust for MSVC, Visual Studio Build Tools with C++, the Windows SDK, Node.js and npm. Running the app needs WebView2 and the project files. Keep both EXE files in `native\target\release`. If the handler path changes, register Chrome again.
 
-Local recognition uses `bin\hex.exe` and the `gigaam_v3` model. Test it on your own WAV file with `.\bin\hex.exe transcribe --model gigaam_v3 --language ru .\sample.wav` from the project root. WSL and Harness are not needed if an OpenCode key is saved in Connections. Harness needs Ubuntu on WSL2, a configured `dsh`, `account.yml` and the provider's credentials. `acp.sh` starts `dsh` in read-only mode. The virtual machine uses `runner.sh`, `desktop/vm.py`, `desktop/guest.py` and a QEMU setup installed in WSL.
+Speech recognition is in `src/speech.rs`: GigaAM v4 through ONNX Runtime, which is loaded from `%LOCALAPPDATA%\Talking\speech` when the microphone is turned on. `src/install.rs` holds the addresses and checksums of [the downloaded files](../docs/guide.md#speech-recognition). WSL and Harness are not needed if an OpenCode key is saved in Connections. Harness needs Ubuntu on WSL2, a configured `dsh`, `account.yml` and the provider's credentials. `acp.sh` starts `dsh` in read-only mode. The virtual machine uses `runner.sh`, `desktop/vm.py`, `desktop/guest.py` and a QEMU setup installed in WSL.
 
 ## Checks
 
@@ -38,6 +38,8 @@ Run these from `native` with the main window closed.
     cargo build --locked --release
     node smoke.cjs release --vm
 
+`speech::tests::parity` compares recognition with the original code of GigaAM. Set `TALKING_SPEECH_TEST` to a folder with the model, `ref.pcm` (16 kHz, 16 bit, mono) and `ref.json`, which lists the numbers of word pieces for packets of 160, 320 and 640 ms and for the whole recording (`0`). `install::tests::package` needs `TALKING_SPEECH_PACKAGE`, the path of the ONNX Runtime package.
+
 The TLS test needs `python.exe` with the standard library. The `hand::tests::focus_returns` test checks that focus is returned, using two processes. The `hand::tests::window` test opens its own window and checks the virtual mouse. `overlay::tests::below_the_drawing` checks when a drawing must disappear. These window tests compete for the focus, so run them one at a time with `--test-threads=1`. `fixture.py` runs in WSL through `python3`.
 
-The second `cargo test` command also uses local WAV files, the TLS certificate and the APK, and creates and resumes a Harness session without sending text to the model. The end-to-end test starts a copy of the EXE with temporary settings, a test Windows window, and local stand-ins for ACP and Chrome. The `--vm` parameter includes a real temporary Ubuntu.
+The second `cargo test` command also uses the speech model with WAV files from `bin`, the TLS certificate and the APK, and creates and resumes a Harness session without sending text to the model. The end-to-end test starts a copy of the EXE with temporary settings, a test Windows window, and local stand-ins for ACP and Chrome. The `--vm` parameter includes a real temporary Ubuntu.

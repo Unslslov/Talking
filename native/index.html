@@ -157,6 +157,13 @@
         <input name="theme" type="hidden" />
 
         <label
+          >Speech recognition<select name="compute">
+            <option value="auto">Automatic, whichever is faster</option>
+            <option value="cpu">Processor</option>
+            <option value="gpu">Video card</option>
+          </select></label
+        >
+        <label
           >Model connection<select name="connection">
             <option value="auto">Automatic</option>
             <option value="direct">Direct, without WSL</option>
@@ -190,9 +197,8 @@
           >Stop phrase<input id="haltInput" maxlength="36" required
         /></label>
         <small
-          >Write it the way you say it. Speech is recognized in Russian. Words
-          of two or more syllables that do not come up in ordinary talk work
-          best.</small
+          >Write it the way you say it, in English or Russian. Words of two or
+          more syllables that do not come up in ordinary talk work best.</small
         >
         <button class="primary">Save</button>
       </form>
@@ -212,6 +218,17 @@
           /><button id="saveKey">Save</button
           ><button id="dropKey">Remove</button>
         </div>
+        <hr />
+        <h3>Voice</h3>
+        <p id="speechNote">
+          Speech is recognized on your computer by GigaAM v4. Its files take
+          about 280 MB.
+        </p>
+        <div class="row">
+          <button id="speech">Download</button
+          ><progress id="speechPart" max="100" value="0" hidden></progress>
+        </div>
+        <small id="speechText" role="status"></small>
         <hr />
         <h3>Components</h3>
         <p>

@@ -26,7 +26,7 @@
 Talking turns a request into actions in Windows programs, your own Chrome or a disposable Ubuntu desktop. The model proposes steps, and Talking checks each one before carrying it out. You can keep working in another window, correct the agent as it goes, or stop it at any moment.
 
 > [!NOTE]
-> Talking starts in English. You can switch to Russian in Settings, and the app remembers your choice. Voice recognition is set up for Russian speech, so [voice commands](docs/guide.md#voice-phrases) are spoken in Russian.
+> Talking starts in English. You can switch to Russian in Settings, and the app remembers your choice. [Voice commands](docs/guide.md#voice-phrases) work in both languages.
 
 ## Install
 
@@ -76,6 +76,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 
 **Speed**
 
+- **Listening while you speak.** Words are recognized as you say them. The agent pauses as soon as it hears its name, and a request goes to the model at the first short pause.
 - **Simple commands run locally.** Opening a known app needs no model.
 - **Actions on the fly.** One model reply can contain up to 8 steps. With a direct connection, steps in Windows run while the model is still writing the rest.
 - **Live vision.** The selected window is watched at about five frames per second, and the model gets a fresh image when it changes.
@@ -102,19 +103,19 @@ Esc Esc             Stop the task from any window
 Ctrl + Alt + F12    Stop everything and turn the microphone off
 ```
 
-"DeepSeek" is the default wake word. You can change it and the stop phrase in the app. Voice commands are spoken in Russian, and the [phrase list](docs/guide.md#voice-phrases) shows what to say.
+"DeepSeek" is the default wake word. You can change it and the stop phrase in the app. The [phrase list](docs/guide.md#voice-phrases) shows what to say in English and Russian.
 
 ## Optional components
 
 | To use | You need |
 | --- | --- |
-| Voice | [Hex for Windows](https://github.com/anomalyco/hex/releases): put `hex.exe` in a `bin` folder in the project root |
+| Voice | About 280 MB of files: open **Connections** and press **Download** under Voice. See [Speech recognition](docs/guide.md#speech-recognition) |
 | Chrome | The unpacked extension from `chrome_extension`. See [Chrome setup](docs/chrome.md) |
 | A phone as the microphone | Talking Mic over Wi-Fi, or ADB. See [Phone microphone](docs/microphone.md) |
 | Ubuntu desktop | WSL2, KVM, QEMU and your own guest image. See [Ubuntu](docs/ubuntu.md) |
 | Harness instead of a direct connection | WSL2 with a configured `dsh`. See [Models](docs/models.md) |
 
-Version 3.9.1 of Hex was used locally. In the app, **Check components** shows what was found.
+In the app, **Check components** shows what was found.
 
 ## Documentation
 
@@ -132,7 +133,7 @@ Version 3.9.1 of Hex was used locally. In the app, **Check components** shows wh
 
 ## Privacy
 
-Speech is recognized on your computer. Command text, window and page content, and screenshots of the selected window go to the model provider you choose. Do not use Talking with windows or pages that contain secrets. See [Access boundaries](docs/how-it-works.md#access-boundaries).
+Speech is recognized on your computer by [GigaAM v4](https://github.com/salute-developers/GigaAM) on ONNX Runtime. Command text, window and page content, and screenshots of the selected window go to the model provider you choose. Do not use Talking with windows or pages that contain secrets. See [Access boundaries](docs/how-it-works.md#access-boundaries).
 
 ## Contributing
 

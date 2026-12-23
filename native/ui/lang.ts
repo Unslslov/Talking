@@ -55,8 +55,21 @@ const russian: Record<string, string> = {
   "Cursor preview": "Вид курсора",
   "Choose a file": "Выбрать файл",
   Save: "Сохранить",
-  "Write it the way you say it. Speech is recognized in Russian. Words of two or more syllables that do not come up in ordinary talk work best.":
-    "Пиши так, как произносишь. Лучше работают слова из двух и более слогов, которые не звучат в обычном разговоре.",
+  "Write it the way you say it, in English or Russian. Words of two or more syllables that do not come up in ordinary talk work best.":
+    "Пиши так, как произносишь, на русском или английском. Лучше всего подходят слова из двух и более слогов, которых нет в обычной речи.",
+  "Speech recognition": "Распознавание речи",
+  "Automatic, whichever is faster": "Автоматически, что быстрее",
+  Processor: "Процессор",
+  "Video card": "Видеокарта",
+  Voice: "Голос",
+  "Speech is recognized on your computer by GigaAM v4. Its files take about 280 MB.":
+    "Речь распознаёт GigaAM v4 на твоём компьютере. Файлы занимают около 280 МБ.",
+  Download: "Скачать",
+  Downloaded: "Скачано",
+  "Stop · {}%": "Остановить · {}%",
+  "Voice is ready": "Голос готов к работе",
+  "Voice needs these files. Press Download":
+    "Для голоса нужны эти файлы. Нажми «Скачать»",
   "Model without WSL": "Модель без WSL",
   "Save an OpenCode key, and Talking will reach the model directly. Windows encrypts it for your account.":
     "Сохрани ключ OpenCode, и Talking будет обращаться к модели напрямую. Windows зашифрует его для твоей учётной записи.",

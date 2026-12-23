@@ -6,6 +6,7 @@ mod direct;
 mod draw;
 mod hand;
 mod health;
+mod install;
 mod keeper;
 mod lang;
 mod models;
@@ -17,6 +18,7 @@ mod process;
 mod series;
 mod skin;
 mod sources;
+mod speech;
 mod watch;
 use anyhow::{bail, ensure, Context, Result};
 use lang::tr;
@@ -43,7 +45,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","compute":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -76,6 +78,10 @@ fn validate(mut v: V) -> Result<V> {
     ensure!(
         matches!(s(&v, "connection"), "auto" | "direct" | "harness"),
         "Неизвестный способ подключения"
+    );
+    ensure!(
+        matches!(s(&v, "compute"), "auto" | "cpu" | "gpu"),
+        "Неизвестное устройство распознавания"
     );
     for (k, error) in [
         ("wake", "Укажи слово обращения до 36 символов"),
@@ -182,6 +188,9 @@ struct Runtime {
     state: Mutex<State>,
     stop: Flag,
     listen_stop: Flag,
+    /// What was started while the user was still speaking.
+    early: Mutex<Option<Arc<agent::Early>>>,
+    ahead: Mutex<Option<agent::Ahead>>,
     finish: AtomicBool,
     board: Mutex<overlay::Board>,
 }
@@ -200,7 +209,7 @@ impl Runtime {
     fn status(&self) -> V {
         let (key, straight) = (direct::ready(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":key,"direct":straight,"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":key,"direct":straight,"speech":install::ready(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
@@ -515,6 +524,9 @@ impl Runtime {
     }
     /// Ends an idle Harness process so WSL can sleep.
     fn rest(&self) {
+        if self.lock().mic.is_empty() {
+            speech::rest()
+        }
         if let Ok(mut link) = self.link.try_lock() {
             if link
                 .as_ref()
@@ -774,6 +786,7 @@ impl Runtime {
             "models" => return Ok(models::list(self)),
             "modelImage" => return Ok(models::image(s(a, "model"))),
             "setModelImage" => return models::store(s(a, "model"), s(a, "data")),
+            "installSpeech" => install::toggle(self)?,
             "health" => return Ok(health::report(self)),
             "chrome" => return pc::chrome(json!({"action":"ping"})),
             "register" => return pc::register(),
@@ -903,6 +916,8 @@ fn main() {
                 typed: Mutex::new(None),
                 stop: Flag::default(),
                 listen_stop: Flag::default(),
+                early: Mutex::default(),
+                ahead: Mutex::default(),
                 finish: AtomicBool::new(false),
                 board: Mutex::default(),
             });

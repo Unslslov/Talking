@@ -50,11 +50,78 @@ fn local(out: Output) -> Result<cpal::Stream> {
     stream.play()?;
     Ok(stream)
 }
+/// Any microphone rate becomes 16 kHz. Sounds above 8 kHz are filtered out:
+/// otherwise they would turn into noise inside the speech.
+struct Resampler {
+    rate: u32,
+    /// Weights for every position of an output sample between input samples.
+    table: Vec<Vec<f32>>,
+    line: VecDeque<f32>,
+    phase: usize,
+}
+impl Resampler {
+    fn new(rate: u32) -> Self {
+        let common = {
+            let (mut a, mut b) = (rate, speech::RATE);
+            while b > 0 {
+                (a, b) = (b, a % b)
+            }
+            a
+        };
+        let steps = (speech::RATE / common) as usize;
+        let cut = 0.94 * f64::from(speech::RATE.min(rate)) / f64::from(rate);
+        let half = (16. / cut).ceil();
+        let table = (0..steps)
+            .map(|step| {
+                let shift = step as f64 / steps as f64;
+                let row: Vec<f64> = (0..2 * half as usize)
+                    .map(|i| {
+                        let x = i as f64 - half + 1. - shift;
+                        let angle = std::f64::consts::PI * x * cut;
+                        let wave = if x == 0. { 1. } else { angle.sin() / angle };
+                        wave * (0.5 + 0.5 * (std::f64::consts::PI * x / (half + 1.)).cos())
+                    })
+                    .collect();
+                let sum: f64 = row.iter().sum();
+                row.iter().map(|v| (v / sum) as f32).collect()
+            })
+            .collect::<Vec<Vec<f32>>>();
+        Self {
+            rate,
+            line: vec![0.; 2 * half as usize].into(),
+            table,
+            phase: 0,
+        }
+    }
+    fn feed(&mut self, data: &[i16]) -> Vec<i16> {
+        if self.rate == speech::RATE {
+            return data.to_vec();
+        }
+        let steps = self.table.len();
+        let step = self.rate as usize * steps / speech::RATE as usize;
+        let mut out = vec![];
+        for &x in data {
+            self.line.pop_front();
+            self.line.push_back(f32::from(x));
+            // The phase is counted in parts of one input sample.
+            while self.phase < steps {
+                let sum: f32 = self
+                    .line
+                    .iter()
+                    .zip(&self.table[self.phase])
+                    .map(|(a, b)| a * b)
+                    .sum();
+                out.push(sum.round() as i16);
+                self.phase += step
+            }
+            self.phase -= steps
+        }
+        out
+    }
+}
 struct Phrases {
     vad: Vad,
-    phase: u32,
-    sum: i64,
-    count: i64,
+    input: Resampler,
     frame: Vec<i16>,
     before: VecDeque<Vec<i16>>,
     recent: VecDeque<bool>,
@@ -70,9 +137,7 @@ impl Phrases {
                 webrtc_vad::SampleRate::Rate16kHz,
                 VadMode::Aggressive,
             ),
-            phase: 0,
-            sum: 0,
-            count: 0,
+            input: Resampler::new(speech::RATE),
             frame: vec![],
             before: VecDeque::new(),
             recent: VecDeque::new(),
@@ -93,84 +158,48 @@ impl Phrases {
     }
     fn feed(&mut self, rate: u32, data: &[i16], stamp: Instant) -> Vec<(Instant, Vec<i16>)> {
         let mut done = vec![];
-        for &x in data {
-            self.phase += 16000;
-            self.sum += i64::from(x);
-            self.count += 1;
-            if self.phase < rate {
+        if self.input.rate != rate {
+            self.input = Resampler::new(rate)
+        }
+        for sample in self.input.feed(data) {
+            self.frame.push(sample);
+            if self.frame.len() != 480 {
                 continue;
             }
-            let sample = (self.sum / self.count) as i16;
-            self.sum = 0;
-            self.count = 0;
-            while self.phase >= rate {
-                self.phase -= rate;
-                self.frame.push(sample);
-                if self.frame.len() != 480 {
-                    continue;
+            let block = std::mem::take(&mut self.frame);
+            let speech = self.vad.is_voice_segment(&block).unwrap_or(false);
+            if self.phrase.is_empty() {
+                self.before.push_back(block);
+                if self.before.len() > 10 {
+                    self.before.pop_front();
                 }
-                let block = std::mem::take(&mut self.frame);
-                let speech = self.vad.is_voice_segment(&block).unwrap_or(false);
-                if self.phrase.is_empty() {
-                    self.before.push_back(block);
-                    if self.before.len() > 10 {
-                        self.before.pop_front();
+                self.recent.push_back(speech);
+                if self.recent.len() > 6 {
+                    self.recent.pop_front();
+                }
+                self.voiced = self.recent.iter().filter(|x| **x).count();
+                if self.voiced >= 4 {
+                    self.phrase = self.before.drain(..).flatten().collect();
+                    self.recent.clear();
+                    self.start = stamp - Duration::from_millis(120)
+                }
+            } else {
+                self.phrase.extend(block);
+                self.voiced += speech as usize;
+                self.quiet = if speech { 0 } else { self.quiet + 1 };
+                if self.quiet >= 28 || self.phrase.len() >= 16000 * 45 {
+                    if self.voiced >= 7 {
+                        done.push((self.start, std::mem::take(&mut self.phrase)))
+                    } else {
+                        self.phrase.clear()
                     }
-                    self.recent.push_back(speech);
-                    if self.recent.len() > 6 {
-                        self.recent.pop_front();
-                    }
-                    self.voiced = self.recent.iter().filter(|x| **x).count();
-                    if self.voiced >= 4 {
-                        self.phrase = self.before.drain(..).flatten().collect();
-                        self.recent.clear();
-                        self.start = stamp - Duration::from_millis(120)
-                    }
-                } else {
-                    self.phrase.extend(block);
-                    self.voiced += speech as usize;
-                    self.quiet = if speech { 0 } else { self.quiet + 1 };
-                    if self.quiet >= 28 || self.phrase.len() >= 16000 * 45 {
-                        if self.voiced >= 7 {
-                            done.push((self.start, std::mem::take(&mut self.phrase)))
-                        } else {
-                            self.phrase.clear()
-                        }
-                        self.quiet = 0;
-                        self.voiced = 0
-                    }
+                    self.quiet = 0;
+                    self.voiced = 0
                 }
             }
         }
         done
     }
-}
-fn transcribe(data: &[i16], rate: u32, stop: &AtomicBool) -> Result<String> {
-    ensure!(!data.is_empty(), "Пустая запись");
-    let dir = tempfile::tempdir()?;
-    let wav = dir.path().join("speech.wav");
-    let mut writer = hound::WavWriter::create(
-        &wav,
-        hound::WavSpec {
-            sample_rate: rate,
-            bits_per_sample: 16,
-            channels: 1,
-            sample_format: hound::SampleFormat::Int,
-        },
-    )?;
-    for v in data {
-        writer.write_sample(*v)?
-    }
-    writer.finalize()?;
-    let mut cmd = process::cmd(root().join("bin/hex.exe"));
-    let out = process::run(
-        cmd.args(["transcribe", "--model", "gigaam_v3", "--language", "ru"])
-            .arg(wav),
-        vec![],
-        stop,
-        150,
-    )?;
-    Ok(String::from_utf8(out)?.trim().to_owned())
 }
 /// Recognition started during a pause, before the end of the phrase is certain.
 struct Draft {
@@ -178,18 +207,24 @@ struct Draft {
     len: usize,
     stop: Flag,
     text: Arc<Mutex<Option<Result<String, String>>>>,
+    /// Its text has already been looked at.
+    seen: bool,
 }
 impl Draft {
-    fn new(pcm: Vec<i16>, voiced: usize) -> Self {
+    fn new(device: String, pcm: Vec<i16>, voiced: usize) -> Self {
         let d = Self {
             voiced,
             len: pcm.len(),
             stop: Flag::default(),
             text: Default::default(),
+            seen: false,
         };
         let (stop, text) = (d.stop.clone(), d.text.clone());
         thread::spawn(move || {
-            let r = transcribe(&pcm, 16000, &stop).map_err(|e| format!("{e:#}"));
+            if stop.load(SeqCst) {
+                return;
+            }
+            let r = speech::read(&device, &pcm).map_err(|e| format!("{e:#}"));
             *text.lock().unwrap() = Some(r)
         });
         d
@@ -258,8 +293,16 @@ fn spoken(phrase: &str) -> String {
         .collect::<Vec<_>>()
         .join(r"[^\p{L}\p{N}]+")
 }
-const GO: [&str; 8] = [
+const GO: [&str; 16] = [
     "continue",
+    "go on",
+    "go ahead",
+    "keep going",
+    "carry on",
+    "proceed",
+    "never mind",
+    "nothing",
+    "it's fine",
     "продолжай",
     "продолжить",
     "продолжаем",
@@ -269,8 +312,13 @@ const GO: [&str; 8] = [
     "работай",
 ];
 /// Bare words that end a paused task. Outside a pause only the stop phrase does.
-const NO: [&str; 7] = [
+const NO: [&str; 12] = [
     "stop",
+    "stop it",
+    "cancel",
+    "cancel it",
+    "enough",
+    "that's enough",
     "стоп",
     "отмена",
     "отмени",
@@ -279,7 +327,7 @@ const NO: [&str; 7] = [
     "не надо",
 ];
 fn word(text: &str, list: &[&str]) -> bool {
-    let text = text.to_lowercase().replace('ё', "е");
+    let text = text.to_lowercase().replace('ё', "е").replace('’', "'");
     list.contains(&text.trim_matches(|c: char| !c.is_alphanumeric()))
 }
 /// The user's own stop phrase must be the whole utterance.
@@ -312,12 +360,14 @@ fn choice(text: &str, options: &[String]) -> Option<String> {
         .to_lowercase()
         .trim_matches(|c| TRIM.contains(c))
         .replace('ё', "е");
-    let x = Regex::new(r"^(?:нет )?(?:я сказал[а]?|я имел в виду|я имела в виду|выбираю|вариант) ")
-        .unwrap()
+    let x = Regex::new(
+        r"^(?:(?:нет|no),? )?(?:я сказал[а]?|я имел в виду|я имела в виду|выбираю|вариант|i said|i meant|i mean|i choose|option|the) ",
+    )
+    .unwrap()
         .replace(&x, "");
     if matches!(
         &*x,
-        "стоп" | "отмена" | "отмени" | "остановись" | "не надо" | "stop"
+        "стоп" | "отмена" | "отмени" | "остановись" | "не надо" | "stop" | "cancel"
     ) {
         return Some(String::new());
     }
@@ -325,17 +375,19 @@ fn choice(text: &str, options: &[String]) -> Option<String> {
         return Some(text.trim().to_owned());
     }
     for (i, words) in [
-        "один первый первое раз 1",
-        "два второй второе 2",
-        "три третий третье 3",
+        "один первый первое раз 1 one first",
+        "два второй второе 2 two second",
+        "три третий третье 3 three third",
     ]
     .into_iter()
     .enumerate()
     {
-        if words
-            .split_whitespace()
-            .any(|w| w == x.trim_end_matches(" вариант"))
-        {
+        if words.split_whitespace().any(|w| {
+            w == x
+                .trim_end_matches(" вариант")
+                .trim_end_matches(" option")
+                .trim_end_matches(" one")
+        }) {
             return options.get(i).cloned();
         }
     }
@@ -358,7 +410,11 @@ fn choice(text: &str, options: &[String]) -> Option<String> {
     }
     options
         .iter()
-        .find(|v| v.to_lowercase().replace('ё', "е") == x)
+        // The user may read the options in another language.
+        .find(|v| {
+            let same = |v: &str| v.to_lowercase().replace('ё', "е") == x;
+            same(v) || same(&tr(v))
+        })
         .cloned()
 }
 /// Nearby talk must not become an answer: a listed option is accepted as is,
@@ -400,19 +456,23 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
         None
     };
     let start = Instant::now();
+    let device = s(&rt.lock().options, "compute").to_owned();
+    load(rt, device.clone());
     let mut phrases = Phrases::new();
+    let mut input = Resampler::new(speech::RATE);
     let mut data = vec![];
-    let mut rate = 16000;
     let mut last = None;
     let mut ready: Option<Instant> = None;
     let mut draft: Option<Draft> = None;
+    let mut hearing: Option<Hearing> = None;
     loop {
         check(&rt.listen_stop)?;
         if record && (rt.finish.load(SeqCst) || start.elapsed().as_secs() >= 90) {
-            rt.emit("listening", json!("Распознаю локально…"));
+            rt.emit("listening", json!(tr("Распознаю локально…")));
             drop(_stream);
             drop(rx);
-            let text = transcribe(&data, rate, &rt.listen_stop)?;
+            ensure!(data.len() > 1600, "Пустая запись");
+            let text = speech::read(&device, &data)?;
             check(&rt.listen_stop)?;
             rt.emit("dictation", json!(text));
             return Ok(());
@@ -426,9 +486,16 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
             rt.emit("paired", V::Null)
         }
         if record {
-            data.extend(chunk);
-            rate = hz;
+            if input.rate != hz {
+                input = Resampler::new(hz)
+            }
+            data.extend(input.feed(&chunk));
             last = Some(stamp);
+            let h = hearing.get_or_insert_with(|| Hearing::new(&device));
+            h.feed(&data);
+            if let Some(text) = h.news() {
+                h.show(rt, &text)
+            }
             continue;
         }
         if last.is_some_and(|x| stamp.duration_since(x) > Duration::from_millis(450)) {
@@ -440,115 +507,281 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
         }
         let mut finished = phrases.feed(hz, &chunk, stamp);
         if finished.is_empty() {
-            match phrases.draft() {
-                Some(pcm) => {
-                    // Longer speech after a pause makes the earlier draft useless.
-                    if draft.as_ref().is_none_or(|d| d.voiced != phrases.voiced) {
-                        draft = Some(Draft::new(pcm.to_vec(), phrases.voiced))
-                    }
-                    let whole = draft
-                        .as_ref()
-                        .and_then(Draft::peek)
-                        .is_some_and(|text| complete(rt, &text));
-                    if whole {
+            if phrases.phrase.is_empty() {
+                draft = None;
+                if let Some(h) = hearing.take() {
+                    h.drop(rt)
+                }
+            } else {
+                let h = hearing.get_or_insert_with(|| {
+                    agent::forget(rt);
+                    Hearing::new(&device)
+                });
+                h.feed(&phrases.phrase);
+                if let Some(text) = h.news() {
+                    overhear(rt, h, &text, &phrases, ready)
+                }
+                // The stop phrase does not wait even for the short pause.
+                if phrases.quiet >= 5 && halted(s(&rt.lock().options, "halt"), &h.text) {
+                    finished.push((phrases.start, phrases.take()))
+                }
+            }
+        }
+        if finished.is_empty() {
+            if let Some(pcm) = phrases.draft() {
+                // Longer speech after a pause makes the earlier draft useless.
+                if draft.as_ref().is_none_or(|d| d.voiced != phrases.voiced) {
+                    draft = Some(Draft::new(device.clone(), pcm.to_vec(), phrases.voiced))
+                }
+                let d = draft.as_mut().unwrap();
+                if let Some(text) = d.peek().filter(|_| !d.seen) {
+                    d.seen = true;
+                    if complete(rt, &text) {
                         finished.push((phrases.start, phrases.take()))
+                    } else if let Some(h) = &mut hearing {
+                        foresee(rt, h, &text, phrases.start, ready)
                     }
                 }
-                None if phrases.phrase.is_empty() => draft = None,
-                None => (),
             }
         }
         for (began, pcm) in finished {
-            rt.emit("listening", json!("Распознаю локально…"));
             let known = draft.take().filter(|d| d.covers(pcm.len()));
-            let text = match known
-                .map(|d| d.wait(&rt.listen_stop))
-                .unwrap_or_else(|| transcribe(&pcm, 16000, &rt.listen_stop))
-            {
-                Err(e)
-                    if ["no speech", "no-speech"]
-                        .iter()
-                        .any(|v| e.to_string().to_lowercase().contains(v)) =>
-                {
-                    String::new()
-                }
-                r => r?,
+            let heard = hearing.take();
+            if heard.as_ref().is_none_or(|h| h.shown.is_empty()) {
+                rt.emit("listening", json!(tr("Распознаю локально…")))
+            }
+            let halt = s(&rt.lock().options, "halt").to_owned();
+            let text = match (&heard, known) {
+                (Some(h), None) if halted(&halt, &h.text) => h.text.clone(),
+                (_, Some(d)) => d.wait(&rt.listen_stop)?,
+                _ => speech::read(&device, &pcm)?,
             };
             check(&rt.listen_stop)?;
             rt.emit("listening", V::Null);
-            let d = rt.lock();
-            if began < d.ignore || text.is_empty() {
-                continue;
-            }
-            if halted(s(&d.options, "halt"), &text) {
-                drop(d);
-                ready = None;
-                rt.cancel();
-                rt.note("Голосовая отмена");
-                continue;
-            }
-            if let Some(p) = &d.ask {
-                if let Some(options) = &p.choices {
-                    if began >= p.since {
-                        let reply = if p.free {
-                            answer(s(&d.options, "wake"), &text, options)
-                        } else {
-                            choice(&text, options)
-                        };
-                        if let Some(v) = reply {
-                            let _ = p.tx.send(v);
-                        }
-                    }
-                    continue;
-                }
-            }
-            let paused = d.busy && d.paused && d.ask.is_none();
-            // After a call during a task there is more time to think.
-            let window = Duration::from_secs(if paused { 30 } else { 8 });
-            let active = ready.is_some_and(|t| t >= d.ignore && began <= t + window);
-            let action = activate(
-                s(&d.options, "wake"),
-                &text,
-                active,
-                (d.busy || d.ask.is_some()) && !paused,
-            );
-            let asking = d.ask.is_some();
-            drop(d);
-            match action {
-                Action::Ready => {
-                    ready = Some(Instant::now());
-                    rt.emit("ready", V::Null)
-                }
-                Action::Hold if asking => (),
-                Action::Hold => {
-                    rt.hold();
-                    ready = Some(Instant::now())
-                }
-                Action::Task(cmd) if paused && word(&cmd, &GO) => {
-                    ready = None;
-                    rt.note("Продолжаю");
-                    rt.resume()
-                }
-                Action::Task(cmd) if paused && word(&cmd, &NO) => {
-                    ready = None;
-                    rt.cancel();
-                    rt.note("Голосовая отмена")
-                }
-                Action::Task(cmd) => {
-                    ready = None;
-                    let result = if rt.lock().busy {
-                        rt.steer(&cmd)
-                    } else {
-                        rt.start(&cmd, true).map(drop)
-                    };
-                    if let Err(e) = result {
-                        rt.note(e)
-                    }
-                }
-                Action::None => (),
+            let held = heard.is_some_and(|h| h.held);
+            if !react(rt, &text, began, held, &mut ready) && held {
+                // It was only nearby talk, so the task goes on.
+                rt.resume()
             }
         }
     }
+}
+/// Loads the model while the microphone is already listening.
+fn load(rt: &Core, device: String) {
+    let rt = rt.clone();
+    thread::spawn(move || {
+        if speech::loaded(&device) {
+            return;
+        }
+        rt.emit("listening", json!(tr("Загружаю модель речи…")));
+        let result = speech::engine(&device);
+        rt.emit("listening", V::Null);
+        // A failure is reported by the first recognition.
+        if result.is_ok() && device == "gpu" && speech::gpu() == Some(false) {
+            rt.note("Видеокарта не подошла, распознаю на процессоре")
+        }
+    });
+}
+/// A phrase that is still being spoken.
+struct Hearing {
+    live: speech::Live,
+    fed: usize,
+    text: String,
+    shown: String,
+    /// The agent has stopped at its name and waits for the rest.
+    held: bool,
+    opened: bool,
+    asked: usize,
+}
+impl Hearing {
+    fn new(device: &str) -> Self {
+        Self {
+            live: speech::Live::new(device),
+            fed: 0,
+            text: String::new(),
+            shown: String::new(),
+            held: false,
+            opened: false,
+            asked: 0,
+        }
+    }
+    fn feed(&mut self, phrase: &[i16]) {
+        self.live.feed(&phrase[self.fed.min(phrase.len())..]);
+        self.fed = phrase.len()
+    }
+    /// The text, if new words have appeared.
+    fn news(&mut self) -> Option<String> {
+        let text = self.live.text();
+        (text != self.text).then(|| {
+            self.text.clone_from(&text);
+            text
+        })
+    }
+    /// Shows the last words of a phrase meant for Talking.
+    fn show(&mut self, rt: &Runtime, text: &str) {
+        let count = text.chars().count();
+        let mut tail: String = text.chars().skip(count.saturating_sub(44)).collect();
+        if count > 44 {
+            let word = tail.find(' ').unwrap_or(0);
+            tail = format!("…{}", &tail[word..])
+        }
+        if !tail.is_empty() && tail != self.shown {
+            rt.emit("hearing", json!(tail));
+            self.shown = tail
+        }
+    }
+    fn drop(self, rt: &Runtime) {
+        if !self.shown.is_empty() {
+            rt.emit("listening", V::Null)
+        }
+        if self.held {
+            rt.resume()
+        }
+    }
+}
+/// After a call during a task there is more time to think.
+fn expected(d: &State, began: Instant, ready: Option<Instant>) -> bool {
+    let window = Duration::from_secs(if d.busy && d.paused { 30 } else { 8 });
+    ready.is_some_and(|t| t >= d.ignore && began <= t + window)
+}
+/// Acts on words before the phrase is over.
+fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Option<Instant>) {
+    let d = rt.lock();
+    if phrases.start < d.ignore {
+        return;
+    }
+    let active = expected(&d, phrases.start, ready);
+    let asking = d.ask.is_some();
+    let paused = d.busy && d.paused && !asking;
+    let working = d.busy && !paused && !asking;
+    let action = activate(
+        s(&d.options, "wake"),
+        text,
+        active,
+        (d.busy || asking) && !paused,
+    );
+    let choices = d.ask.as_ref().is_some_and(|p| p.choices.is_some());
+    let free = !d.busy && !asking && d.mode == "computer";
+    drop(d);
+    match action {
+        Action::None if choices => h.show(rt, text),
+        // Long talk without the wake word is not for Talking.
+        Action::None if phrases.phrase.len() > 16000 * 4 && !active => h.live.end(),
+        Action::None | Action::Ready => (),
+        Action::Hold | Action::Task(_) if working => {
+            h.held = true;
+            rt.hold()
+        }
+        Action::Hold => (),
+        Action::Task(cmd) => {
+            h.show(rt, &cmd);
+            if let Some(head) = beginning(&cmd).filter(|_| free && !h.opened) {
+                h.opened = true;
+                agent::early(rt, head)
+            }
+        }
+    }
+}
+/// The finished start of a longer command: "open Notepad" in "open Notepad and write".
+fn beginning(cmd: &str) -> Option<&str> {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)^(.+?)(?:,\s|,?\s+(?:и|а|затем|потом|and|then)\s)").unwrap()
+    });
+    let head = re.captures(cmd)?.get(1)?.as_str();
+    pc::known(head).then_some(head)
+}
+/// At a short pause the command may be complete. The model starts to read it,
+/// and the answer is used if nothing else is said.
+fn foresee(rt: &Core, h: &mut Hearing, text: &str, began: Instant, ready: Option<Instant>) {
+    let d = rt.lock();
+    if d.busy || d.ask.is_some() || began < d.ignore || h.asked > 1 {
+        return;
+    }
+    let action = activate(
+        s(&d.options, "wake"),
+        text,
+        expected(&d, began, ready),
+        false,
+    );
+    drop(d);
+    if let Action::Task(cmd) = action {
+        h.asked += 1;
+        agent::ahead(rt, &cmd)
+    }
+}
+/// Acts on a finished phrase. Returns false if it was not for Talking.
+fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<Instant>) -> bool {
+    let d = rt.lock();
+    if began < d.ignore || text.is_empty() {
+        return false;
+    }
+    if halted(s(&d.options, "halt"), text) {
+        drop(d);
+        *ready = None;
+        rt.cancel();
+        rt.note("Голосовая отмена");
+        return true;
+    }
+    if let Some(p) = &d.ask {
+        if let Some(options) = &p.choices {
+            if began >= p.since {
+                let reply = if p.free {
+                    answer(s(&d.options, "wake"), text, options)
+                } else {
+                    choice(text, options)
+                };
+                if let Some(v) = reply {
+                    let _ = p.tx.send(v);
+                }
+            }
+            return true;
+        }
+    }
+    let asking = d.ask.is_some();
+    let paused = d.busy && d.paused && !asking;
+    let action = activate(
+        s(&d.options, "wake"),
+        text,
+        expected(&d, began, *ready),
+        (d.busy || asking) && !paused,
+    );
+    drop(d);
+    match action {
+        Action::None => return false,
+        Action::Ready => {
+            *ready = Some(Instant::now());
+            rt.emit("ready", V::Null)
+        }
+        Action::Hold if asking => (),
+        Action::Hold => {
+            rt.hold();
+            *ready = Some(Instant::now())
+        }
+        Action::Task(cmd) if paused && word(&cmd, &GO) => {
+            *ready = None;
+            rt.note("Продолжаю");
+            rt.resume()
+        }
+        // Right after the name it is a request like any other.
+        Action::Task(cmd) if paused && !held && word(&cmd, &NO) => {
+            *ready = None;
+            rt.cancel();
+            rt.note("Голосовая отмена")
+        }
+        Action::Task(cmd) => {
+            *ready = None;
+            let result = if rt.lock().busy {
+                rt.steer(&cmd)
+            } else {
+                rt.start(&cmd, true).map(drop)
+            };
+            if let Err(e) = result {
+                rt.note(e)
+            }
+        }
+    }
+    true
 }
 pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
     let mut d = rt.lock();
@@ -566,8 +799,8 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
     );
     ensure!(matches!(mode, "record" | "voice"), "Режим записи");
     ensure!(
-        health::speech(),
-        "Для голоса нужен bin\\hex.exe. Команды можно вводить текстом"
+        install::ready(),
+        "Для голоса нужна модель речи. Скачай её в разделе «Подключения»"
     );
     d.mic = mode.into();
     d.source = source.into();
@@ -681,7 +914,55 @@ mod tests {
         );
     }
     #[test]
-    #[ignore = "uses local WAV and GigaAM"]
+    fn resampling() {
+        for rate in [48000u32, 44100, 32000, 8000, 16000] {
+            // Without the filter 11 kHz would sound as 5 kHz.
+            for (tone, expected) in [(1000., 0.707), (11000., 0.)] {
+                if tone * 2. > f64::from(rate) {
+                    continue;
+                }
+                if rate == speech::RATE && tone > 8000. {
+                    continue;
+                }
+                let wave: Vec<i16> = (0..rate)
+                    .map(|i| {
+                        let t = f64::from(i) / f64::from(rate);
+                        (10000. * (2. * std::f64::consts::PI * tone * t).sin()) as i16
+                    })
+                    .collect();
+                let mut r = Resampler::new(rate);
+                let out: Vec<i16> = wave.chunks(441).flat_map(|c| r.feed(c)).collect();
+                assert!((15990..=16010).contains(&out.len()), "{rate} {}", out.len());
+                let power: f64 = out[1000..15000]
+                    .iter()
+                    .map(|v| (f64::from(*v) / 10000.).powi(2))
+                    .sum();
+                let level = (power / 14000.).sqrt();
+                assert!((level - expected).abs() < 0.02, "{rate} {tone} {level}")
+            }
+        }
+    }
+    #[test]
+    fn english() {
+        assert!(word("Keep going.", &GO) && word("It’s fine.", &GO) && word("Cancel!", &NO));
+        assert!(!word("Cancel the meeting", &NO));
+        assert_eq!(
+            activate("DeepSeek", "Deep Seek, open Notepad.", false, false),
+            Action::Task("open Notepad.".into())
+        );
+        let options = ["Notepad".into(), "Word".into(), "Excel".into()];
+        for (text, expected) in [
+            ("The second one.", Some("Word")),
+            ("No, I meant Excel", Some("Excel")),
+            ("Option three", Some("Excel")),
+            ("Cancel", Some("")),
+            ("What?", None),
+        ] {
+            assert_eq!(choice(text, &options).as_deref(), expected, "{text}")
+        }
+    }
+    #[test]
+    #[ignore = "uses local WAV files and the speech model"]
     fn recordings() -> Result<()> {
         for n in 1..=4 {
             let mut reader = hound::WavReader::open(root().join(format!("bin/wake{n}.wav")))?;
@@ -695,7 +976,8 @@ mod tests {
                 .flat_map(|b| p.feed(rate, b, Instant::now()))
                 .collect::<Vec<_>>();
             assert_eq!(events.len(), 1);
-            let text = transcribe(&events[0].1, 16000, &AtomicBool::new(false))?;
+            let text = speech::read("cpu", &events[0].1)?;
+            println!("{n}: {text}");
             assert!(matches!(
                 (n, activate("Дипсик", &text, false, false)),
                 (1, Action::Ready) | (2..=4, Action::Task(_))

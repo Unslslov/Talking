@@ -9,7 +9,7 @@ Only a connection to a model is required. There are two ways to get one:
 1. **Direct.** Open Connections and save an OpenCode key. Windows encrypts it for your account and stores it as `key.bin` in `%LOCALAPPDATA%\Talking`. WSL and Harness are not needed. The free model works without a key if you select Direct in Settings.
 2. **Through Harness in WSL.** This is the default when no key is saved.
 
-Everything else is optional: the extension for websites in Chrome, `bin\hex.exe` for voice, a virtual machine for the Ubuntu environment, and Talking Mic or ADB for a phone microphone. Check components shows what was found and what each part is for.
+Everything else is optional: the extension for websites in Chrome, the [speech model](guide.md#speech-recognition) for voice, a virtual machine for the Ubuntu environment, and Talking Mic or ADB for a phone microphone. Check components shows what was found and what each part is for.
 
 ## Choosing a model
 

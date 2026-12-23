@@ -319,7 +319,7 @@ fn alias(term: &str) -> &str {
 pub fn simple(task: &str) -> Option<String> {
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)^\s*(?:открой|запусти|open|launch)\s+(?:программу\s+|приложение\s+)?([^,;:]{2,40}?)[\s.!]*$").unwrap()
+        Regex::new(r"(?i)^\s*(?:открой|запусти|open|launch|start)\s+(?:программу\s+|приложение\s+|the\s+)?([^,;:]{2,40}?)(?:\s+(?:app|program))?[\s.!]*$").unwrap()
     });
     let name = norm(&re.captures(task)?[1]);
     (name.split(' ').count() <= 4 && !name.contains("discord") && !name.contains("дискорд"))
@@ -1462,6 +1462,7 @@ mod tests {
     fn simple_commands() {
         assert_eq!(simple("Открой Калькулятор.").unwrap(), "калькулятор");
         assert_eq!(simple("запусти программу notepad").unwrap(), "блокнот");
+        assert_eq!(simple("Open the Notepad app.").unwrap(), "блокнот");
         for task in [
             "Открой Discord",
             "Открой калькулятор, посчитай 2+2",

@@ -145,6 +145,27 @@ pub fn fetch(url: &str, limit: usize) -> Result<Vec<u8>> {
         .read_to_vec()
         .context("Файл не скачался или больше 2 МБ")
 }
+/// A large file from byte `from`. There is no limit for the whole time, only
+/// for silence of the server.
+pub fn download(url: &str, from: u64) -> Result<ureq::http::Response<ureq::Body>> {
+    let mut request = agent()
+        .get(url)
+        .config()
+        .timeout_global(None)
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .build()
+        .header("User-Agent", "Talking");
+    if from > 0 {
+        request = request.header("Range", &format!("bytes={from}-"))
+    }
+    let response = request.call().context("Файл не скачался")?;
+    let status = response.status().as_u16();
+    ensure!(
+        matches!(status, 200 | 206),
+        "Сайт не отдал файл, ошибка {status}"
+    );
+    Ok(response)
+}
 fn listen(url: &str, key: &str, body: &V, tx: &mpsc::Sender<Event>) -> Result<()> {
     let mut response = agent()
         .post(url)

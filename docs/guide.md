@@ -10,17 +10,28 @@ Entries already in the journal keep their language. The Chrome extension follows
 
 ## Voice phrases
 
-Voice recognition is set up for Russian speech, whatever the interface language. Say these phrases in Russian:
+Speak English or Russian, whatever the interface language:
 
-| Phrase | Say |
-| --- | --- |
-| Wake word, "DeepSeek" by default | «Дипсик» |
-| Stop phrase, "Stop, DeepSeek" by default | «Стоп, Дипсик» |
-| "Continue" while the agent is paused | «Продолжай» |
-| "Stop" while the agent is paused or asks you to choose an option | «Стоп» |
-| "First" / "second" when choosing an option | «Первый» / «второй» |
+| To | Say in English | Say in Russian |
+| --- | --- | --- |
+| Call the agent | "DeepSeek" | «Дипсик» |
+| Stop the task | "Stop, DeepSeek" | «Стоп, Дипсик» |
+| Continue a paused task | "Continue", "Go on" | «Продолжай», «Дальше» |
+| End a paused task or cancel a choice | "Stop", "Cancel" | «Стоп», «Отмена» |
+| Choose an option | "First", "Option two" | «Первый», «второй» |
 
-You can change the wake word and the stop phrase. Both "DeepSeek" and «Дипсик» work in these fields. The other voice commands quoted below are translations, so say them in Russian.
+You can change the wake word and the stop phrase. In these fields "DeepSeek" and «Дипсик» mean the same.
+
+## Speech recognition
+
+Speech is recognized on your computer by [GigaAM v4](https://github.com/salute-developers/GigaAM), a model for Russian and English. Its files are downloaded once: open **Connections** and press **Download** under Voice. A stopped download can be continued later. Talking checks the files and keeps them in `%LOCALAPPDATA%\Talking\speech`.
+
+If the download is blocked on your network, get these two files in another way, put them in that folder and press Download:
+
+- [gigaam-v4-rnnt-stream-int8.tar](https://huggingface.co/Tdhdcd/gigaam-v4-rnnt-stream-int8-onnx/blob/main/gigaam-v4-rnnt-stream-int8.tar), the model
+- [onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl](https://pypi.org/project/onnxruntime-directml/1.24.4/#files), the ONNX Runtime library
+
+Under **Speech recognition** in Settings, choose where the model runs. **Automatic** tries the processor and the video card once and keeps the faster one. For short phrases that is often the processor. A video card needs DirectX 12. If it fails, recognition moves to the processor. To repeat the comparison, delete `device.txt` in the folder of the model. The memory is freed 10 minutes after the last use, once the microphone is off.
 
 ## Basics
 
@@ -36,7 +47,10 @@ The orb above the input field shows the assistant's state, with the current stat
 - **Simple commands without the model.** "Open Calculator" runs right away if the name exactly matches a program in the Start menu and its window is not open yet. Other commands go through the model.
 - **Action series.** One model reply can contain up to 8 steps, for example filling in fields and pressing a button. If an element changes, the series stops and the model receives the new state. With a direct connection, a series in Windows runs on the fly: each step starts as soon as the model has written it, while the rest is still arriving. Every step goes through the same checks and confirmations. If a step fails or you step in, the rest of the reply is dropped. The window is examined once, after the last step. Chrome and Harness receive the whole series at once.
 - **Persistent connection.** Harness starts once and serves every request in the session. It starts ahead of time when you turn the microphone on, and closes after 10 idle minutes with the microphone off.
-- **Recognition during pauses.** Speech is recognized after just 0.3 seconds of silence. The stop phrase and commands that open a known program run as soon as the text is ready. Other commands wait for the pause to end.
+- **Listening while you speak.** Words appear in the caption as you say them, about 0.3 seconds behind your voice. Talking does not wait for the end of the phrase:
+  - When it hears its name during a task, the agent pauses at once and listens to the rest. If the phrase was not for Talking, the task goes on.
+  - In No confirmations mode, "Open Notepad and write a shopping list" opens Notepad while you are still talking.
+  - After 0.3 seconds of silence the whole phrase is read again, more precisely. The stop phrase and commands that open a known program run at this moment. With a direct connection, any other command goes to the model right away. If you add something, that reply is dropped and the full command is sent.
 - **Live vision.** A separate process keeps watching the selected window at about five frames per second, even while Talking is acting or waiting for the model. When the screen changes, a fresh image goes to the model together with the elements. If the click target changes or a new window appears, the step is cancelled and the model looks again. You can turn this on or off in Settings. It covers only the selected Windows window, not Chrome tabs.
 - **Own mouse.** In background mode Talking has a separate virtual mouse for clicking, double-clicking, right-clicking, hovering, scrolling, dragging and typing. It does not touch your pointer or focus, and a Talking label next to it keeps the two apart. Choose its look in Settings: the Windows pointer, the Talking cursor, or your own .cur, .ani, .png, .gif, .webp or .svg file. You can also ask: "Find a cursor with Mita online and use it". Talking finds the image in Chrome, downloads it and applies it. Cursor archives have to be unpacked by hand. Some programs, especially games, ignore background input. Talking then notices that the screen did not change and tries another way. Turn Own mouse off for such programs and for keyboard shortcuts.
 - **Refining on the go.** During a task, say "DeepSeek, use Notepad instead", or type the change and press Refine. Talking interrupts the series or the model's reply at once and continues with your correction.
@@ -44,7 +58,7 @@ The orb above the input field shows the assistant's state, with the current stat
 - **What the agent is doing.** The large caption below the orb names the current stage in a few words, such as "Looking for a song in Spotify". The old caption fades, and the new one forms out of light drifting down from the orb. The model writes the phrase as part of its normal reply, so there are no extra requests. If animation effects are turned off in Windows, the caption changes without animation.
 - **You keep the focus.** Programs sometimes bring themselves forward when they are clicked in the background. While Talking acts, it watches for this and returns the focus to your window at once. It does not interfere when you switch windows with the mouse, Alt+Tab or the Win key. A letter or two typed at that very moment may still be lost. Talking shows its questions in the corner of the screen without taking the focus. It opens websites through the extension, not in the Chrome window you are using.
 - **Drawing on the screen.** Ask "Show me where to save a file in Notepad" or "Draw an arrow from this button to that one". Talking draws up to 12 boxes, circles, arrows, lines, texts and freehand paths, one after another, without clicking anything. Your own clicks pass through the drawing.
-  - The drawing stays after the task. Say or type "clear the drawing" («убери») to remove it, which works without the model. A new drawing or a new task also removes it.
+  - The drawing stays after the task. Say or type "clear the drawing" or «убери» to remove it, which works without the model. A new drawing or a new task also removes it.
   - It disappears by itself when the window moves, is minimized or closed, or another window covers it.
   - It also works over a page open in your Chrome: "Show me where the search is on this site". Talking opens that window for viewing only and cannot click or type in it. The drawing disappears when you scroll or switch tabs. A video or a small animation on the page does not remove it. If screenshots are forbidden in Settings, scrolling is not noticed, but switching tabs is.
 - **Protection.** Talking asks before paying, sending, deleting, installing or changing access, even in No confirmations mode. It first checks the element's label, the keys, any card number in the text and the model's own assessment. Then it looks at the place: a "Continue" button is harmless in a player, but needs your consent on a payment page or in a delete dialog. These are rules, not a separate supervising model, so mistakes are possible. You can turn this pause off in Settings.
@@ -57,7 +71,7 @@ Turn Listen on and say "DeepSeek, what is two plus two". You can also say the wa
 
 During a task, the stop phrase interrupts it. The wake word alone pauses the agent. Words right after the wake word, including "DeepSeek, stop", become a refinement.
 
-While Listen is on, the microphone is active. WebRTC VAD detects speech, and Hex with GigaAM recognizes every phrase locally, including conversations nearby. A temporary WAV file is created for recognition. Ordinary phrases without the wake word are not added to the journal or sent to the model. The wake word must come first. After the wake word alone, the next phrase is treated as a command. Talking does not verify who is speaking, so other people or speakers may activate it. Turn Listen off to use F8 dictation.
+While Listen is on, the microphone is active. WebRTC VAD detects speech, and GigaAM recognizes every phrase locally, including conversations nearby. The sound stays in memory and is not saved. Ordinary phrases without the wake word are not shown, added to the journal or sent to the model. The wake word must come first. After the wake word alone, the next phrase is treated as a command. Talking does not verify who is speaking, so other people or speakers may activate it. Turn Listen off to use F8 dictation.
 
 ## Clarifying a voice command
 
@@ -67,7 +81,7 @@ With Listen on, answer the question without the wake word. For "WSL or Excel?" s
 
 ## Settings and background work
 
-Open Settings with the button in the top right corner. You can change the wake word and the stop phrase there or with the pencil button next to Listen. Enter a word or phrase of up to 36 characters exactly as GigaAM hears it. Use F8 to check. Settings are stored in `%LOCALAPPDATA%\Talking\settings.json`. The latest result appears below the input field, and the full history is in the journal, which opens with the list button in the top right corner.
+Open Settings with the button in the top right corner. You can change the wake word and the stop phrase there or with the pencil button next to Listen. Enter a word or phrase of up to 36 characters exactly as Talking hears it. Use F8 to check. Settings are stored in `%LOCALAPPDATA%\Talking\settings.json`. The latest result appears below the input field, and the full history is in the journal, which opens with the list button in the top right corner.
 
 To just talk, pick any environment and ask "What is two plus two?". The answer is saved in the journal. When the main window is not in focus, the answer also appears over the desktop. A short one stays for 8 seconds, a long one for up to a minute, and the time stands still while your mouse is on it. Answers can contain bold text, lists and https links, which open in your browser. The selected model decides what type of request it is. For ordinary conversation Talking does not read new data from windows, but the model remembers what it was given earlier in the session.
 
@@ -93,7 +107,7 @@ Windows system prompts remain. Do not leave this mode on unattended. Both this s
 ## Manual run with confirmations
 
 1. Choose an environment and make sure No confirmations is off.
-2. Type a task, or press F8 in the Talking window, say the command and press F8 again. Recording is limited to 90 seconds. Hex and GigaAM v3 recognize the temporary WAV file locally. Check the recognized text.
+2. Type a task, or press F8 in the Talking window, say the command and press F8 again. Recording is limited to 90 seconds. The words appear as you speak. Check the final text.
 3. Press Run. For example, "Open https://example.com and tell me the heading". Each run starts a new task of up to 350 steps. Stop cancels further steps, but an operation already in progress may finish.
 4. Approve only the actions you expect. Running the same text again repeats the task.
 

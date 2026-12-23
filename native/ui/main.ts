@@ -3,7 +3,7 @@ import "./style.css";
 // The language comes first: the stage reads the greeting from the page.
 import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
-import { setMood, setCaption } from "./stage";
+import { setCaption, setMood, setWords } from "./stage";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coin, Wheel, type Face, type Model } from "./coins";
 import { invoke } from "@tauri-apps/api/core";
@@ -88,6 +88,7 @@ type State = {
   usage: { used: number; size: number } | null;
   key: boolean;
   direct: boolean;
+  speech: boolean;
   bridge: string;
   extension: string;
 };
@@ -104,6 +105,7 @@ let state: State,
   source = "pc",
   dictated = "",
   message = "",
+  words = "",
   ready = 0,
   dialog = "",
   key = "",
@@ -210,6 +212,7 @@ void syncFrame();
 function status() {
   if (!state) return;
   const phrase =
+    words ||
     message ||
     (state.busy
       ? state.paused
@@ -226,7 +229,8 @@ function status() {
             : tr("What shall we do?"));
   const shown =
     question.open && state.busy ? tr("Your answer is needed") : phrase;
-  setCaption(shown);
+  if (words && shown === words) setWords(words);
+  else setCaption(shown);
   setMood(
     question.open || state.paused
       ? "wait"
@@ -242,6 +246,7 @@ function render(next: State) {
   state = next;
   const { settings, mode, busy, mic, auto, usage } = state;
   setLanguage(settings.language);
+  if (dialog === "connections") speechState();
   text("area", tr(modes[mode][0]));
   text("subtitle", tr(modes[mode][1]));
   text("word", settings.wake);
@@ -350,9 +355,16 @@ on(
   () => workspace(state.mode, state.target, field("auto").checked),
   "change",
 );
-function audio(mode: string) {
+async function audio(mode: string) {
+  if (mode !== "off" && !state.speech) {
+    connections();
+    render(state);
+    text("speechText", tr("Voice needs these files. Press Download"));
+    btn("speech").focus();
+    return;
+  }
   ready = 0;
-  message = "";
+  message = words = "";
   return call("audio", { mode, source });
 }
 on("voice", () => audio(field("voice").checked ? "voice" : "off"), "change");
@@ -694,12 +706,33 @@ function config() {
         ),
   );
 }
-on("integrations", () => {
+let loading = -1;
+function speechState() {
+  const b = btn("speech"),
+    bar = $<HTMLProgressElement>("#speechPart");
+  bar.hidden = loading < 0;
+  bar.value = Math.max(0, loading);
+  b.disabled = state.speech;
+  b.textContent =
+    loading >= 0
+      ? tr("Stop · {}%", loading)
+      : state.speech
+        ? tr("Downloaded")
+        : tr("Download");
+}
+on("speech", () => {
+  text("speechText", "");
+  return call("installSpeech");
+});
+function connections() {
   text("ext", state.extension);
   config();
   keyState();
+  speechState();
+  text("speechText", "");
   open("connections", tr("Connections"));
-});
+}
+on("integrations", connections);
 on("format", config, "change");
 on("copy", async () => {
   await navigator.clipboard.writeText(el("config").textContent || "");
@@ -806,6 +839,8 @@ type EventData = {
   log: string;
   result: { state: string; text: string };
   listening: string | null;
+  hearing: string;
+  install: { part?: number; done?: boolean; ok?: boolean; text?: string };
   ready: null;
   dictation: string;
   frame: { saved: string | null; image: string };
@@ -852,7 +887,21 @@ async function init() {
         break;
       case "listening":
         message = data || "";
+        words = "";
         status();
+        break;
+      case "hearing":
+        words = data;
+        status();
+        break;
+      case "install":
+        loading = data.done ? -1 : (data.part ?? 0);
+        speechState();
+        if (data.done) {
+          const v = data.ok ? tr("Voice is ready") : data.text!;
+          if (dialog === "connections") text("speechText", v);
+          else log(v, data.ok ? "" : "error");
+        }
         break;
       case "ready":
         ready = Date.now() + 8000;

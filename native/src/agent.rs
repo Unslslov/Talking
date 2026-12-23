@@ -424,24 +424,148 @@ fn local_question(task: &str) -> Option<V> {
         None
     }
 }
+/// A program opened while the user was still speaking.
+pub struct Early {
+    task: String,
+    /// The result, once there is one. An empty one means that nothing was opened.
+    done: Mutex<Option<String>>,
+}
+impl Early {
+    fn note(&self) -> String {
+        match &*self.done.lock().unwrap() {
+            Some(v) if v.is_empty() => String::new(),
+            _ => format!(
+                "\nПока пользователь говорил, Talking уже выполнил начало команды: {}. Не повторяй его.",
+                self.task
+            ),
+        }
+    }
+}
+pub fn forget(rt: &Runtime) {
+    *rt.early.lock().unwrap() = None;
+    *rt.ahead.lock().unwrap() = None
+}
+/// Opens a program from the beginning of a command that is still being spoken.
+/// Without automatic mode this would interrupt the user with a question.
+pub fn early(rt: &Core, task: &str) {
+    let options = {
+        let d = rt.lock();
+        if d.busy || d.ask.is_some() || !d.auto {
+            return;
+        }
+        rt.stop.store(false, SeqCst);
+        d.options.clone()
+    };
+    let early = Arc::new(Early {
+        task: task.into(),
+        done: Mutex::new(None),
+    });
+    *rt.early.lock().unwrap() = Some(early.clone());
+    let rt = rt.clone();
+    thread::spawn(move || {
+        let _keep = rt.keep();
+        let result = pc::quick(&rt, &early.task, &options);
+        let text = result.ok().flatten().unwrap_or_default();
+        if !text.is_empty() {
+            rt.note(&text)
+        }
+        *early.done.lock().unwrap() = Some(text)
+    });
+}
+type Reply = Result<(V, Vec<V>)>;
+/// The type of a request, asked for before the phrase was certainly over.
+pub struct Ahead {
+    model: String,
+    prompt: String,
+    stop: Flag,
+    reply: Arc<Mutex<Option<Reply>>>,
+}
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        self.stop.store(true, SeqCst)
+    }
+}
+impl Ahead {
+    fn wait(self, rt: &Runtime) -> Option<V> {
+        loop {
+            if rt.stop.load(SeqCst) || rt.called() {
+                return None;
+            }
+            if let Some(reply) = self.reply.lock().unwrap().take() {
+                let (v, talk) = reply.ok()?;
+                let a = parse(s(&v, "answer")).ok()?;
+                let mut d = rt.lock();
+                d.talk = talk;
+                d.usage = v["usage"].clone();
+                drop(d);
+                rt.sync();
+                return Some(a);
+            }
+            thread::sleep(Duration::from_millis(10))
+        }
+    }
+}
+pub fn ahead(rt: &Core, task: &str) {
+    let mut task = task.trim().to_owned();
+    // Such commands do not need the model. Harness answers one request at a time.
+    if !rt.straight()
+        || pc::known(&task)
+        || local_question(&task).is_some()
+        || rt.drawn() && draw::wipe(&task)
+    {
+        return;
+    }
+    if let Some(early) = &*rt.early.lock().unwrap() {
+        task += &early.note()
+    }
+    let prompt = inquiry(rt, &task, true, &[]);
+    let (model, mut talk) = {
+        let d = rt.lock();
+        (s(&d.options, "model").to_owned(), d.talk.clone())
+    };
+    let new = Ahead {
+        model: model.clone(),
+        prompt: prompt.clone(),
+        stop: Flag::default(),
+        reply: Arc::default(),
+    };
+    let (stop, reply) = (new.stop.clone(), new.reply.clone());
+    *rt.ahead.lock().unwrap() = Some(new);
+    thread::spawn(move || {
+        let v = direct::prompt(&model, &mut talk, &prompt, None, &stop, &|| false, None);
+        *reply.lock().unwrap() = Some(v.map(|v| (v, talk)))
+    });
+}
+fn inquiry(rt: &Runtime, task: &str, voice: bool, resolved: &[String]) -> String {
+    let mut prompt = include_str!("../prompts/route.txt").to_owned();
+    if voice {
+        prompt += include_str!("../prompts/voice.txt")
+    }
+    prompt += &rt.myself();
+    prompt += lang::speech();
+    prompt += &format!(
+        " Уже уточнено {resolved:?}. Оцени только этот запрос: {}",
+        json!(task)
+    );
+    prompt
+}
 fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
     let mut resolved = vec![];
     let mut local = if voice { local_question(task) } else { None };
     loop {
-        let mut prompt = include_str!("../prompts/route.txt").to_owned();
-        if voice {
-            prompt += include_str!("../prompts/voice.txt")
-        }
-        prompt += &rt.myself();
-        prompt += lang::speech();
-        prompt += &format!(
-            " Уже уточнено {resolved:?}. Оцени только этот запрос: {}",
-            json!(task)
-        );
+        let mut prompt = inquiry(rt, task, voice, &resolved);
         let mut intent = local.take();
         if intent.is_none() {
+            let ready = rt.ahead.lock().unwrap().take();
+            let mut ready = ready
+                .filter(|a| a.prompt == prompt && a.model == s(&rt.lock().options, "model"))
+                .and_then(|a| a.wait(rt));
             for _ in 0..2 {
-                match turn(rt, &prompt, None, None) {
+                let reply = match ready.take() {
+                    Some(v) => Ok(v),
+                    None => turn(rt, &prompt, None, None),
+                };
+                match reply {
                     Ok(a)
                         if matches!(
                             s(&a, "action"),
@@ -545,6 +669,19 @@ pub fn run(
 ) -> Result<String> {
     let unified = mode == "computer";
     ensure!(mode != "window" || target.is_some(), "Выбери окно");
+    let early = rt.early.lock().unwrap().take().filter(|_| voice);
+    if let Some(early) = &early {
+        // The rest of the phrase added nothing.
+        while pc::simple(&task).is_some_and(|v| Some(v) == pc::simple(&early.task)) {
+            check(&rt.stop)?;
+            match &*early.done.lock().unwrap() {
+                Some(v) if v.is_empty() => break,
+                Some(v) => return Ok(v.clone()),
+                None => (),
+            }
+            thread::sleep(Duration::from_millis(20))
+        }
+    }
     if unified && !(voice && local_question(&task).is_some()) {
         let _keep = rt.keep();
         match pc::quick(rt, &task, &options) {
@@ -554,6 +691,9 @@ pub fn run(
             // The model finds another way to open the program.
             Err(e) => rt.note(format!("{e:#}")),
         }
+    }
+    if let Some(early) = early {
+        task += &early.note()
     }
     let intent = loop {
         rt.note(format!(

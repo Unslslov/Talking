@@ -9,9 +9,6 @@ fn wsl(script: &str) -> bool {
     )
     .is_ok()
 }
-pub fn speech() -> bool {
-    root().join("bin/hex.exe").is_file()
-}
 pub fn report(rt: &Runtime) -> V {
     let key = direct::ready();
     let (harness, machine, chrome) = thread::scope(|s| {
@@ -35,7 +32,12 @@ pub fn report(rt: &Runtime) -> V {
         row("Прямое подключение", key, if key {"Ключ сохранён. WSL и Harness не нужны"} else {"Сохрани ключ OpenCode выше, и WSL с Harness не понадобятся"}),
         row("Harness в WSL", harness, "Другой способ связи с моделью. Не нужен, если есть ключ"),
         row("Chrome", chrome, "Работа с сайтами. Нужны расширение и регистрация"),
-        row("Распознавание речи", speech(), "Голосовые команды. Нужен bin\\hex.exe"),
+        row("Распознавание речи", install::ready(), match speech::gpu() {
+            _ if !install::ready() => "Голосовые команды. Скачай модель речи выше",
+            Some(true) => "Голосовые команды. Работает на видеокарте",
+            Some(false) => "Голосовые команды. Работает на процессоре",
+            None => "Голосовые команды. Модель речи установлена",
+        }),
         row("Виртуальная Ubuntu", machine, "Только для среды Ubuntu"),
         row("Телефон по Wi-Fi", phone, "Микрофон телефона без кабеля"),
         row("Телефон через ADB", adb, "Запасной способ для микрофона телефона"),

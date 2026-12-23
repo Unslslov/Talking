@@ -47,6 +47,19 @@ export function setCaption(value: string) {
   next = value;
   schedule();
 }
+/** Words of a phrase that is being spoken appear at once, without the vapor. */
+export function setWords(value: string) {
+  if (next === value && active === value && !animating) return;
+  next = active = value;
+  text.textContent = value;
+  animating = intro = false;
+  holdUntil = 0;
+  drops = [];
+  text.style.opacity = "1";
+  text.style.filter = text.style.maskImage = "none";
+  layoutText();
+  schedule();
+}
 export function setMood(value: Mood) {
   if (value !== mood) {
     mood = value;
