@@ -1,0 +1,271 @@
+use anyhow::{bail, ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use serde_json::{json, Value as V};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::windows::named_pipe::{ClientOptions, ServerOptions},
+};
+pub fn root() -> PathBuf {
+    for p in std::env::current_exe().unwrap().ancestors().skip(1) {
+        if p.join("runner.sh").is_file() && p.join("native/Cargo.toml").is_file() {
+            return p.to_owned();
+        }
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_owned()
+}
+pub fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Talking")
+}
+pub fn save(path: &Path, data: &[u8]) -> Result<()> {
+    let dir = path.parent().unwrap();
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(data)?;
+    tmp.flush()?;
+    tmp.persist(path)?;
+    Ok(())
+}
+pub fn id() -> String {
+    format!("{:032x}", rand::random::<u128>())
+}
+pub fn origin() -> Result<String> {
+    let s = fs::read_to_string(root().join("chrome_extension/manifest.json"))?;
+    let key = serde_json::from_str::<V>(s.trim_start_matches('\u{feff}'))?["key"]
+        .as_str()
+        .context("manifest key")?
+        .to_owned();
+    let digest = Sha256::digest(STANDARD.decode(key)?);
+    let name: String = digest
+        .iter()
+        .take(16)
+        .flat_map(|x| [(97 + (x >> 4)) as char, (97 + (x & 15)) as char])
+        .collect();
+    Ok(format!("chrome-extension://{name}/"))
+}
+const LIMIT: usize = 900000;
+fn path(kind: &str) -> PathBuf {
+    home().join(format!("native-{kind}.json"))
+}
+pub struct Endpoint {
+    kind: String,
+    address: String,
+}
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        let p = path(&self.kind);
+        if fs::read(&p)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<V>(&b).ok())
+            .is_some_and(|v| v["address"] == self.address)
+        {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+pub fn serve(
+    kind: &str,
+    handler: impl Fn(V) -> Result<V> + Send + Sync + 'static,
+) -> Result<Endpoint> {
+    let address = format!(r"\\.\pipe\talking-{}-{}", kind, id());
+    let key = id() + &id();
+    let ep = Endpoint {
+        kind: kind.into(),
+        address: address.clone(),
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()?;
+    let make = |a: &str| ServerOptions::new().reject_remote_clients(true).create(a);
+    let mut server = {
+        let _g = runtime.enter();
+        make(&address)?
+    };
+    save(
+        &path(kind),
+        &serde_json::to_vec(&json!({"address":address,"key":key}))?,
+    )?;
+    let handler = std::sync::Arc::new(handler);
+    std::thread::spawn(move || {
+        runtime.block_on(async move {
+            while server.connect().await.is_ok() {
+                let Ok(next) = make(&address) else { break };
+                let mut peer = std::mem::replace(&mut server, next);
+                let k = key.clone();
+                let call = handler.clone();
+                tokio::spawn(async move {
+                    let read = async {
+                        let mut provided = [0; 64];
+                        peer.read_exact(&mut provided).await?;
+                        ensure!(
+                            bool::from(subtle::ConstantTimeEq::ct_eq(
+                                k.as_bytes(),
+                                provided.as_slice()
+                            )),
+                            "Unauthorized"
+                        );
+                        let n = peer.read_u32_le().await? as usize;
+                        ensure!(n <= LIMIT, "Limit");
+                        let mut buf = vec![0; n];
+                        peer.read_exact(&mut buf).await?;
+                        Ok::<V, anyhow::Error>(serde_json::from_slice(&buf)?)
+                    };
+                    if let Ok(Ok(q)) = tokio::time::timeout(Duration::from_secs(5), read).await {
+                        let Ok(r) = tokio::task::spawn_blocking(move || call(q)).await else {
+                            return;
+                        };
+                        let data = serde_json::to_vec(&match r {
+                            Ok(v) => json!({"value":v}),
+                            Err(e) => json!({"error":e.to_string()}),
+                        })
+                        .unwrap();
+                        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                            peer.write_u32_le(data.len() as u32).await?;
+                            peer.write_all(&data).await
+                        })
+                        .await;
+                    }
+                });
+            }
+        })
+    });
+    Ok(ep)
+}
+pub fn request(kind: &str, q: V) -> Result<V> {
+    let info: V = serde_json::from_slice(
+        &fs::read(path(kind)).with_context(|| format!("Нет подключения к {kind}"))?,
+    )?;
+    let addr = info["address"].as_str().context("address")?;
+    ensure!(
+        addr.starts_with(&format!(r"\\.\pipe\talking-{kind}-")),
+        "Invalid pipe"
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(if kind == "chrome" { 40 } else { 115 }),
+            async {
+                let mut p = ClientOptions::new().open(addr)?;
+                let data = serde_json::to_vec(&q)?;
+                p.write_all(info["key"].as_str().context("key")?.as_bytes())
+                    .await?;
+                p.write_u32_le(data.len() as u32).await?;
+                p.write_all(&data).await?;
+                let n = p.read_u32_le().await? as usize;
+                ensure!(n <= LIMIT + 1024, "Limit");
+                let mut buf = vec![0; n];
+                p.read_exact(&mut buf).await?;
+                let v: V = serde_json::from_slice(&buf)?;
+                if let Some(err) = v["error"].as_str() {
+                    bail!("{err}")
+                }
+                Ok(v["value"].clone())
+            },
+        )
+        .await?
+    })
+}
+pub fn chrome_host() -> Result<()> {
+    let (tx, rx) = std::sync::mpsc::channel::<V>();
+    let inbox = std::sync::Mutex::new(rx);
+    let _ep = serve("chrome", move |request| {
+        let rx = inbox.lock().unwrap();
+        let token = id();
+        let data = serde_json::to_vec(&json!({"id":token,"request":request}))?;
+        let mut out = std::io::stdout().lock();
+        out.write_all(&(data.len() as u32).to_le_bytes())?;
+        out.write_all(&data)?;
+        out.flush()?;
+        drop(out);
+        loop {
+            let msg = rx.recv_timeout(Duration::from_secs(34))?;
+            if msg["id"] == token {
+                return Ok(msg["result"].clone());
+            }
+        }
+    })?;
+    let mut input = std::io::stdin().lock();
+    loop {
+        let mut header = [0; 4];
+        if input.read_exact(&mut header).is_err() {
+            return Ok(());
+        }
+        let n = u32::from_le_bytes(header) as usize;
+        ensure!(n <= LIMIT, "Limit");
+        let mut buf = vec![0; n];
+        input.read_exact(&mut buf)?;
+        tx.send(serde_json::from_slice(&buf)?)?;
+    }
+}
+pub fn tools() -> V {
+    let mut list = vec![];
+    for (name, description, fields) in [
+        (
+            "status",
+            "Get current settings, mode, activity and available models",
+            "",
+        ),
+        (
+            "run_task",
+            "Submit a task in the selected workspace",
+            "text",
+        ),
+        ("task_result", "Poll one submitted task", "task_id"),
+        ("new_session", "Reset the conversation when idle", ""),
+        ("cancel_task", "Cancel the active task", ""),
+        (
+            "update_settings",
+            "Change only the specified status.settings fields after review",
+            "changes",
+        ),
+        (
+            "set_cursor",
+            "Change the look of Talking's virtual pointer. source is system, talking, off, a direct https link to a .cur .ani .png .gif .webp .svg file up to 2 MB, or a full Windows path to such a file",
+            "source",
+        ),
+        ("list_sources", "List editable project sources", ""),
+        (
+            "read_source",
+            "Read lines from a listed source, 1-based, at most 200 lines",
+            "path start lines",
+        ),
+        (
+            "edit_source",
+            "Replace one unique exact fragment after local diff approval",
+            "path old new",
+        ),
+        (
+            "restore_source",
+            "Restore one file from local backup after review",
+            "path",
+        ),
+    ] {
+        let mut properties = json!({});
+        let mut required = vec![];
+        for k in fields.split_whitespace() {
+            let t = match k {
+                "start" | "lines" => "integer",
+                "changes" => "object",
+                _ => "string",
+            };
+            properties[k] = json!({"type":t});
+            if t != "integer" {
+                required.push(k)
+            }
+        }
+        list.push(json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}}));
+    }
+    V::Array(list)
+}

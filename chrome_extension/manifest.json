@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Talking · Мой Chrome",
+  "description": "Управление собственными фоновыми вкладками Talking в этом профиле Chrome",
+  "version": "1.3.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtVILIE/bVbF1p81APDQpuxodgxh7SM3zQXH8H6Dl+lFePk5Uy5UDXlAb1El3Y9QsHqJZbTKI5Nkr/gVlF4zJ3x/nnrMq9nImBE9jLWjjlnu3xSa9VgCH6Hs2zg5Npas3RxPIpiELMwoMgSk65lTj7sLec4MSEQ1TqkcfCG86p15B0dgxPAS6kKmxJS2pnw1Q/XzFFEolpCp80qEn3c4jQkBfY7XFkbvpi1L52pohNVnrEwcXRcc+kWRSRhfQwIhMZYH1hOcgMtF5cehwRNWZooRjA7WmFwJuxemQwXdO2TPwUtR+B2m6l/XanqL1S+r2MXnRG2iA8bbvhWk2+Yp8pwIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "tabGroups"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Talking · Доступ к сайтам"
+  }
+}

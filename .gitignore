@@ -1,0 +1,55 @@
+# Local tools and machine-specific files
+/bin/
+/Claude outputs/
+*.lnk
+*.apk
+*.exe
+*.dll
+*.msi
+*.pdb
+*.class
+node_modules/
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# Local settings, credentials and pairing material
+.env
+.env.*
+!.env.example
+*.local.yml
+*.local.json
+settings.json
+native-mcp.json
+key.bin
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+signpass
+guestkey*
+id_rsa*
+id_ed25519*
+/talking-runtime/
+
+# Recordings, diagnostics, backups and VM images
+*.wav
+*.pcm
+*.log
+*.dmp
+*.bak
+*.tgz
+*.tar
+*.tar.*
+*.zip
+*.7z
+*.img
+*.iso
+*.qcow2
+mcp-backups/

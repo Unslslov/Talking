@@ -1,0 +1,39 @@
+/* More exact than the shared rules, which may load later. */
+html[data-theme] body {
+  display: block;
+  background: var(--panel);
+}
+article {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 18px;
+}
+article header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+article h3 {
+  flex: 1;
+}
+article .close {
+  font-size: 22px;
+}
+#body {
+  font-size: 16px;
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  flex: 1;
+}
+article .row {
+  justify-content: end;
+  gap: 8px;
+}
+.row button {
+  min-width: 120px;
+}

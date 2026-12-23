@@ -1,0 +1,917 @@
+use super::*;
+use regex::Regex;
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use std::fmt;
+struct Unique(V);
+impl<'de> Deserialize<'de> for Unique {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Decode;
+        impl<'de> Visitor<'de> for Decode {
+            type Value = Unique;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("JSON")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Unique, A::Error> {
+                let mut out = json!({});
+                while let Some((k, Unique(v))) = map.next_entry::<String, Unique>()? {
+                    if out.get(&k).is_some() {
+                        return Err(de::Error::custom("Повтор поля"));
+                    }
+                    out[k] = v;
+                }
+                Ok(Unique(out))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Unique, A::Error> {
+                let mut out = vec![];
+                while let Some(Unique(v)) = seq.next_element()? {
+                    out.push(v)
+                }
+                Ok(Unique(V::Array(out)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Unique, E> {
+                Ok(Unique(json!(v)))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<Unique, E> {
+                Ok(Unique(json!(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<Unique, E> {
+                Ok(Unique(json!(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<Unique, E> {
+                Ok(Unique(json!(v)))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<Unique, E> {
+                Ok(Unique(json!(v)))
+            }
+            fn visit_unit<E>(self) -> Result<Unique, E> {
+                Ok(Unique(V::Null))
+            }
+        }
+        d.deserialize_any(Decode)
+    }
+}
+fn parse(raw: &str) -> Result<V> {
+    let input = raw
+        .trim()
+        .trim_start_matches("```json")
+        .trim_matches('`')
+        .trim();
+    let mut it = serde_json::Deserializer::from_str(input).into_iter::<Unique>();
+    let Unique(a) = it.next().context("Пустой ответ")??;
+    ensure!(
+        matches!(input[it.byte_offset()..].trim(), "" | "}") && !s(&a, "action").trim().is_empty(),
+        "Некорректное действие"
+    );
+    ensure!(
+        a.get("text").is_none_or(V::is_string)
+            && (!matches!(s(&a, "action"), "done" | "answer" | "ask")
+                || !s(&a, "text").trim().is_empty()),
+        "Пустой текст"
+    );
+    Ok(a)
+}
+const FORMAT: &str = "Неверный формат ответа модели";
+/// Whether a repeated request to the model can help.
+fn passing(e: &anyhow::Error) -> bool {
+    let text = e.to_string();
+    e.to_string() != FORMAT
+        && !e.is::<Cut>()
+        && !limited(e)
+        && !text.contains("ключ")
+        && !e.to_string().contains("Неизвестная модель")
+}
+/// Repeats a request after a lost connection or a timeout. An answer only
+/// describes the next step, so asking again does not repeat any action.
+fn turn(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<V> {
+    for pause in [1, 4] {
+        match request(rt, prompt, image) {
+            Err(e) if passing(&e) && !rt.stop.load(SeqCst) => {
+                rt.note(format!("Модель не ответила, повторяю · {e:#}"));
+                wait(rt, pause)?
+            }
+            r => return r,
+        }
+    }
+    request(rt, prompt, image)
+}
+fn wait(rt: &Runtime, seconds: u64) -> Result<()> {
+    let begin = Instant::now();
+    while begin.elapsed().as_secs() < seconds {
+        check(&rt.stop)?;
+        thread::sleep(Duration::from_millis(50))
+    }
+    check(&rt.stop)
+}
+fn request(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<V> {
+    let image = image.filter(|_| !rt.blind());
+    let raw = match send(rt, prompt, image) {
+        // Some models read only text. The task goes on by elements.
+        Err(e) if image.is_some() && pictures(&e) => {
+            {
+                let mut d = rt.lock();
+                d.blind = s(&d.options, "model").to_owned()
+            }
+            rt.note("Эта модель не принимает изображения, работаю по элементам окна");
+            send(rt, prompt, None)?
+        }
+        r => r?,
+    };
+    check(&rt.stop)?;
+    parse(&raw).context(FORMAT)
+}
+fn pictures(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}").to_lowercase();
+    ["image", "vision", "multimodal", "изображен"]
+        .iter()
+        .any(|v| text.contains(v))
+}
+fn send(rt: &Runtime, prompt: &str, image: Option<&String>) -> Result<String> {
+    let cut = || rt.called();
+    if rt.straight() {
+        let (model, mut talk) = {
+            let d = rt.lock();
+            (s(&d.options, "model").to_owned(), d.talk.clone())
+        };
+        let v = direct::prompt(&model, &mut talk, prompt, image, &rt.stop, &cut)?;
+        {
+            let mut d = rt.lock();
+            d.talk = talk;
+            d.usage = v["usage"].clone()
+        }
+        rt.sync();
+        return Ok(s(&v, "answer").into());
+    }
+    // Warming up may hold the connection, so waiting must react to a stop.
+    let mut link = loop {
+        check(&rt.stop)?;
+        match rt.link.try_lock() {
+            Ok(v) => break v,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let (model, session) = {
+        let d = rt.lock();
+        (s(&d.options, "model").to_owned(), d.session.clone())
+    };
+    if !link.as_mut().is_some_and(|c| c.fits(&model, &session)) {
+        *link = None;
+        *link = Some(acp::Client::open(&model, &session, &rt.stop).context(
+            "Harness в WSL не запустился. Можно обойтись без него: сохрани ключ OpenCode в разделе «Подключения»",
+        )?);
+    }
+    let client = link.as_mut().unwrap();
+    let sid = client.sid.clone();
+    let result = client.prompt(prompt, image, &rt.stop, &cut);
+    let clean = client.clean && result.as_ref().is_err_and(|e| e.is::<Cut>());
+    if result.is_err() && !clean {
+        // An unfinished answer would mix with the next one.
+        *link = None
+    }
+    {
+        let mut d = rt.lock();
+        d.session = sid;
+        if let Ok(v) = &result {
+            d.usage = v["usage"].clone()
+        }
+    }
+    rt.sync();
+    Ok(s(&result?, "answer").into())
+}
+/// Expands one answer into the steps to run in a row.
+fn steps(a: &V, mode: &str) -> Result<Vec<V>> {
+    let mut list = if a["action"] == "batch" {
+        let list = a["steps"].as_array().context("steps")?.clone();
+        ensure!((1..=8).contains(&list.len()), "В серии от 1 до 8 шагов");
+        for v in &list {
+            ensure!(
+                match mode {
+                    "chrome" => matches!(s(v, "action"), "click" | "fill" | "enter"),
+                    "computer" | "window" => {
+                        pc::pointing(s(v, "action"))
+                            || matches!(s(v, "action"), "click" | "fill" | "focus" | "type" | "key")
+                    }
+                    _ => false,
+                },
+                "Действие недоступно в серии"
+            );
+        }
+        list
+    } else {
+        vec![a.clone()]
+    };
+    for v in &mut list {
+        ensure!(v.is_object(), "Некорректный шаг");
+        // Only Talking may mark a step as confirmed.
+        v.as_object_mut().unwrap().remove("confirmed");
+        v.as_object_mut().unwrap().remove("under");
+    }
+    Ok(list)
+}
+/// Checks a series against the current view before anything runs. A step that
+/// refers to a missing element cuts the series there, so the valid beginning
+/// still runs. A series without a valid beginning goes back to the model.
+fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
+    let mut last = V::Null;
+    for i in 0..list.len() {
+        let a = &mut list[i];
+        if let Some(n) = a["id"].as_str().and_then(|v| v.trim().parse::<u64>().ok()) {
+            a["id"] = json!(n)
+        }
+        let op = s(a, "action").to_owned();
+        ensure!(
+            match mode {
+                "window" => {
+                    pc::pointing(&op)
+                        || matches!(
+                            op.as_str(),
+                            "done"
+                                | "ask"
+                                | "inspect"
+                                | "fill"
+                                | "click"
+                                | "type"
+                                | "key"
+                                | "screenshot"
+                        )
+                }
+                "ubuntu" => matches!(
+                    op.as_str(),
+                    "done" | "ask" | "inspect" | "click" | "key" | "type" | "terminal" | "launch"
+                ),
+                "chrome" => matches!(
+                    op.as_str(),
+                    "done"
+                        | "ask"
+                        | "switch"
+                        | "inspect"
+                        | "open"
+                        | "click"
+                        | "fill"
+                        | "enter"
+                        | "scroll"
+                        | "tab"
+                        | "images"
+                        | "cursor"
+                ),
+                _ => true,
+            },
+            "Действие «{op}» здесь недоступно"
+        );
+        // Enter right after filling a field means the same field.
+        if op == "enter" && a["id"].is_null() {
+            a["id"] = last.clone()
+        }
+        if matches!(op.as_str(), "click" | "fill" | "enter") && policy::row(state, a).is_none() {
+            ensure!(
+                i > 0,
+                "Для «{op}» нужен id из controls текущего состояния, а «{}» там нет",
+                a["id"]
+            );
+            list.truncate(i);
+            break;
+        }
+        if op == "fill" {
+            last = a["id"].clone()
+        }
+    }
+    Ok(())
+}
+/// Reports a failed page action to the model. If the user has taken the tab,
+/// or Chrome does not answer at all, the task still ends.
+fn chrome_step(rt: &Runtime, sid: &str, q: V) -> Result<V> {
+    let error = match pc::chrome_step(rt, q) {
+        Ok(v) => return Ok(v),
+        Err(e) => e,
+    };
+    check(&rt.stop)?;
+    let text = format!("{error:#}");
+    if text.contains("управлен") || text.contains("останов") {
+        return Err(error);
+    }
+    for pause in [0, 2, 5] {
+        wait(rt, pause)?;
+        if let Ok(mut state) = pc::chrome_step(rt, json!({"session":sid,"action":"inspect"})) {
+            state["error"] = json!(text);
+            return Ok(state);
+        }
+    }
+    Err(error)
+}
+/// The first step that route suggested together with the type of the request.
+fn opening(intent: &V, mode: &str) -> Option<V> {
+    let next = &intent["next"];
+    let text = s(next, "text").trim();
+    let fits = match mode {
+        "computer" => next["action"] == "search" && text.chars().count() <= 60,
+        "chrome" => {
+            next["action"] == "open"
+                && (text.starts_with("https://") || text.starts_with("http://"))
+        }
+        _ => false,
+    };
+    (fits && !text.is_empty()).then(|| json!({"action":next["action"],"text":text}))
+}
+fn local_question(task: &str) -> Option<V> {
+    let excel = Regex::new(r"(?i)\b(?:excel|[эе]кс[еэ]л(?:ь|е|я|ем)?)\b").unwrap();
+    let has = |p: &str| Regex::new(&format!("(?i){p}")).unwrap().is_match(task);
+    let mut matches = excel.find_iter(task);
+    let frag = matches.next()?.as_str();
+    if matches.next().is_none()
+        && has(include_str!("../prompts/tech.txt"))
+        && !has(include_str!("../prompts/sheet.txt"))
+    {
+        Some(
+            json!({"action":"clarify","fragment":frag,"text":"Ты имел в виду WSL или Excel?","choices":["WSL","Excel"]}),
+        )
+    } else {
+        None
+    }
+}
+fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
+    let mut resolved = vec![];
+    let mut local = if voice { local_question(task) } else { None };
+    loop {
+        let mut prompt = include_str!("../prompts/route.txt").to_owned();
+        if voice {
+            prompt += include_str!("../prompts/voice.txt")
+        }
+        prompt += &rt.myself();
+        prompt += &format!(
+            " Уже уточнено {resolved:?}. Оцени только этот запрос: {}",
+            json!(task)
+        );
+        let mut intent = local.take();
+        if intent.is_none() {
+            for _ in 0..2 {
+                match turn(rt, &prompt, None) {
+                    Ok(a)
+                        if matches!(
+                            s(&a, "action"),
+                            "task" | "web" | "group" | "answer" | "talking" | "discord"
+                        ) || voice && a["action"] == "clarify" =>
+                    {
+                        intent = Some(a);
+                        break;
+                    }
+                    Err(e) if e.to_string() != FORMAT => return Err(e),
+                    _ => prompt += " Верни ровно один JSON без пояснений.",
+                }
+            }
+        }
+        // An unclear type is not a reason to stop, the agent can switch later.
+        let a = intent.unwrap_or_else(|| json!({"action":"task"}));
+        if a["action"] != "clarify" {
+            return Ok(a);
+        }
+        let frag = s(&a, "fragment");
+        ensure!(
+            resolved.len() < 3
+                && !frag.trim().is_empty()
+                && task.matches(frag).count() == 1
+                && !resolved.iter().any(|x| x == frag),
+            "Уточни команду целиком"
+        );
+        let choices = a["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(V::as_str)
+            .filter(|x| !x.is_empty() && x.chars().count() <= 64)
+            .take(3)
+            .map(str::to_owned)
+            .collect();
+        let reply = rt.ask(
+            &format!(
+                "{}\n«{frag}»",
+                s(&a, "text").chars().take(280).collect::<String>()
+            ),
+            Some(choices),
+            false,
+        )?;
+        *task = task.replacen(frag, &reply, 1);
+        resolved.push(reply);
+    }
+}
+fn control(rt: &Core, task: &str) -> Result<String> {
+    let mut tools = talking::tools();
+    tools.as_array_mut().unwrap().retain(|v| {
+        matches!(
+            s(v, "name"),
+            "status"
+                | "update_settings"
+                | "set_cursor"
+                | "list_sources"
+                | "read_source"
+                | "edit_source"
+                | "restore_source"
+        )
+    });
+    let mut result = rt.agent_status();
+    for _ in 0..350 {
+        let prompt = format!(
+            "{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
+            include_str!("../prompts/self.txt"),
+            json!(task)
+        );
+        let a = turn(rt, &prompt, None)?;
+        if a["action"] == "done" {
+            return Ok(s(&a, "text").into());
+        }
+        let name = s(&a, "tool");
+        ensure!(
+            a["action"] == "call" && tools.as_array().unwrap().iter().any(|v| v["name"] == name),
+            "Недоступный инструмент"
+        );
+        rt.note(format!("Talking MCP · {name}"));
+        check(&rt.stop)?;
+        result = rt.tool(name, &a["arguments"], true)?;
+    }
+    bail!("Достигнут предел шагов")
+}
+fn connect(rt: &Runtime, mode: &str) -> Result<()> {
+    rt.approve(match mode{
+        "computer"=>"Передать модели названия программ и заголовки окон всех мониторов?",
+        "chrome"=>"Разрешить доступ к фоновым вкладкам Talking в личном Chrome? На страницах могут быть рабочие данные.",
+        "window"=>"Передать модели текст выбранного окна?",
+        _=>return Ok(())
+    })
+}
+pub fn run(
+    rt: &Core,
+    mut task: String,
+    voice: bool,
+    mut mode: String,
+    target: Option<pc::Target>,
+    options: V,
+) -> Result<String> {
+    let unified = mode == "computer";
+    ensure!(mode != "window" || target.is_some(), "Выбери окно");
+    if unified && !(voice && local_question(&task).is_some()) {
+        let _keep = rt.keep();
+        match pc::quick(rt, &task, &options) {
+            Ok(Some(text)) => return Ok(text),
+            Ok(None) => (),
+            Err(e) if ends(rt, &e) => return Err(e),
+            // The model finds another way to open the program.
+            Err(e) => rt.note(format!("{e:#}")),
+        }
+    }
+    let intent = loop {
+        rt.note(format!(
+            "Определяю тип запроса · {}",
+            s(&rt.lock().options, "model")
+        ));
+        let intent = match route(rt, &mut task, voice) {
+            Ok(v) => v,
+            Err(e) => {
+                rescue(rt, &mut task, e)?;
+                continue;
+            }
+        };
+        let notes = std::mem::take(&mut rt.lock().notes);
+        if notes.is_empty() {
+            break intent;
+        }
+        // The request changed while its type was being decided.
+        task += &format!("\nУточнение пользователя: {}", notes.join("\n"))
+    };
+    rt.now(s(&intent, "now"));
+    match s(&intent, "action") {
+        "answer" => return Ok(s(&intent, "text").into()),
+        "group" | "talking" if !unified => bail!("Выбери «Мой компьютер»"),
+        "group" => loop {
+            let _keep = rt.keep();
+            match pc::group(rt, &intent, &task) {
+                Err(e) => rescue(rt, &mut task, e)?,
+                r => return r,
+            }
+        },
+        "talking" => loop {
+            match control(rt, &task) {
+                Err(e) => rescue(rt, &mut task, e)?,
+                r => return r,
+            }
+        },
+        "web" | "discord" if unified => mode = "chrome".into(),
+        _ => (),
+    }
+    connect(rt, &mode)?;
+    let mut first = if unified {
+        opening(&intent, &mode)
+    } else {
+        None
+    };
+    // A failure does not end the task. The user answers and the work goes on.
+    loop {
+        match work(
+            rt,
+            &mut task,
+            &mut mode,
+            unified,
+            &target,
+            &options,
+            first.take(),
+        ) {
+            Err(e) => rescue(rt, &mut task, e)?,
+            r => return r,
+        }
+    }
+}
+/// Only a stop and the user's refusal end the task without a question.
+fn ends(rt: &Runtime, e: &anyhow::Error) -> bool {
+    rt.stop.load(SeqCst) || e.is::<Denied>()
+}
+fn limited(e: &anyhow::Error) -> bool {
+    let text = format!("{e:#}").to_lowercase();
+    ["лимит", "limit", "429", "quota"]
+        .iter()
+        .any(|v| text.contains(v))
+}
+/// Asks the user what to do about a failure and adds the answer to the task.
+fn rescue(rt: &Runtime, task: &mut String, e: anyhow::Error) -> Result<()> {
+    const AGAIN: &str = "Попробовать ещё раз";
+    const STOP: &str = "Остановить";
+    const MODEL: &str = "Перейти на ";
+    if ends(rt, &e) {
+        return Err(e);
+    }
+    if e.is::<Cut>() {
+        rt.idle()?;
+        let notes = std::mem::take(&mut rt.lock().notes);
+        if !notes.is_empty() {
+            *task += &format!("\nУточнение пользователя: {}", notes.join("\n"))
+        }
+        return Ok(());
+    }
+    let mut choices = vec![AGAIN.to_owned()];
+    if limited(&e) {
+        let current = rt.lock().options["model"].clone();
+        choices.extend(
+            MODELS
+                .iter()
+                .filter(|m| current != **m)
+                .map(|m| format!("{MODEL}{m}")),
+        )
+    }
+    choices.push(STOP.into());
+    let reply = rt.help(
+        &format!("Возникла проблема: {e:#}\nВыбери вариант или напиши, как поступить."),
+        choices,
+    )?;
+    if reply == STOP {
+        return Err(Denied.into());
+    }
+    if let Some(m) = reply.strip_prefix(MODEL).filter(|m| MODELS.contains(m)) {
+        let mut next = rt.lock().options.clone();
+        next["model"] = json!(m);
+        rt.apply(next)?;
+        return Ok(());
+    }
+    *task += &format!("\nВозникла проблема: {e:#}. Уже сделанное не повторяй.");
+    if reply != AGAIN {
+        *task += &format!(" Указание пользователя: {reply}")
+    }
+    Ok(())
+}
+fn work(
+    rt: &Core,
+    task: &mut String,
+    mode: &mut String,
+    unified: bool,
+    target: &Option<pc::Target>,
+    options: &V,
+    first: Option<V>,
+) -> Result<String> {
+    let mut pc: Option<pc::Computer> = None;
+    let mut desktop = None;
+    let mut history = VecDeque::new();
+    let mut acts = vec![first.unwrap_or_else(|| json!({"action":"inspect"}))];
+    let mut faults = 0;
+    let mut carry = None;
+    let mut fresh = true;
+    let sid = rt.lock().chrome.clone();
+    for step in 1..=350 {
+        check(&rt.stop)?;
+        rt.idle()?;
+        if rt.steered() {
+            // The prepared steps belong to the previous wording.
+            acts = vec![json!({"action":"inspect"})]
+        }
+        let began = Instant::now();
+        // Only around the actions: at other times the user may be opening a
+        // program, and its window must come forward as usual.
+        let guard = (acts[0]["action"] != "inspect")
+            .then(|| rt.keep())
+            .flatten();
+        let mut image = None;
+        let (state, rules) = match mode.as_str() {
+            "chrome" => {
+                let a = &acts[0];
+                let q = if acts.len() > 1 {
+                    json!({"session":sid,"action":"batch","steps":acts})
+                } else {
+                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text")})
+                };
+                (
+                    chrome_step(rt, &sid, q)?,
+                    include_str!("../prompts/chrome.txt"),
+                )
+            }
+            "ubuntu" => {
+                if desktop.is_none() {
+                    desktop = Some(process::Desktop::new()?)
+                }
+                (
+                    desktop.as_mut().unwrap().step(rt, &acts[0])?,
+                    include_str!("../prompts/ubuntu.txt"),
+                )
+            }
+            _ => {
+                if pc.is_none() {
+                    pc = Some(pc::Computer::new(
+                        target.clone().filter(|_| !unified),
+                        options,
+                    )?)
+                }
+                let engine = pc.as_mut().unwrap();
+                let state = engine.step(rt, &acts)?;
+                image = engine.image.take();
+                (
+                    state,
+                    if unified {
+                        concat!(
+                            include_str!("../prompts/pc.txt"),
+                            include_str!("../prompts/hand.txt"),
+                            include_str!("../prompts/keys.txt")
+                        )
+                    } else if options["background"] == true {
+                        concat!(
+                            include_str!("../prompts/window.txt"),
+                            include_str!("../prompts/hand.txt")
+                        )
+                    } else {
+                        include_str!("../prompts/window.txt")
+                    },
+                )
+            }
+        };
+        check(&rt.stop)?;
+        drop(guard);
+        let mut state = state;
+        if let Some((key, value)) = carry.take() {
+            state[key] = value
+        }
+        let acted = began.elapsed();
+        if state["error"].is_string() {
+            faults += 1;
+            rt.note(format!("Не вышло, пробую иначе · {}", s(&state, "error")));
+            // Six failures in a row: the user decides instead of an endless loop.
+            ensure!(faults < 6, "Не получается: {}", s(&state, "error"))
+        } else {
+            faults = 0
+        }
+        let other = if *mode == "chrome" {
+            "computer"
+        } else {
+            "chrome"
+        };
+        // The session remembers the rules, so they are repeated only sometimes.
+        let intro = if fresh || step % 12 == 0 {
+            let mut limits = policy::rules(options, mode);
+            if unified {
+                limits += &format!(
+                    r#" Сейчас {mode}. Для перехода к другому инструменту верни {{"action":"switch","text":"{other}"}}. Для сайтов используй Chrome, для Windows computer. Не переноси данные между приложениями без запроса. "#
+                )
+            }
+            let batch = if *mode == "ubuntu" {
+                ""
+            } else {
+                include_str!("../prompts/batch.txt")
+            };
+            format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния.",include_str!("../prompts/end.txt"))
+        } else {
+            "Продолжай по тем же правилам, ответ строго один JSON.".into()
+        };
+        fresh = false;
+        let mut next = None;
+        let mut hint = String::new();
+        let mut attempt = 0;
+        let thought = Instant::now();
+        while next.is_none() {
+            for note in std::mem::take(&mut rt.lock().notes) {
+                *task += &format!("\nУточнение пользователя, оно важнее прежнего: {note}")
+            }
+            let prompt = format!("{intro}{hint} Задача: {task}\nШаг {step}/350\nПоследние действия: {}\nСостояние: {state}",json!(history));
+            let answer = turn(rt, &prompt, image.as_ref());
+            if rt.called() {
+                rt.idle()?;
+                if rt.steered() {
+                    rt.note("Учитываю уточнение")
+                }
+                continue;
+            }
+            if let Err(e) = &answer {
+                if e.to_string() != FORMAT {
+                    return Err(answer.unwrap_err());
+                }
+            }
+            if let Ok(v) = &answer {
+                rt.now(s(v, "now"))
+            }
+            let result = answer.and_then(|v| {
+                let mut list = steps(&v, mode)?;
+                bind(&mut list, mode, &state)?;
+                for a in &list {
+                    policy::allowed(options, mode, a, &state)?
+                }
+                Ok(list)
+            });
+            match result {
+                Ok(v) => next = Some(v),
+                Err(e) if attempt < 5 && !e.to_string().contains("запрещено действие") =>
+                {
+                    attempt += 1;
+                    rt.note("Уточняю ответ без повтора действия");
+                    hint = format!(
+                        " Прошлый ответ не выполнялся. {e}. Верни один разрешённый JSON или done."
+                    )
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        acts = next.context("Нет действия")?;
+        check(&rt.stop)?;
+        rt.note(format!(
+            "Шаг {step}/350 · {} · действие {:.1} с · модель {:.1} с",
+            state["url"].as_str().unwrap_or(s(&state, "title")),
+            acted.as_secs_f32(),
+            thought.elapsed().as_secs_f32()
+        ));
+        if acts[0]["action"] == "done" {
+            rt.note(format!("Задача завершена · шагов {step}"));
+            return Ok(s(&acts[0], "text").into());
+        }
+        if step == 350 {
+            break;
+        }
+        if acts[0]["action"] == "ask" {
+            let text = s(&acts[0], "text").chars().take(500).collect::<String>();
+            let choices = acts[0]["choices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(V::as_str)
+                .filter(|x| !x.trim().is_empty() && x.chars().count() <= 64)
+                .take(3)
+                .map(str::to_owned)
+                .collect();
+            let reply = rt.help(&text, choices)?;
+            *task += &format!("\nТвой вопрос: {text}\nОтвет пользователя: {reply}");
+            acts = vec![json!({"action":"inspect"})];
+            continue;
+        }
+        for a in &acts {
+            if history.len() == 8 {
+                history.pop_front();
+            }
+            history.push_back(a.clone())
+        }
+        if acts[0]["action"] == "cursor" {
+            carry = Some(match rt.set_cursor(s(&acts[0], "text")) {
+                Ok(_) => ("note", json!("Курсор Talking установлен")),
+                Err(e) if ends(rt, &e) => return Err(e),
+                Err(e) => ("error", json!(format!("Курсор не установлен. {e:#}"))),
+            });
+            acts = vec![json!({"action":"inspect"})];
+            continue;
+        }
+        if acts[0]["action"] == "switch" {
+            ensure!(
+                unified && s(&acts[0], "text") == other,
+                "Переключение недоступно"
+            );
+            connect(rt, other)?;
+            *mode = other.into();
+            pc = None;
+            fresh = true;
+            acts = vec![json!({"action":"inspect"})];
+            continue;
+        }
+        for a in &mut acts {
+            let op = s(a, "action").to_owned();
+            let detail = s(a, "text").to_owned();
+            if *mode == "ubuntu" && (op == "terminal" || op == "launch" && detail == "terminal") {
+                rt.approve(&format!("Терминал Ubuntu · {detail}"))?
+            }
+            if let Some(name) = pc
+                .as_ref()
+                .filter(|_| pc::pointing(&op))
+                .and_then(|p| p.under(a))
+            {
+                a["under"] = json!(name)
+            }
+            let row = policy::row(&state, a)
+                .map(V::to_string)
+                .or_else(|| a["under"].as_str().map(str::to_owned));
+            if let Some(reason) = policy::pause(options, mode, a, &state) {
+                let place = state["url"].as_str().unwrap_or(s(&state, "title"));
+                let answer = rt.ask(
+                    &format!(
+                        "{reason} · {place}\n{op} {}\n{detail}",
+                        row.as_deref().unwrap_or_default()
+                    ),
+                    None,
+                    false,
+                )?;
+                if answer != "yes" {
+                    return Err(Denied.into());
+                }
+                a["confirmed"] = json!(true)
+            }
+            if *mode == "chrome" && matches!(op.as_str(), "click" | "fill" | "enter") {
+                let row = row.context("Устаревший элемент")?;
+                rt.approve_step(a, &format!("Chrome · {op} {row}\n{detail}"))?
+            }
+        }
+    }
+    bail!("Достигнут предел в 350 шагов")
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ambiguous() {
+        for raw in [
+            r#"{"action":"click","action":"click"}"#,
+            r#"{"action":"click"}{}"#,
+            r#"{"action":"done"}"#,
+            r#"{"action":"call","arguments":{"a":1,"a":2}}"#,
+        ] {
+            assert!(parse(raw).is_err())
+        }
+        assert!(parse(r#"{"action":"done","text":"ok"}}"#).is_ok());
+    }
+    #[test]
+    fn clarify() {
+        assert!(local_question("открой Excel в Windows").is_some());
+        assert!(local_question("формула Excel в Windows").is_none())
+    }
+    #[test]
+    fn series() {
+        let a = json!({"action":"batch","steps":[{"action":"fill","id":1,"text":"a","confirmed":true},{"action":"click","id":2}]});
+        let list = steps(&a, "computer").unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(list[0].get("confirmed").is_none());
+        for bad in [
+            json!({"action":"batch","steps":[]}),
+            json!({"action":"batch","steps":[{"action":"launch","id":1}]}),
+        ] {
+            assert!(steps(&bad, "computer").is_err())
+        }
+        assert!(steps(&a, "ubuntu").is_err());
+    }
+    #[test]
+    fn retries() {
+        assert!(!passing(&Cut.into()) && pictures(&anyhow::anyhow!("400 image input")));
+        for (text, expected) in [
+            ("Harness не отвечает", true),
+            ("Harness завершил работу · ", true),
+            (FORMAT, false),
+            ("Лимит MiMo Free исчерпан. Выбери другую модель.", false),
+            ("Harness · 429 Too Many Requests", false),
+        ] {
+            assert_eq!(passing(&anyhow::anyhow!(text)), expected, "{text}")
+        }
+    }
+    #[test]
+    fn missing_element() {
+        let state = json!({"controls":[[3,"INPUT Что хочешь включить?"],[4,"BUTTON Поиск"]]});
+        let run = |list: V| {
+            let mut list = list.as_array().unwrap().clone();
+            bind(&mut list, "chrome", &state).map(|_| list)
+        };
+        // Enter without an id uses the field that was just filled.
+        let list = run(json!([{"action":"fill","id":3,"text":"a"},{"action":"enter"}])).unwrap();
+        assert_eq!(list[1]["id"], 3);
+        // The valid beginning runs, the rest waits for a new view.
+        let list = run(json!([{"action":"fill","id":"3"},{"action":"click","id":99}])).unwrap();
+        assert_eq!((list.len(), &list[0]["id"]), (1, &json!(3)));
+        assert!(run(json!([{"action":"click","id":99}])).is_err());
+        assert!(run(json!([{"action":"launch","text":"x"}])).is_err());
+        assert!(run(json!([{"action":"done","text":"x"}])).is_ok());
+    }
+    #[test]
+    fn first_step() {
+        let web = json!({"next":{"action":"open","text":"https://example.com"}});
+        assert_eq!(opening(&web, "chrome").unwrap()["action"], "open");
+        assert!(opening(&web, "computer").is_none());
+        for next in [
+            json!({"action":"open","text":"file:///c:/"}),
+            json!({"action":"click","id":1}),
+            V::Null,
+        ] {
+            assert!(opening(&json!({"next":next}), "chrome").is_none())
+        }
+    }
+}

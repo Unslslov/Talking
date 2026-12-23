@@ -1,0 +1,1 @@
+\b(?:windows|винд\w*|ubuntu|убунту|linux|линукс\w*|wsl|терминал\w*|bash|powershell|harness|deepseek|дипсик\w*|opencode|env|дистрибутив\w*|переменн\w* окружения|командн\w* строк\w*)\b

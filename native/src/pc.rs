@@ -1,0 +1,1353 @@
+use super::*;
+use regex::Regex;
+use std::{
+    collections::{HashMap, HashSet},
+    io::Write,
+    mem::size_of,
+};
+use uiautomation::{
+    patterns::*,
+    types::{ControlType, ExpandCollapseState, TreeScope},
+    UIAutomation, UIElement,
+};
+use windows::{
+    core::{w, BOOL, HSTRING, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        Storage::Xps::*,
+        System::Threading::*,
+        UI::{Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
+    },
+};
+fn hwnd(h: isize) -> HWND {
+    HWND(h as _)
+}
+fn title(h: HWND) -> String {
+    let mut b = [0; 1024];
+    let len = unsafe { GetWindowTextW(h, &mut b) };
+    String::from_utf16_lossy(&b[..len as usize])
+}
+pub fn class(h: HWND) -> String {
+    let mut b = [0; 256];
+    let len = unsafe { GetClassNameW(h, &mut b) };
+    String::from_utf16_lossy(&b[..len as usize])
+}
+fn pid(h: HWND) -> u32 {
+    let mut p = 0;
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut p));
+    }
+    p
+}
+fn process_name(pid: u32) -> Result<String> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)?;
+        let mut b = [0; 32768];
+        let mut len = b.len() as u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r?;
+        Ok(PathBuf::from(String::from_utf16_lossy(&b[..len as usize]))
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into())
+    }
+}
+fn rect(h: HWND) -> Result<RECT> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r)? }
+    Ok(r)
+}
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct Target {
+    h: isize,
+    pid: u32,
+    pub name: String,
+    monitor: String,
+}
+impl Target {
+    fn valid(&self) -> Result<HWND> {
+        let h = hwnd(self.h);
+        ensure!(
+            self.pid != 0 && self.pid == pid(h) && self.pid != std::process::id(),
+            "Окно закрыто или заменено"
+        );
+        Ok(h)
+    }
+}
+pub fn windows() -> Result<Vec<Target>> {
+    unsafe extern "system" fn add(h: HWND, data: LPARAM) -> BOOL {
+        let list = &mut *(data.0 as *mut Vec<Target>);
+        let p = pid(h);
+        if p != 0 && p != std::process::id() && IsWindowVisible(h).as_bool() {
+            let t = title(h);
+            if !t.is_empty() {
+                let exe = process_name(p).unwrap_or_default();
+                let mut mi = MONITORINFOEXW::default();
+                mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+                let _ = GetMonitorInfoW(
+                    MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST),
+                    &mut mi.monitorInfo,
+                );
+                let monitor = String::from_utf16_lossy(&mi.szDevice)
+                    .trim_matches('\0')
+                    .trim_start_matches(r"\\.\")
+                    .to_string();
+                list.push(Target {
+                    h: h.0 as isize,
+                    pid: p,
+                    name: format!("{} · {exe}", t.chars().take(85).collect::<String>()),
+                    monitor,
+                })
+            }
+        }
+        BOOL(1)
+    }
+    let mut targets = vec![];
+    unsafe { EnumWindows(Some(add), LPARAM(&mut targets as *mut Vec<Target> as isize))? }
+    Ok(targets)
+}
+pub fn emergency(rt: Core) {
+    thread::spawn(move || {
+        let mut was = false;
+        let mut esc = false;
+        let mut last: Option<Instant> = None;
+        loop {
+            let down = [0x11, 0x12, 0x7b]
+                .into_iter()
+                .all(|k| unsafe { GetAsyncKeyState(k) < 0 });
+            if down && !was {
+                rt.cancel();
+                rt.listen_stop.store(true, SeqCst);
+                rt.lock().auto = false;
+                rt.note("Экстренная остановка · голос и автоматический режим выключены");
+                rt.sync()
+            }
+            was = down;
+            let pressed = unsafe { GetAsyncKeyState(0x1b) < 0 };
+            if pressed && !esc && !rt.synthetic() {
+                if last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                    last = None;
+                    if rt.lock().busy {
+                        rt.cancel();
+                        rt.note("Остановлено двойным Esc")
+                    }
+                } else {
+                    last = Some(Instant::now())
+                }
+            }
+            esc = pressed;
+            rt.rest();
+            thread::sleep(Duration::from_millis(25));
+        }
+    });
+}
+// Executed in a helper process so a hung PrintWindow cannot block the agent.
+/// Some games draw past the window system and give a black picture. They are
+/// copied from the screen, but only if nothing covers the window.
+pub fn grab(handle: isize) -> Result<image::DynamicImage> {
+    let img = shoot(handle, false);
+    let dark = img.as_ref().map_or(true, |v| {
+        v.as_bytes().chunks_exact(4 * 61).all(|p| p[..3] == [0; 3])
+    });
+    if dark && open(hwnd(handle)) {
+        if let Ok(v) = shoot(handle, true) {
+            return Ok(v);
+        }
+    }
+    img
+}
+fn open(h: HWND) -> bool {
+    let Ok(r) = rect(h) else { return false };
+    let (w, d) = (r.right - r.left, r.bottom - r.top);
+    (1..10).all(|i| {
+        (1..10).all(|j| {
+            let p = POINT {
+                x: r.left + w * i / 10,
+                y: r.top + d * j / 10,
+            };
+            unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) == h }
+        })
+    })
+}
+fn shoot(handle: isize, screen: bool) -> Result<image::DynamicImage> {
+    unsafe {
+        let h = hwnd(handle);
+        let r = rect(h)?;
+        let (width, height) = (r.right - r.left, r.bottom - r.top);
+        ensure!(
+            width > 1 && height > 1 && i64::from(width) * i64::from(height) <= 40000000,
+            "Размер окна"
+        );
+        let source = GetWindowDC(Some(h));
+        let dc = CreateCompatibleDC(Some(source));
+        let bm = CreateCompatibleBitmap(source, width, height);
+        let old = SelectObject(dc, bm.into());
+        let drawn = if screen {
+            let desktop = GetDC(None);
+            let done = BitBlt(
+                dc,
+                0,
+                0,
+                width,
+                height,
+                Some(desktop),
+                r.left,
+                r.top,
+                SRCCOPY,
+            )
+            .is_ok();
+            ReleaseDC(None, desktop);
+            done
+        } else {
+            PrintWindow(h, dc, PRINT_WINDOW_FLAGS(2)).as_bool()
+        };
+        SelectObject(dc, old);
+        let mut info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut b = vec![0u8; (width * height * 4) as usize];
+        let copied = GetDIBits(
+            dc,
+            bm,
+            0,
+            height as u32,
+            Some(b.as_mut_ptr().cast()),
+            &mut info,
+            DIB_RGB_COLORS,
+        );
+        // Released before any error: the watcher runs this several times a second.
+        let _ = DeleteObject(bm.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(Some(h), source);
+        ensure!(drawn && copied == height, "Нет снимка");
+        for px in b.as_chunks_mut::<4>().0 {
+            px.swap(0, 2);
+            px[3] = 255
+        }
+        Ok(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(width as u32, height as u32, b).unwrap(),
+        ))
+    }
+}
+pub fn capture(handle: isize) -> Result<()> {
+    let mut img = grab(handle)?;
+    if img.width() > 1600 || img.height() > 1100 {
+        img = img.thumbnail(1600, 1100)
+    }
+    let mut out = std::io::Cursor::new(vec![]);
+    img.write_to(&mut out, image::ImageFormat::Png)?;
+    std::io::stdout().write_all(out.get_ref())?;
+    Ok(())
+}
+fn catalog(stop: &AtomicBool) -> Result<Vec<(String, String)>> {
+    let mut apps = vec![
+        (
+            "Проводник / Explorer".into(),
+            "shell:MyComputerFolder".into(),
+        ),
+        ("Загрузки / Downloads".into(), "shell:Downloads".into()),
+    ];
+    let dir = PathBuf::from(std::env::var("APPDATA")?)
+        .join("Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar");
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_some_and(|x| x == "lnk") {
+            apps.push((
+                format!(
+                    "{} · панель задач",
+                    p.file_stem().unwrap().to_string_lossy()
+                ),
+                p.to_string_lossy().into(),
+            ))
+        }
+    }
+    let raw=process::run(process::cmd("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress -InputObject @(Get-StartApps | Select-Object Name,AppID)"]),vec![],stop,18)?;
+    for v in serde_json::from_slice::<Vec<V>>(&raw)? {
+        if !s(&v, "AppID").is_empty() {
+            apps.push((
+                s(&v, "Name").into(),
+                format!("shell:AppsFolder\\{}", s(&v, "AppID")),
+            ))
+        }
+    }
+    Ok(apps)
+}
+fn norm(t: &str) -> String {
+    t.to_lowercase()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+static CATALOG: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+/// Reads the Start menu ahead of time so the first launch does not wait for it.
+pub fn prepare() {
+    thread::spawn(|| {
+        if let Ok(v) = catalog(&AtomicBool::new(false)) {
+            *CATALOG.lock().unwrap() = v
+        }
+    });
+}
+fn programs(stop: &AtomicBool) -> Result<Vec<(String, String)>> {
+    let ready = CATALOG.lock().unwrap().clone();
+    if !ready.is_empty() {
+        return Ok(ready);
+    }
+    let v = catalog(stop)?;
+    *CATALOG.lock().unwrap() = v.clone();
+    Ok(v)
+}
+fn alias(term: &str) -> &str {
+    match term {
+        "notepad" => "блокнот",
+        "calc" | "calculator" => "калькулятор",
+        "explorer" => "проводник",
+        v => v,
+    }
+}
+/// The program name when the whole command is just "open X".
+pub fn simple(task: &str) -> Option<String> {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)^\s*(?:открой|запусти|open|launch)\s+(?:программу\s+|приложение\s+)?([^,;:]{2,40}?)[\s.!]*$").unwrap()
+    });
+    let name = norm(&re.captures(task)?[1]);
+    (name.split(' ').count() <= 4 && !name.contains("discord") && !name.contains("дискорд"))
+        .then(|| alias(&name).to_owned())
+}
+fn exact(apps: &[(String, String)], name: &str) -> Option<(String, String)> {
+    apps.iter()
+        .find(|(n, _)| {
+            norm(n)
+                .trim_end_matches(" · панель задач")
+                .split(" / ")
+                .any(|part| part == name)
+        })
+        .cloned()
+}
+/// Whether a finished "open X" names an installed program.
+pub fn known(task: &str) -> bool {
+    simple(task).is_some_and(|name| exact(&CATALOG.lock().unwrap(), &name).is_some())
+}
+/// Opens an exactly matching program without asking the model.
+pub fn quick(rt: &Runtime, task: &str, options: &V) -> Result<Option<String>> {
+    let Some(name) = simple(task) else {
+        return Ok(None);
+    };
+    let Some((title, path)) = exact(&programs(&rt.stop)?, &name) else {
+        return Ok(None);
+    };
+    if windows()?.iter().any(|t| norm(&t.name).contains(&name)) {
+        return Ok(None);
+    }
+    policy::allowed(options, "computer", &json!({"action":"launch"}), &V::Null)?;
+    let fresh = start(rt, &title, &path, options["background"] == true)?;
+    Ok(Some(if fresh.is_empty() {
+        format!("Запустил «{title}», окно ещё не появилось.")
+    } else {
+        format!("Открыл «{title}».")
+    }))
+}
+/// Launches a program and returns as soon as its window appears.
+fn start(rt: &Runtime, name: &str, path: &str, bg: bool) -> Result<Vec<Target>> {
+    rt.approve(&format!("Запустить программу?\n{name}\n{path}"))?;
+    let known: HashSet<isize> = windows()?.iter().map(|t| t.h).collect();
+    let r = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(path),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            if bg { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL },
+        )
+    };
+    ensure!(r.0 as usize > 32, "Ошибка запуска");
+    let begin = Instant::now();
+    loop {
+        check(&rt.stop)?;
+        let fresh: Vec<_> = windows()?
+            .into_iter()
+            .filter(|t| !known.contains(&t.h))
+            .collect();
+        if !fresh.is_empty() || begin.elapsed() > Duration::from_secs(4) {
+            return Ok(fresh);
+        }
+        thread::sleep(Duration::from_millis(60))
+    }
+}
+/// Waits until the set of windows and titles stops changing, 120 to 700 ms.
+fn settle(stop: &AtomicBool) -> Result<()> {
+    let view = || -> Result<Vec<(isize, String)>> {
+        Ok(windows()?.into_iter().map(|t| (t.h, t.name)).collect())
+    };
+    let begin = Instant::now();
+    let mut calm = Instant::now();
+    let mut last = view()?;
+    while calm.elapsed() < Duration::from_millis(120)
+        && begin.elapsed() < Duration::from_millis(700)
+    {
+        check(stop)?;
+        thread::sleep(Duration::from_millis(30));
+        let now = view()?;
+        if now != last {
+            last = now;
+            calm = Instant::now()
+        }
+    }
+    Ok(())
+}
+fn choose(a: &V) -> Result<usize> {
+    Ok(a["id"].as_u64().context("Нужен ID")? as usize)
+}
+fn input(keys: &[INPUT]) -> Result<()> {
+    ensure!(
+        unsafe { SendInput(keys, size_of::<INPUT>() as i32) } == keys.len() as u32,
+        "Ввод недоступен"
+    );
+    Ok(())
+}
+fn key(code: u16, unicode: bool, up: bool) -> INPUT {
+    let mut ki = KEYBDINPUT::default();
+    if unicode {
+        ki.wScan = code;
+        ki.dwFlags = KEYEVENTF_UNICODE
+    } else {
+        ki.wVk = VIRTUAL_KEY(code)
+    }
+    if up {
+        ki.dwFlags |= KEYEVENTF_KEYUP
+    }
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki },
+    }
+}
+/// Key codes of a combination, modifiers first.
+pub fn codes(text: &str) -> Result<Vec<u16>> {
+    let text = text.to_lowercase().replace(' ', "");
+    let mut out = vec![];
+    let parts: Vec<_> = text.split('+').collect();
+    let (last, mods) = parts.split_last().context("Клавиша")?;
+    for m in mods {
+        let code = match *m {
+            "ctrl" => 17,
+            "shift" => 16,
+            "alt" => 18,
+            _ => bail!("Недоступная комбинация"),
+        };
+        ensure!(!out.contains(&code), "Недоступная комбинация");
+        out.push(code)
+    }
+    let code = match *last {
+        "enter" => 13,
+        "tab" => 9,
+        "esc" => 27,
+        "space" => 32,
+        "backspace" => 8,
+        "delete" | "del" => 46,
+        "insert" => 45,
+        "left" => 37,
+        "up" => 38,
+        "right" => 39,
+        "down" => 40,
+        "home" => 36,
+        "end" => 35,
+        "pageup" => 33,
+        "pagedown" => 34,
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+            k.as_bytes()[0].to_ascii_uppercase() as u16
+        }
+        k => {
+            let n: u16 = k
+                .strip_prefix('f')
+                .and_then(|n| n.parse().ok())
+                .context("Недоступная комбинация")?;
+            ensure!((1..=12).contains(&n), "Недоступная комбинация");
+            111 + n
+        }
+    };
+    // These leave the window or the user's session.
+    ensure!(
+        !(out.contains(&18) && matches!(code, 9 | 27 | 32 | 115) || out == [17] && code == 27),
+        "Недоступная комбинация"
+    );
+    out.push(code);
+    Ok(out)
+}
+fn press(keys: &[u16]) -> Vec<INPUT> {
+    keys.iter()
+        .map(|&k| key(k, false, false))
+        .chain(keys.iter().rev().map(|&k| key(k, false, true)))
+        .collect()
+}
+fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dwFlags: flags,
+                mouseData: data as u32,
+                ..Default::default()
+            },
+        },
+    }
+}
+pub fn pointing(op: &str) -> bool {
+    matches!(
+        op,
+        "point" | "double" | "right" | "scroll" | "drag" | "hover"
+    )
+}
+fn ancestry(ui: &UIAutomation, e: &UIElement, h: HWND, toolbar: bool) -> Result<bool> {
+    let walker = ui.get_control_view_walker()?;
+    let mut item = e.clone();
+    let mut found = false;
+    for _ in 0..64 {
+        item = walker.get_parent(&item)?;
+        let ty = item.get_control_type()?;
+        if toolbar && ty == ControlType::Document {
+            return Ok(false);
+        }
+        if ty == ControlType::ToolBar {
+            found = true
+        }
+        if item.get_native_window_handle().map(isize::from).ok() == Some(h.0 as isize) {
+            return Ok(!toolbar || found && ty == ControlType::Window);
+        }
+    }
+    Ok(false)
+}
+struct Control {
+    e: UIElement,
+    name: String,
+    click: &'static str,
+    fill: bool,
+}
+impl Control {
+    fn inspect(e: UIElement) -> Result<Self> {
+        ensure!(!e.is_password()? && !e.is_offscreen()?, "Скрыто");
+        let enabled = e.is_enabled()?;
+        let click = if !enabled {
+            ""
+        } else if e.get_pattern::<UIInvokePattern>().is_ok() {
+            "invoke"
+        } else if e.get_pattern::<UISelectionItemPattern>().is_ok() {
+            "select"
+        } else if e.get_pattern::<UITogglePattern>().is_ok() {
+            "toggle"
+        } else if e.get_pattern::<UIExpandCollapsePattern>().is_ok() {
+            "expand"
+        } else {
+            ""
+        };
+        let fill = enabled
+            && e.get_pattern::<UIValuePattern>()
+                .is_ok_and(|v| v.is_readonly() == Ok(false));
+        let name = e.get_name()?.chars().take(145).collect::<String>();
+        ensure!(!name.is_empty() || !click.is_empty() || fill, "Пусто");
+        Ok(Self {
+            e,
+            name,
+            click,
+            fill,
+        })
+    }
+    fn act(&self, ui: &UIAutomation, h: HWND, bg: bool, op: &str, text: &str) -> Result<()> {
+        let e = &self.e;
+        ensure!(
+            e.is_enabled()?
+                && !e.is_password()?
+                && !e.is_offscreen()?
+                && ancestry(ui, e, h, false)?
+                && e.get_name()?.chars().take(145).eq(self.name.chars()),
+            "Элемент изменился"
+        );
+        if op == "fill" {
+            ensure!(self.fill, "Поле недоступно");
+            e.get_pattern::<UIValuePattern>()?.set_value(text)?;
+            return Ok(());
+        }
+        match self.click {
+            "invoke" => {
+                let child = hwnd(
+                    e.get_native_window_handle()
+                        .map(isize::from)
+                        .unwrap_or_default(),
+                );
+                let name = class(child).to_lowercase();
+                if bg
+                    && unsafe { IsChild(h, child).as_bool() }
+                    && (name == "button" || name.starts_with("windowsforms10.button."))
+                {
+                    ensure!(
+                        unsafe {
+                            SendMessageTimeoutW(
+                                child,
+                                0xf5,
+                                WPARAM(0),
+                                LPARAM(0),
+                                SMTO_ABORTIFHUNG,
+                                1500,
+                                None,
+                            )
+                        }
+                        .0 != 0,
+                        "Нет подтверждения нажатия"
+                    )
+                } else {
+                    e.get_pattern::<UIInvokePattern>()?.invoke()?
+                }
+            }
+            "select" => e.get_pattern::<UISelectionItemPattern>()?.select()?,
+            "toggle" => e.get_pattern::<UITogglePattern>()?.toggle()?,
+            "expand" => {
+                let v = e.get_pattern::<UIExpandCollapsePattern>()?;
+                if v.get_state()? == ExpandCollapseState::Expanded {
+                    v.collapse()?
+                } else {
+                    v.expand()?
+                }
+            }
+            _ => bail!("Действие недоступно"),
+        }
+        Ok(())
+    }
+}
+fn cursor() -> Option<(i32, i32)> {
+    let mut p = POINT::default();
+    unsafe { GetCursorPos(&mut p) }.ok()?;
+    Some((p.x, p.y))
+}
+fn moved(a: Option<(i32, i32)>, b: Option<(i32, i32)>) -> bool {
+    a.zip(b)
+        .is_some_and(|(a, b)| a.0.abs_diff(b.0) > 12 || a.1.abs_diff(b.1) > 12)
+}
+fn area(e: &UIElement) -> Result<RECT> {
+    let r = e.get_bounding_rectangle()?;
+    Ok(RECT {
+        left: r.get_left(),
+        top: r.get_top(),
+        right: r.get_right(),
+        bottom: r.get_bottom(),
+    })
+}
+fn middle(r: &RECT) -> POINT {
+    POINT {
+        x: (r.left + r.right) / 2,
+        y: (r.top + r.bottom) / 2,
+    }
+}
+fn holds(r: &RECT, p: POINT) -> bool {
+    (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
+}
+struct Shot {
+    window: isize,
+    rect: RECT,
+    w: i32,
+    h: i32,
+}
+pub struct Computer {
+    ui: UIAutomation,
+    targets: Vec<Target>,
+    current: Option<Target>,
+    access: HashSet<(isize, u32)>,
+    single: bool,
+    catalog: Vec<(String, String)>,
+    apps: Vec<(String, String)>,
+    items: HashMap<usize, Control>,
+    seq: usize,
+    bg: bool,
+    images: bool,
+    pub image: Option<String>,
+    shot: Option<Shot>,
+    cursor: Option<(i32, i32)>,
+    live: bool,
+    eyes: Option<watch::Eyes>,
+    /// The picture that the model has seen last.
+    sent: Option<watch::Sign>,
+    force: bool,
+    hand: Option<isize>,
+    last: Option<POINT>,
+    secrets: Vec<RECT>,
+    borrowed: bool,
+    linked: Option<bool>,
+}
+/// Where a step is aimed, in pixels of the screen.
+enum Aim {
+    One(POINT),
+    Two(POINT, POINT),
+}
+impl Computer {
+    pub fn new(current: Option<Target>, options: &V) -> Result<Self> {
+        Ok(Self {
+            ui: UIAutomation::new()?,
+            targets: vec![],
+            single: current.is_some(),
+            current,
+            access: HashSet::new(),
+            catalog: vec![],
+            apps: vec![],
+            items: HashMap::new(),
+            seq: 1000,
+            bg: options["background"] == true,
+            images: options["no_image"] != true,
+            image: None,
+            shot: None,
+            cursor: None,
+            live: options["live"] == true && options["no_image"] != true,
+            eyes: None,
+            sent: None,
+            force: false,
+            hand: None,
+            last: None,
+            secrets: vec![],
+            borrowed: false,
+            linked: None,
+        })
+    }
+    fn spot(&self, h: HWND, a: &V, x: &str, y: &str) -> Result<POINT> {
+        if x == "x" && !a["id"].is_null() {
+            let r = area(&self.items.get(&choose(a)?).context("Устаревший ID")?.e)?;
+            return Ok(middle(&r));
+        }
+        let shot = self.shot.as_ref().context("Нужен новый снимок")?;
+        let r = rect(h)?;
+        ensure!(shot.rect == r, "Нужен новый снимок");
+        let (px, py) = (
+            a[x].as_i64().with_context(|| x.to_owned())?,
+            a[y].as_i64().with_context(|| y.to_owned())?,
+        );
+        ensure!(
+            (0..shot.w as i64).contains(&px) && (0..shot.h as i64).contains(&py),
+            "Точка вне снимка"
+        );
+        // The place may have changed while the model was thinking.
+        if let (Some(old), Some(now)) = (&self.sent, self.eyes.as_ref().and_then(|e| e.sign())) {
+            let (fx, fy) = (px as f32 / shot.w as f32, py as f32 / shot.h as f32);
+            ensure!(
+                watch::diff_at(old, &now, fx, fy) < 0.4,
+                "Нужен новый снимок"
+            )
+        }
+        Ok(POINT {
+            x: r.left + px as i32 * (r.right - r.left) / shot.w,
+            y: r.top + py as i32 * (r.bottom - r.top) / shot.h,
+        })
+    }
+    fn aim(&self, h: HWND, a: &V) -> Result<Aim> {
+        let op = s(a, "action");
+        if op == "scroll" && a["id"].is_null() && a["x"].is_null() {
+            return Ok(Aim::One(middle(&rect(h)?)));
+        }
+        let from = self.spot(h, a, "x", "y")?;
+        Ok(if op == "drag" {
+            Aim::Two(from, self.spot(h, a, "x2", "y2")?)
+        } else {
+            Aim::One(from)
+        })
+    }
+    /// The name of the element under the target of a pointer step.
+    pub fn under(&self, a: &V) -> Option<String> {
+        let h = self.current.as_ref()?.valid().ok()?;
+        let (Aim::One(p) | Aim::Two(_, p)) = self.aim(h, a).ok()?;
+        self.items
+            .values()
+            .filter_map(|c| Some((area(&c.e).ok()?, &c.name)))
+            .filter(|(r, name)| holds(r, p) && !name.is_empty())
+            .min_by_key(|(r, _)| i64::from(r.right - r.left) * i64::from(r.bottom - r.top))
+            .map(|(_, name)| name.clone())
+    }
+    /// Acts through window messages. The user's mouse and focus are not touched.
+    fn virtual_step(&mut self, rt: &Runtime, h: HWND, a: &V) -> Result<()> {
+        let op = s(a, "action");
+        let text = s(a, "text");
+        ensure!(!unsafe { IsIconic(h).as_bool() }, "Окно свёрнуто");
+        let hand = self.hand.map(hwnd);
+        if !pointing(op) {
+            ensure!(
+                !self
+                    .last
+                    .is_some_and(|p| self.secrets.iter().any(|r| holds(r, p))),
+                "Поле пароля"
+            );
+            rt.approve_step(a, &format!("Виртуальный ввод · {}\n{op} {text}", title(h)))?;
+            return if op == "key" {
+                hand::key(h, hand, &codes(text)?)
+            } else {
+                hand::text(h, hand, text, &rt.stop)
+            };
+        }
+        let aim = self.aim(h, a)?;
+        let (Aim::One(p) | Aim::Two(p, _)) = aim;
+        let amount = a["dy"].as_i64().unwrap_or(5).clamp(-30, 30) as i32;
+        rt.approve_step(
+            a,
+            &format!("Виртуальная мышь · {}\n{op} {}, {}", title(h), p.x, p.y),
+        )?;
+        rt.lock().mouse = "own";
+        rt.pointer(h, p, op);
+        self.last = Some(p);
+        match aim {
+            Aim::Two(from, to) => {
+                rt.pointer(h, to, "drag");
+                hand::drag(h, from, to, &rt.stop)?
+            }
+            _ if op == "scroll" => hand::scroll(h, p, amount)?,
+            _ if op == "hover" => {
+                hand::hover(h, p)?;
+            }
+            _ => self.hand = Some(hand::click(h, p, op)?.0 as isize),
+        }
+        Ok(())
+    }
+    /// The user's mouse is taken only with consent, once per task and even when
+    /// confirmations are off. After a refusal Talking works with its own mouse.
+    fn borrow(&mut self, rt: &Runtime) -> Result<bool> {
+        if self.borrowed {
+            return Ok(true);
+        }
+        // Without an answer the task goes on with its own mouse.
+        let reply = rt.question(
+            "Можно взять твою мышь и клавиатуру до конца задачи?\nНастройка «Своя мышь» выключена. Если отменить или не ответить, продолжу своей виртуальной мышью.",
+            None,
+            false,
+            "",
+            Some(90),
+        );
+        check(&rt.stop)?;
+        self.borrowed = reply.is_ok_and(|v| v == "yes");
+        if !self.borrowed {
+            self.bg = true;
+            rt.note("Работаю своей виртуальной мышью")
+        }
+        Ok(self.borrowed)
+    }
+    fn direct(&self, rt: &Runtime, t: &Target, a: &V) -> Result<()> {
+        let op = s(a, "action");
+        let text = s(a, "text");
+        let h = t.valid()?;
+        rt.lock().mouse = "shared";
+        let before = title(h);
+        let keys = if op == "key" { codes(text)? } else { vec![] };
+        let aim = if pointing(op) {
+            Some(self.aim(h, a)?)
+        } else {
+            None
+        };
+        let detail = match &aim {
+            Some(Aim::One(p) | Aim::Two(p, _)) => format!("{}, {}", p.x, p.y),
+            _ => text.into(),
+        };
+        rt.approve_step(
+            a,
+            &format!("Прямое управление · {before}\n{op} {detail}\nОкно выйдет на передний план."),
+        )?;
+        unsafe {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            if GetForegroundWindow() != h {
+                let _ = SetForegroundWindow(h);
+                thread::sleep(Duration::from_millis(250))
+            }
+        }
+        let guard = || -> Result<()> {
+            check(&rt.stop)?;
+            ensure!(
+                unsafe { GetForegroundWindow() } == t.valid()?,
+                "Фокус изменился"
+            );
+            Ok(())
+        };
+        guard()?;
+        if let Some(aim) = aim {
+            let (Aim::One(p) | Aim::Two(p, _)) = aim;
+            let clear = || {
+                ensure!(
+                    unsafe { GetAncestor(WindowFromPoint(p), GA_ROOT) } == h,
+                    "Место клика перекрыто"
+                );
+                Ok(())
+            };
+            clear()?;
+            rt.touch();
+            unsafe { SetCursorPos(p.x, p.y)? }
+            guard()?;
+            clear()?;
+            let left = [mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)];
+            match (op, aim) {
+                ("point", _) => input(&left)?,
+                ("double", _) => {
+                    input(&left)?;
+                    input(&left)?
+                }
+                ("right", _) => input(&[
+                    mouse(MOUSEEVENTF_RIGHTDOWN, 0),
+                    mouse(MOUSEEVENTF_RIGHTUP, 0),
+                ])?,
+                ("scroll", _) => {
+                    let n = a["dy"].as_i64().unwrap_or(5).clamp(-30, 30) as i32;
+                    input(&[mouse(MOUSEEVENTF_WHEEL, -120 * n)])?
+                }
+                (_, Aim::Two(from, to)) => {
+                    input(&left[..1])?;
+                    let mut result = Ok(());
+                    for q in hand::path(from, to) {
+                        result = guard();
+                        if result.is_err() {
+                            break;
+                        }
+                        rt.touch();
+                        unsafe { SetCursorPos(q.x, q.y)? }
+                        thread::sleep(Duration::from_millis(16))
+                    }
+                    // Never leave the button pressed.
+                    input(&left[1..])?;
+                    result?
+                }
+                _ => (),
+            }
+        } else if matches!(op, "key" | "type") {
+            let focused = self.ui.get_focused_element()?;
+            ensure!(!focused.is_password()?, "Поле пароля");
+            guard()?;
+            rt.touch();
+            if op == "key" {
+                input(&press(&keys))?
+            } else {
+                for c in text.encode_utf16() {
+                    guard()?;
+                    input(&[key(c, true, false), key(c, true, true)])?
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Attaches the current picture if the model has not seen it yet.
+    fn see(&mut self, rt: &Runtime, since: Instant, state: &mut V) {
+        let force = std::mem::take(&mut self.force);
+        let Some(t) = &self.current else { return };
+        let h = t.h;
+        if !self.images
+            || !(force || self.live && !rt.blind())
+            || unsafe { IsIconic(hwnd(h)).as_bool() }
+        {
+            return;
+        }
+        let mut look = || -> Result<()> {
+            if self.eyes.is_none() {
+                self.eyes = Some(watch::Eyes::new()?)
+            }
+            let eyes = self.eyes.as_mut().unwrap();
+            eyes.look(h)?;
+            eyes.calm(&rt.stop, since, Duration::from_millis(1200))?;
+            let now = eyes.sign();
+            let r = rect(hwnd(h))?;
+            let same = !force
+                && self
+                    .shot
+                    .as_ref()
+                    .is_some_and(|x| x.rect == r && x.window == h)
+                && now
+                    .as_ref()
+                    .zip(self.sent.as_ref())
+                    .is_some_and(|(a, b)| watch::diff(a, b) < 0.004);
+            if same {
+                state["image"] = json!("не изменилась");
+                return Ok(());
+            }
+            let f = eyes.frame(&rt.stop)?;
+            ensure!(rect(hwnd(h))? == r, "Окно переместилось");
+            self.sent = eyes.sign();
+            self.image = Some(f.png);
+            self.shot = Some(Shot {
+                window: h,
+                rect: r,
+                w: f.w,
+                h: f.h,
+            });
+            Ok(())
+        };
+        if look().is_err() {
+            // Elements still work without a picture. The helper starts again later.
+            self.eyes = None;
+            self.shot = None
+        }
+    }
+    /// Runs prepared steps back to back and looks at the window once at the end.
+    pub fn step(&mut self, rt: &Runtime, acts: &[V]) -> Result<V> {
+        let mut fault = None;
+        let mut halted = false;
+        let mut done = 0;
+        let known: HashSet<isize> = if acts.len() > 1 {
+            windows()?.iter().map(|t| t.h).collect()
+        } else {
+            HashSet::new()
+        };
+        let before = self.eyes.as_ref().and_then(|e| e.sign());
+        let since = Instant::now();
+        for a in acts {
+            check(&rt.stop)?;
+            if rt.called() {
+                halted = true;
+                break;
+            }
+            // A new dialog changes the meaning of the prepared steps.
+            if done > 0 {
+                let pid = self.current.as_ref().map(|t| t.pid);
+                if let Some(t) = windows()?
+                    .into_iter()
+                    .find(|t| Some(t.pid) == pid && !known.contains(&t.h))
+                {
+                    fault = Some(format!("Появилось окно «{}»", t.name));
+                    break;
+                }
+            }
+            // The user has moved the mouse between two direct steps and takes over.
+            if done > 0
+                && !self.bg
+                && (pointing(s(a, "action")) || matches!(s(a, "action"), "type" | "key" | "focus"))
+                && moved(self.cursor, cursor())
+            {
+                bail!("Ты взял управление мышью. Остановился.")
+            }
+            match self.act(rt, a) {
+                Ok(()) => {
+                    done += 1;
+                    self.cursor = cursor()
+                }
+                // A stale element is reported to the model. A refusal, a stop and
+                // lost focus still end the task.
+                Err(e)
+                    if (self.bg
+                        || !pointing(s(a, "action"))
+                            && !matches!(s(a, "action"), "type" | "key" | "focus")
+                        || e.to_string() == "Нужен новый снимок")
+                        && !e.is::<Denied>()
+                        && !rt.stop.load(SeqCst) =>
+                {
+                    if e.to_string() == "Нужен новый снимок" {
+                        self.force = true
+                    }
+                    fault = Some(format!("{e:#}"));
+                    break;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let mut state = match self.observe(rt) {
+            // The window closed or stopped answering. The others are still available.
+            Err(e) if !self.single && !rt.stop.load(SeqCst) => {
+                self.current = None;
+                fault.get_or_insert(format!("{e:#}"));
+                self.observe(rt)?
+            }
+            r => r?,
+        };
+        self.see(rt, since, &mut state);
+        if let Some(shot) = self
+            .shot
+            .as_ref()
+            .filter(|x| self.current.as_ref().is_some_and(|t| t.h == x.window))
+        {
+            state["image_size"] = json!([shot.w, shot.h])
+        }
+        let quiet = acts.iter().any(|a| {
+            let op = s(a, "action");
+            self.bg && (pointing(op) && op != "hover" || matches!(op, "type" | "key"))
+        });
+        if quiet && fault.is_none() && !halted {
+            if let (Some(a), Some(b)) = (before, self.eyes.as_ref().and_then(|e| e.sign())) {
+                if watch::diff(&a, &b) < 0.001 {
+                    state["note"] = json!("Экран не изменился. Программа могла не принять фоновый ввод, попробуй click или fill по id, другой элемент или спроси пользователя")
+                }
+            }
+        }
+        if halted {
+            state["note"] = json!(format!(
+                "Пользователь прервал серию. Выполнено шагов {done} из {}",
+                acts.len()
+            ))
+        }
+        if let Some(e) = fault {
+            state["error"] = json!(format!("{e}. Выполнено шагов {done} из {}", acts.len()))
+        }
+        Ok(state)
+    }
+    fn show(&self, rt: &Runtime, a: &V) -> Result<()> {
+        let h = self
+            .current
+            .as_ref()
+            .context("Сначала выбери окно")?
+            .valid()?;
+        ensure!(!unsafe { IsIconic(h).as_bool() }, "Окно свёрнуто");
+        let mut marks = vec![];
+        for m in a["marks"].as_array().context("marks")?.iter().take(6) {
+            let label = s(m, "label").chars().take(120).collect::<String>();
+            let area = if m["id"].is_u64() {
+                area(&self.items.get(&choose(m)?).context("Устаревший ID")?.e)?
+            } else {
+                let shot = self.shot.as_ref().context("Нужен новый снимок")?;
+                let r = rect(h)?;
+                ensure!(r == shot.rect, "Окно переместилось");
+                let (x, y) = (
+                    m["x"].as_i64().context("x")? as i32,
+                    m["y"].as_i64().context("y")? as i32,
+                );
+                ensure!(
+                    (0..shot.w).contains(&x) && (0..shot.h).contains(&y),
+                    "Точка вне снимка"
+                );
+                let (x, y) = (
+                    r.left + x * (r.right - r.left) / shot.w,
+                    r.top + y * (r.bottom - r.top) / shot.h,
+                );
+                RECT {
+                    left: x - 18,
+                    top: y - 18,
+                    right: x + 18,
+                    bottom: y + 18,
+                }
+            };
+            marks.push((area, label))
+        }
+        rt.marks(&marks)
+    }
+    fn act(&mut self, rt: &Runtime, a: &V) -> Result<()> {
+        let op = s(a, "action");
+        let text = s(a, "text");
+        match op {
+            "inspect" => (),
+            "show" => self.show(rt, a)?,
+            "select" => {
+                let t = self
+                    .targets
+                    .get(choose(a)?)
+                    .context("Устаревший номер окна")?
+                    .clone();
+                t.valid()?;
+                // In its own window Chrome takes the focus. Sites have a quiet way.
+                if self.bg
+                    && !self.single
+                    && class(hwnd(t.h)) == "Chrome_WidgetWin_1"
+                    && process_name(t.pid)
+                        .unwrap_or_default()
+                        .eq_ignore_ascii_case("chrome")
+                    && *self
+                        .linked
+                        .get_or_insert_with(|| chrome(json!({"action":"ping"})).is_ok())
+                {
+                    bail!("Окно Chrome в фоне не трогай. Для сайтов верни {{\"action\":\"switch\",\"text\":\"chrome\"}}")
+                }
+                if self.access.insert((t.h, t.pid)) {
+                    rt.approve(&format!("Открыть доступ до конца задачи?\n{}", t.name))?
+                }
+                // A minimized window has no picture. It appears without taking the focus.
+                if self.bg && self.live && unsafe { IsIconic(hwnd(t.h)).as_bool() } {
+                    let _ = unsafe { ShowWindowAsync(hwnd(t.h), SW_SHOWNOACTIVATE) };
+                    settle(&rt.stop)?
+                }
+                self.current = Some(t)
+            }
+            "search" => {
+                if self.catalog.is_empty() {
+                    self.catalog = programs(&rt.stop)?
+                }
+                let term = norm(text).replace(' ', "");
+                let query = alias(term.trim_end_matches(".exe"));
+                ensure!(!query.is_empty(), "Пустой поиск");
+                self.apps = self
+                    .catalog
+                    .iter()
+                    .filter(|(n, _)| norm(n).replace(' ', "").contains(query))
+                    .cloned()
+                    .collect();
+                self.apps
+                    .sort_by_key(|(n, _)| (!n.contains("панель задач"), n.len()));
+                self.apps.truncate(24)
+            }
+            "launch" => {
+                let (name, path) = self
+                    .apps
+                    .get(choose(a)?)
+                    .context("Устаревший номер программы")?;
+                start(rt, name, path, self.bg)?;
+                self.apps.clear();
+                self.current = None
+            }
+            _ => {
+                let t = self.current.clone().context("Сначала выбери окно")?;
+                let h = t.valid()?;
+                match op {
+                    "click" | "fill" => {
+                        let item = self.items.get(&choose(a)?).context("Устаревший ID")?;
+                        rt.approve_step(a, &format!("{} · {op}\n{}\n{text}", title(h), item.name))?;
+                        if let Ok(r) = area(&item.e) {
+                            rt.pointer(h, middle(&r), op)
+                        }
+                        item.act(&self.ui, t.valid()?, self.bg, op, text)?
+                    }
+                    "screenshot" => {
+                        ensure!(self.images, "Снимки запрещены");
+                        ensure!(!unsafe { IsIconic(h).as_bool() }, "Окно свёрнуто");
+                        self.force = true;
+                        return Ok(());
+                    }
+                    "focus" => {
+                        ensure!(
+                            !self.bg && self.borrow(rt)?,
+                            "В фоне окно не выводится на передний план"
+                        );
+                        self.direct(rt, &t, a)?
+                    }
+                    "key" | "type" => {
+                        ensure!(
+                            op != "type"
+                                || text.chars().count() <= 1000
+                                    && !text.chars().any(char::is_control),
+                            "Ввод одной строки до 1000 символов"
+                        );
+                        if self.bg || !self.borrow(rt)? {
+                            self.virtual_step(rt, h, a)?
+                        } else {
+                            self.direct(rt, &t, a)?
+                        }
+                    }
+                    op if pointing(op) => {
+                        if self.bg || !self.borrow(rt)? {
+                            self.virtual_step(rt, h, a)?
+                        } else {
+                            self.direct(rt, &t, a)?
+                        }
+                    }
+                    _ => bail!("Недоступное действие Windows"),
+                }
+                settle(&rt.stop)?
+            }
+        }
+        Ok(())
+    }
+    fn observe(&mut self, rt: &Runtime) -> Result<V> {
+        check(&rt.stop)?;
+        self.items.clear();
+        self.secrets.clear();
+        let mut rows = vec![];
+        let mut state = json!({"title":"Мой компьютер"});
+        if let Some(t) = &self.current {
+            let h = t.valid()?;
+            state["title"] = json!(title(h));
+            let root = self.ui.element_from_handle(t.h.into())?;
+            for e in root
+                .find_all(
+                    TreeScope::Descendants,
+                    &self.ui.get_control_view_condition()?,
+                )?
+                .into_iter()
+                .take(450)
+            {
+                check(&rt.stop)?;
+                let Ok(c) = Control::inspect(e.clone()) else {
+                    if e.is_password() == Ok(true) {
+                        self.secrets.extend(area(&e))
+                    }
+                    continue;
+                };
+                let mut ops = vec![];
+                if c.fill {
+                    ops.push("fill")
+                }
+                if !c.click.is_empty() {
+                    ops.push("click")
+                }
+                self.seq += 1;
+                rows.push(json!([
+                    self.seq,
+                    c.e.get_localized_control_type().unwrap_or_default(),
+                    c.name,
+                    ops
+                ]));
+                self.items.insert(self.seq, c);
+                if self.items.len() >= 110 {
+                    break;
+                }
+            }
+        }
+        state["controls"] = json!(rows);
+        if !self.single {
+            self.targets = windows()?;
+            state["windows"] = json!(self
+                .targets
+                .iter()
+                .enumerate()
+                .map(|(i, t)| json!([i, t.name, t.monitor]))
+                .collect::<Vec<_>>());
+            state["selected"] = json!(self
+                .targets
+                .iter()
+                .position(|t| self.current.as_ref().is_some_and(|x| t.h == x.h)));
+            state["apps"] = json!(self
+                .apps
+                .iter()
+                .enumerate()
+                .map(|(i, (n, _))| json!([i, n]))
+                .collect::<Vec<_>>());
+        }
+        Ok(state)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn combinations() {
+        assert_eq!(codes("Ctrl+Shift+S").unwrap(), [17, 16, 83]);
+        assert_eq!(codes("f12").unwrap(), [123]);
+        assert_eq!(codes("pagedown").unwrap(), [34]);
+        for bad in [
+            "alt+f4",
+            "alt+tab",
+            "ctrl+esc",
+            "win+r",
+            "ctrl+ctrl+a",
+            "f13",
+            "",
+        ] {
+            assert!(codes(bad).is_err(), "{bad}")
+        }
+    }
+    #[test]
+    fn simple_commands() {
+        assert_eq!(simple("Открой Калькулятор.").unwrap(), "калькулятор");
+        assert_eq!(simple("запусти программу notepad").unwrap(), "блокнот");
+        for task in [
+            "Открой Discord",
+            "Открой калькулятор, посчитай 2+2",
+            "Открой example.com и прочитай заголовок страницы",
+            "Закрой калькулятор",
+        ] {
+            assert_eq!(simple(task), None, "{task}")
+        }
+        let apps = [
+            ("Paint 3D".into(), "a".into()),
+            ("Paint · панель задач".into(), "b".into()),
+            ("Проводник / Explorer".into(), "c".into()),
+        ];
+        assert_eq!(exact(&apps, "paint").unwrap().1, "b");
+        assert_eq!(exact(&apps, "проводник").unwrap().1, "c");
+        assert!(exact(&apps, "example.com").is_none());
+    }
+}
+#[path = "chrome.rs"]
+mod chrome_bridge;
+pub use chrome_bridge::*;

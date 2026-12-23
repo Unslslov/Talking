@@ -1,0 +1,943 @@
+#![windows_subsystem = "windows"]
+mod acp;
+mod agent;
+mod audio;
+mod direct;
+mod hand;
+mod health;
+mod keeper;
+mod models;
+mod overlay;
+mod pc;
+mod phone;
+mod policy;
+mod process;
+mod skin;
+mod sources;
+mod watch;
+use anyhow::{bail, ensure, Context, Result};
+use serde_json::{json, Value as V};
+use std::{
+    collections::VecDeque,
+    fs,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering::SeqCst},
+        mpsc, Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use talking::{home, id, root, save};
+use tauri::{AppHandle, Emitter, Manager};
+
+type Core = Arc<Runtime>;
+type Flag = Arc<AtomicBool>;
+const MODELS: [&str; 3] = [
+    "DeepSeek V4.1 Flash",
+    "MiMo-V2.6-Flash Free",
+    "MiMo-V2.6-Flash · Go",
+];
+fn defaults() -> V {
+    json!({"model":MODELS[0],"wake":"Дипсик","halt":"Стоп, Дипсик","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+}
+fn validate(mut v: V) -> Result<V> {
+    let d = defaults();
+    for (k, val) in v.as_object().context("Настройки")? {
+        ensure!(
+            d.get(k).is_some_and(
+                |x| (x.is_boolean() && val.is_boolean()) || (x.is_string() && val.is_string())
+            ),
+            "Проверь поле {k}"
+        );
+    }
+    for (k, val) in d.as_object().unwrap() {
+        if v.get(k).is_none() {
+            v[k] = val.clone()
+        }
+    }
+    ensure!(
+        MODELS.contains(&s(&v, "model")) || models::custom(s(&v, "model")).is_some(),
+        "Неизвестная модель"
+    );
+    ensure!(
+        matches!(s(&v, "cursor"), "system" | "talking" | "file" | "off"),
+        "Неизвестный вид курсора"
+    );
+    ensure!(
+        matches!(s(&v, "theme"), "auto" | "light" | "dark"),
+        "Неизвестное оформление"
+    );
+    ensure!(
+        matches!(s(&v, "connection"), "auto" | "direct" | "harness"),
+        "Неизвестный способ подключения"
+    );
+    for (k, error) in [
+        ("wake", "Укажи слово обращения до 36 символов"),
+        ("halt", "Укажи фразу остановки до 36 символов"),
+    ] {
+        let word = s(&v, k).split_whitespace().collect::<Vec<_>>().join(" ");
+        ensure!(
+            word.chars().count() <= 36 && word.chars().any(char::is_alphanumeric),
+            error
+        );
+        v[k] = json!(word)
+    }
+    let plain = |k: &str| -> String {
+        s(&v, k)
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect()
+    };
+    ensure!(
+        plain("wake") != plain("halt"),
+        "Слово обращения и фраза остановки должны отличаться"
+    );
+    Ok(v)
+}
+fn s<'a>(v: &'a V, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+fn check(stop: &AtomicBool) -> Result<()> {
+    ensure!(!stop.load(SeqCst), "Отменено");
+    Ok(())
+}
+fn bridge() -> PathBuf {
+    std::env::current_exe()
+        .unwrap()
+        .with_file_name("talking-bridge.exe")
+}
+/// The user said no.
+#[derive(Debug)]
+struct Denied;
+/// The thread of the running task.
+const AGENT: &str = "agent";
+impl std::fmt::Display for Denied {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Ты не разрешил этот шаг, поэтому задача завершена")
+    }
+}
+impl std::error::Error for Denied {}
+/// Waits for the user's answer. Without a limit only a stop ends the wait.
+fn wait(rx: &mpsc::Receiver<String>, stop: &AtomicBool, limit: Option<Duration>) -> Option<String> {
+    let start = Instant::now();
+    while !stop.load(SeqCst) && limit.is_none_or(|v| start.elapsed() < v) {
+        if let Ok(v) = rx.recv_timeout(Duration::from_millis(100)) {
+            return Some(v);
+        }
+    }
+    None
+}
+/// A new instruction from the user interrupted the model.
+#[derive(Debug)]
+struct Cut;
+impl std::fmt::Display for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Ответ прерван уточнением")
+    }
+}
+impl std::error::Error for Cut {}
+struct Prompt {
+    key: String,
+    tx: mpsc::Sender<String>,
+    choices: Option<Vec<String>>,
+    free: bool,
+    since: Instant,
+}
+struct State {
+    options: V,
+    mode: String,
+    target: Option<pc::Target>,
+    auto: bool,
+    busy: bool,
+    session: V,
+    usage: V,
+    chrome: String,
+    jobs: VecDeque<(String, V)>,
+    ask: Option<Prompt>,
+    mic: String,
+    source: String,
+    ignore: Instant,
+    download: Option<Flag>,
+    notes: Vec<String>,
+    /// The user has called Talking during a task. It waits for the request.
+    paused: bool,
+    talk: Vec<V>,
+    /// The model that refused pictures.
+    blind: String,
+    skin: bool,
+    /// Whose mouse the last task used, so the model can answer truthfully.
+    mouse: &'static str,
+}
+struct Runtime {
+    link: Mutex<Option<acp::Client>>,
+    typed: Mutex<Option<Instant>>,
+    app: AppHandle,
+    state: Mutex<State>,
+    stop: Flag,
+    listen_stop: Flag,
+    finish: AtomicBool,
+}
+impl Runtime {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+    fn emit(&self, kind: &str, data: V) {
+        let _ = self
+            .app
+            .emit_to("main", "talking", json!({"kind":kind,"data":data}));
+    }
+    fn note(&self, msg: impl ToString) {
+        self.emit("log", json!(msg.to_string()))
+    }
+    fn status(&self) -> V {
+        let (key, straight) = (direct::ready(), self.straight());
+        let d = self.lock();
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":key,"direct":straight,"bridge":bridge(),"extension":root().join("chrome_extension")})
+    }
+    fn agent_status(&self) -> V {
+        let mut v = self.status();
+        v.as_object_mut().unwrap().retain(|k, _| {
+            !matches!(
+                k.as_str(),
+                "target" | "source" | "bridge" | "extension" | "session" | "usage"
+            )
+        });
+        v
+    }
+    fn sync(&self) {
+        self.emit("state", self.status())
+    }
+    fn ask(&self, message: &str, choices: Option<Vec<String>>, automatic: bool) -> Result<String> {
+        // The task waits for its user as long as needed: silence is not a refusal.
+        // Another program that calls Talking cannot wait that long.
+        let limit = (thread::current().name() != Some(AGENT)).then_some(90);
+        self.question(message, choices, automatic, "", limit)
+    }
+    /// The agent needs the user. The answer may be any text, by voice too.
+    fn help(&self, message: &str, choices: Vec<String>) -> Result<String> {
+        self.note(format!("Жду твоего ответа · {message}"));
+        self.question(message, Some(choices), false, "Нужна твоя помощь", None)
+    }
+    fn question(
+        &self,
+        message: &str,
+        choices: Option<Vec<String>>,
+        automatic: bool,
+        title: &str,
+        limit: Option<u64>,
+    ) -> Result<String> {
+        check(&self.stop)?;
+        if automatic {
+            self.note(format!(
+                "Автоматически · {}",
+                message.lines().next().unwrap_or_default()
+            ));
+            return Ok("yes".into());
+        }
+        let (tx, rx) = mpsc::channel();
+        let key = id();
+        loop {
+            let mut d = self.lock();
+            if d.ask.is_some() {
+                // The task lets a question from another program finish first.
+                ensure!(limit.is_none(), "Уже открыт диалог");
+                drop(d);
+                check(&self.stop)?;
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+            d.ask = Some(Prompt {
+                key: key.clone(),
+                tx,
+                choices: choices.clone(),
+                free: !title.is_empty(),
+                since: Instant::now(),
+            });
+            break;
+        }
+        if title.is_empty() {
+            self.note(format!(
+                "Жду твоего ответа · {}",
+                message.lines().next().unwrap_or_default()
+            ))
+        }
+        keeper::REST.store(true, SeqCst);
+        self.hide();
+        let main = self.app.get_webview_window("main");
+        let away = main
+            .as_ref()
+            .is_some_and(|w| !w.is_focused().unwrap_or(true));
+        // The user may be typing elsewhere, so Talking never takes the focus. A
+        // question with a long text or an answer field opens from the notice.
+        let long = choices.is_some()
+            || message.starts_with("Изменить настройки")
+            || message.starts_with("Изменение кода");
+        let shown = away
+            && if long {
+                let head = if title.is_empty() {
+                    "Нужен твой ответ"
+                } else {
+                    title
+                };
+                let text: String = message.chars().take(400).collect();
+                self.notice(head, &text, "open")
+            } else {
+                self.popup(message, &key)
+            }
+            .is_ok();
+        if let Some(w) = main.filter(|_| away) {
+            let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
+            if !shown {
+                let _ = w.show();
+            }
+        }
+        self.emit(
+            "ask",
+            json!({"key":key,"message":message,"choices":choices,"title":title}),
+        );
+        let reply = wait(&rx, &self.stop, limit.map(Duration::from_secs));
+        keeper::REST.store(false, SeqCst);
+        {
+            let mut d = self.lock();
+            d.ask = None;
+            d.ignore = Instant::now();
+        }
+        self.hide();
+        self.emit("dismiss", json!(key));
+        check(&self.stop)?;
+        match reply {
+            None => bail!("Нет ответа на вопрос"),
+            Some(v) if v.is_empty() => Err(Denied.into()),
+            Some(v) => Ok(v),
+        }
+    }
+    fn approve(&self, msg: &str) -> Result<()> {
+        let auto = self.lock().auto;
+        if self.ask(msg, None, auto)? == "yes" {
+            Ok(())
+        } else {
+            Err(Denied.into())
+        }
+    }
+    /// A step confirmed during the sensitive pause is not asked about twice.
+    fn approve_step(&self, a: &V, msg: &str) -> Result<()> {
+        if a["confirmed"] == true {
+            return Ok(());
+        }
+        self.approve(msg)
+    }
+    /// Marks keyboard and mouse input made by Talking itself.
+    fn touch(&self) {
+        *self.typed.lock().unwrap() = Some(Instant::now())
+    }
+    fn synthetic(&self) -> bool {
+        self.typed
+            .lock()
+            .unwrap()
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(400))
+    }
+    fn blind(&self) -> bool {
+        let d = self.lock();
+        d.blind == s(&d.options, "model")
+    }
+    /// Whether the model is reached without WSL and Harness.
+    fn straight(&self) -> bool {
+        let d = self.lock();
+        match s(&d.options, "connection") {
+            // Harness knows only the built-in models.
+            _ if models::custom(s(&d.options, "model")).is_some() => true,
+            "direct" => true,
+            "harness" => false,
+            _ => direct::ready(),
+        }
+    }
+    /// Facts for questions about Talking. Without them the model guesses.
+    fn myself(&self) -> String {
+        let d = self.lock();
+        let own = d.options["background"] == true;
+        format!(
+            " Факты о тебе для ответов на вопросы о себе: ты Talking, приложение для Windows. {} {} Ты также умеешь работать с сайтами в фоновых вкладках Chrome, показывать подсказки поверх экрана, принимать уточнения во время задачи и менять вид своей мыши. Не утверждай о себе того, чего нет в фактах, и не обещай изменить поведение: оно меняется в настройках. ",
+            if own {
+                "Настройка «Своя мышь» включена: у тебя отдельная виртуальная мышь и ввод, мышь и фокус пользователя ты не трогаешь, а если программа сама выходит вперёд, Talking сразу возвращает фокус. На экране она отмечена подписью Talking."
+            } else {
+                "Настройка «Своя мышь» выключена: для указателя и клавиш ты берёшь общую мышь пользователя, спросив разрешение один раз за задачу. Чтобы у тебя была отдельная мышь, пользователю нужно включить «Своя мышь» в настройках."
+            },
+            match d.mouse {
+                "own" => "В последней задаче с указателем ты пользовался своей виртуальной мышью.",
+                "shared" => "В последней задаче с указателем ты пользовался общей мышью пользователя.",
+                _ => "Указателем в этом запуске ты ещё не пользовался.",
+            }
+        )
+    }
+    /// Stops before the next step and keeps the task.
+    fn hold(&self) {
+        {
+            let mut d = self.lock();
+            if !d.busy || d.paused || d.ask.is_some() {
+                return;
+            }
+            d.paused = true
+        }
+        self.note("Остановился и жду. Скажи, что сделать, или «продолжай»");
+        let away = self
+            .app
+            .get_webview_window("main")
+            .is_some_and(|w| !w.is_focused().unwrap_or(true));
+        if away {
+            let _ = self.notice(
+                "Слушаю",
+                "Остановился. Скажи, что сделать, или «продолжай».",
+                "",
+            );
+        }
+        self.sync()
+    }
+    fn resume(&self) {
+        {
+            let mut d = self.lock();
+            if !std::mem::take(&mut d.paused) {
+                return;
+            }
+        }
+        self.hide();
+        self.sync()
+    }
+    /// Whether the current answer or series should be dropped.
+    fn called(&self) -> bool {
+        let d = self.lock();
+        d.paused || !d.notes.is_empty()
+    }
+    /// Waits as long as the user needs. A stop ends the wait.
+    fn idle(&self) -> Result<()> {
+        while self.lock().paused {
+            check(&self.stop)?;
+            thread::sleep(Duration::from_millis(40))
+        }
+        check(&self.stop)
+    }
+    /// While the result lives, other programs cannot keep the user's focus.
+    fn keep(self: &Arc<Self>) -> Option<keeper::Keeper> {
+        if self.lock().options["background"] != true {
+            return None;
+        }
+        let rt = self.clone();
+        Some(keeper::Keeper::new(move || {
+            rt.note("Программа вышла вперёд, вернул фокус твоему окну")
+        }))
+    }
+    /// A short general phrase about the current stage, for the light on the stage.
+    fn now(&self, text: &str) {
+        let text = text
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(['.', '…'])
+            .chars()
+            .take(46)
+            .collect::<String>();
+        if !text.is_empty() {
+            self.emit("now", json!(text))
+        }
+    }
+    fn steered(&self) -> bool {
+        !self.lock().notes.is_empty()
+    }
+    fn steer(&self, text: &str) -> Result<()> {
+        let text = text.trim();
+        ensure!(
+            (1..=2000).contains(&text.chars().count()),
+            "Введите от 1 до 2000 символов"
+        );
+        {
+            let mut d = self.lock();
+            ensure!(d.busy, "Задача уже завершена");
+            ensure!(d.notes.len() < 10, "Слишком много уточнений подряд");
+            d.notes.push(text.into());
+        }
+        self.resume();
+        self.emit("task", json!(format!("Уточнение · {text}")));
+        Ok(())
+    }
+    /// Starts Harness ahead of the first command. The task waits for it if needed.
+    fn warm(self: &Arc<Self>) {
+        if self.straight() {
+            return;
+        }
+        let rt = self.clone();
+        thread::spawn(move || {
+            let mut link = rt.link.lock().unwrap_or_else(|e| e.into_inner());
+            let (model, session) = {
+                let d = rt.lock();
+                (s(&d.options, "model").to_owned(), d.session.clone())
+            };
+            if link.as_mut().is_some_and(|c| c.fits(&model, &session)) {
+                return;
+            }
+            *link = None;
+            // An error here is not shown. The task repeats the attempt and reports it.
+            if let Ok(c) = acp::Client::open(&model, &session, &AtomicBool::new(false)) {
+                let mut d = rt.lock();
+                if d.session == session && d.options["model"] == model.as_str() {
+                    d.session = c.sid.clone();
+                    drop(d);
+                    *link = Some(c);
+                    rt.sync()
+                }
+            }
+        });
+    }
+    /// Ends an idle Harness process so WSL can sleep.
+    fn rest(&self) {
+        if let Ok(mut link) = self.link.try_lock() {
+            if link
+                .as_ref()
+                .is_some_and(|c| c.used.elapsed() > Duration::from_secs(600))
+                && {
+                    let d = self.lock();
+                    d.mic.is_empty() && !d.busy
+                }
+            {
+                *link = None
+            }
+        }
+    }
+    fn reset(d: &mut State) {
+        d.session = V::Null;
+        d.talk.clear();
+        d.usage = V::Null;
+        d.chrome = id()
+    }
+    fn apply(&self, values: V) -> Result<V> {
+        let values = validate(values)?;
+        let mut d = self.lock();
+        save(
+            &home().join("settings.json"),
+            &serde_json::to_vec_pretty(&values)?,
+        )?;
+        if d.options["model"] != values["model"] {
+            Self::reset(&mut d)
+        }
+        d.options = values.clone();
+        d.skin = false;
+        d.ignore = Instant::now();
+        drop(d);
+        self.sync();
+        Ok(values)
+    }
+    fn cancel(&self) {
+        let mut d = self.lock();
+        if d.busy || d.ask.is_some() {
+            self.stop.store(true, SeqCst)
+        }
+        if d.mic == "record" {
+            self.listen_stop.store(true, SeqCst)
+        }
+        d.ignore = Instant::now()
+    }
+    fn start(self: &Arc<Self>, text: &str, voice: bool) -> Result<V> {
+        let text = text.trim().to_owned();
+        ensure!(
+            (1..=8000).contains(&text.chars().count()),
+            "Введите от 1 до 8000 символов"
+        );
+        let mut d = self.lock();
+        ensure!(
+            !d.busy && d.ask.is_none() && d.mic != "record",
+            "Talking занят"
+        );
+        let key = id();
+        d.busy = true;
+        d.notes.clear();
+        d.paused = false;
+        self.stop.store(false, SeqCst);
+        if d.jobs.len() >= 20 {
+            d.jobs.pop_front();
+        }
+        d.jobs.push_back((key.clone(), json!({"state":"running"})));
+        let mode = d.mode.clone();
+        let target = d.target.clone();
+        let options = d.options.clone();
+        drop(d);
+        self.hide();
+        self.clear_marks();
+        self.sync();
+        self.emit("task", json!(text));
+        let rt = self.clone();
+        let work = move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                agent::run(&rt, text, voice, mode, target, options)
+            }))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("Ошибка рабочего потока")));
+            rt.clear_pointer();
+            let (state, msg) = match result {
+                _ if rt.stop.load(SeqCst) => ("cancelled", "Отменено".into()),
+                Ok(v) => ("done", v),
+                Err(e) => ("error", format!("{e:#}")),
+            };
+            let mut d = rt.lock();
+            d.busy = false;
+            d.notes.clear();
+            d.paused = false;
+            d.skin = false;
+            d.ignore = Instant::now();
+            d.jobs.back_mut().unwrap().1 = json!({"state":state,"text":msg});
+            drop(d);
+            if state == "done"
+                && rt
+                    .app
+                    .get_webview_window("main")
+                    .is_some_and(|w| !w.is_focused().unwrap_or(true))
+            {
+                let _ = rt.popup(&msg, "");
+            }
+            rt.emit("result", json!({"state":state,"text":msg}));
+            rt.sync();
+        };
+        thread::Builder::new().name(AGENT.into()).spawn(work)?;
+        Ok(json!({"task_id":key}))
+    }
+    fn tool(self: &Arc<Self>, name: &str, args: &V, internal: bool) -> Result<V> {
+        match name {
+            "status" => {
+                return Ok(if internal {
+                    self.agent_status()
+                } else {
+                    self.status()
+                })
+            }
+            "task_result" => {
+                return self
+                    .lock()
+                    .jobs
+                    .iter()
+                    .find(|(k, _)| k == s(args, "task_id"))
+                    .map(|x| x.1.clone())
+                    .context("Задача не найдена")
+            }
+            "cancel_task" => {
+                self.cancel();
+                return Ok(json!({"stop_requested":self.lock().busy}));
+            }
+            "run_task" => return self.start(s(args, "text"), false),
+            "list_sources" | "read_source" => return sources::tool(self, name, args),
+            _ => (),
+        }
+        let mut d = self.lock();
+        ensure!(
+            (!d.busy || internal) && d.ask.is_none() && d.mic != "record",
+            "Talking занят"
+        );
+        if !internal {
+            self.stop.store(false, SeqCst)
+        }
+        if name == "new_session" {
+            Self::reset(&mut d);
+            d.ignore = Instant::now();
+            drop(d);
+            self.sync();
+            return Ok(json!({"started":true}));
+        }
+        let old = d.options.clone();
+        drop(d);
+        match name {
+            "update_settings" => {
+                let mut next = old.clone();
+                for (k, v) in args["changes"].as_object().context("changes")? {
+                    next[k] = v.clone()
+                }
+                let next = validate(next)?;
+                if old == next {
+                    return Ok(json!({"applied":false,"reason":"Значения уже установлены"}));
+                }
+                let diff = next
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .filter(|(k, v)| old[*k] != **v)
+                    .map(|(k, v)| format!("{k}   {} → {v}", old[k]))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ensure!(
+                    self.ask(&format!("Изменить настройки Talking?\n{diff}"), None, false)?
+                        == "yes",
+                    "Отменено"
+                );
+                ensure!(self.lock().options == old, "Настройки уже изменились");
+                Ok(json!({"applied":true,"settings":self.apply(next)?}))
+            }
+            "set_cursor" => self.set_cursor(s(args, "source")),
+            "edit_source" | "restore_source" => {
+                ensure!(old["no_edit"] != true, "Изменение файлов запрещено");
+                sources::tool(self, name, args)
+            }
+            _ => bail!("Неизвестный инструмент"),
+        }
+    }
+    /// Changes the look of the virtual pointer, also from a link or a file.
+    fn set_cursor(&self, source: &str) -> Result<V> {
+        let source = source.trim();
+        let ready = matches!(source, "system" | "talking" | "off");
+        ensure!(
+            ready || !source.is_empty() && source.chars().count() <= 2000,
+            "Укажи ссылку или файл"
+        );
+        self.approve(&format!("Сменить курсор Talking?\n{source}"))?;
+        if !ready {
+            skin::store(&skin::obtain(source)?)?
+        }
+        let mut next = self.lock().options.clone();
+        next["cursor"] = json!(if ready { source } else { "file" });
+        self.apply(next)?;
+        self.note("Курсор Talking изменён");
+        Ok(json!({"applied":true,"cursor":source}))
+    }
+    fn ui(self: &Arc<Self>, op: &str, a: &V) -> Result<V> {
+        match op {
+            "reply" => {
+                let d = self.lock();
+                let p = d.ask.as_ref().context("Диалог уже закрыт")?;
+                ensure!(p.key == s(a, "key"), "Устаревший диалог");
+                p.tx.send(s(a, "text").to_owned())?;
+                return Ok(V::Null);
+            }
+            "submit" => return self.start(s(a, "text"), a["voice"] == true),
+            "steer" => self.steer(s(a, "text"))?,
+            "hold" => self.hold(),
+            "resume" => self.resume(),
+            "cancel" => self.cancel(),
+            "reset" => return self.tool("new_session", a, false),
+            "status" => return Ok(self.status()),
+            "windows" => return Ok(json!(pc::windows()?)),
+            "audio" => {
+                audio::toggle(self, s(a, "mode"), s(a, "source"))?;
+                if s(a, "mode") != "off" {
+                    self.warm()
+                }
+            }
+            "addresses" | "devices" | "pair" | "connect" | "download" | "closeDownload" => {
+                return phone::ui(self, op, a)
+            }
+            "key" => {
+                direct::store(s(a, "key"))?;
+                let mut d = self.lock();
+                if !d.busy {
+                    Self::reset(&mut d)
+                }
+            }
+            "skin" => return Ok(skin::skin(s(a, "kind"))),
+            "cursor" => {
+                skin::store(&skin::decode(s(a, "data"))?)?;
+                self.lock().skin = false;
+                return Ok(skin::skin("file"));
+            }
+            "models" => return Ok(models::list(self)),
+            "modelImage" => return Ok(models::image(s(a, "model"))),
+            "setModelImage" => return models::store(s(a, "model"), s(a, "data")),
+            "health" => return Ok(health::report(self)),
+            "chrome" => return pc::chrome(json!({"action":"ping"})),
+            "register" => return pc::register(),
+            "save" => {
+                ensure!(
+                    {
+                        let d = self.lock();
+                        !d.busy && d.ask.is_none()
+                    },
+                    "Talking занят"
+                );
+                self.apply(a.clone())?;
+            }
+            "workspace" => {
+                let mut d = self.lock();
+                ensure!(!d.busy && d.ask.is_none(), "Talking занят");
+                ensure!(
+                    matches!(s(a, "mode"), "computer" | "window" | "ubuntu"),
+                    "Режим"
+                );
+                d.mode = s(a, "mode").into();
+                d.target = serde_json::from_value(a["target"].clone())?;
+                d.auto = a["auto"] == true;
+                d.ignore = Instant::now()
+            }
+            _ => bail!("Неизвестная команда"),
+        }
+        self.sync();
+        Ok(V::Null)
+    }
+}
+#[tauri::command]
+async fn command(
+    window: tauri::WebviewWindow,
+    rt: tauri::State<'_, Core>,
+    op: String,
+    args: V,
+) -> Result<V, String> {
+    let rt = rt.inner().clone();
+    if op == "hide" {
+        rt.hide();
+        return Ok(V::Null);
+    }
+    if op == "clearMarks" {
+        rt.clear_marks();
+        return Ok(V::Null);
+    }
+    if op == "open" {
+        rt.hide();
+        if let Some(w) = rt.app.get_webview_window("main") {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+        return Ok(V::Null);
+    }
+    if window.label() != "main" && op != "reply" {
+        return Err("Недоступно".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || rt.ui(&op, &args).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+fn main() {
+    if let Some(h) = std::env::args()
+        .nth(1)
+        .and_then(|v| v.strip_prefix("--capture=")?.parse::<isize>().ok())
+    {
+        if pc::capture(h).is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--watch") {
+        let _ = watch::serve();
+        return;
+    }
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .setup(|app| {
+            let p = home().join("settings.json");
+            let options = if p.exists() {
+                validate(serde_json::from_slice(&fs::read(p)?)?)?
+            } else {
+                defaults()
+            };
+            let rt = Arc::new(Runtime {
+                app: app.handle().clone(),
+                state: Mutex::new(State {
+                    options,
+                    mode: "computer".into(),
+                    target: None,
+                    auto: false,
+                    busy: false,
+                    session: V::Null,
+                    usage: V::Null,
+                    chrome: id(),
+                    jobs: VecDeque::new(),
+                    ask: None,
+                    mic: "".into(),
+                    source: "pc".into(),
+                    ignore: Instant::now(),
+                    download: None,
+                    notes: vec![],
+                    paused: false,
+                    talk: vec![],
+                    blind: String::new(),
+                    skin: false,
+                    mouse: "",
+                }),
+                link: Mutex::new(None),
+                typed: Mutex::new(None),
+                stop: Flag::default(),
+                listen_stop: Flag::default(),
+                finish: AtomicBool::new(false),
+            });
+            app.manage(rt.clone());
+            pc::emergency(rt.clone());
+            pc::prepare();
+            let ep = talking::serve("mcp", move |q| {
+                rt.tool(s(&q, "name"), &q["arguments"], false)
+            })?;
+            app.manage(Mutex::new(Some(ep)));
+            // Pages call the backend as soon as they load, so the state comes first.
+            for config in app.config().app.windows.clone() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+            }
+            Ok(())
+        })
+        .on_window_event(|w, e| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                if w.label() == "main" {
+                    api.prevent_close();
+                    let app = w.app_handle().clone();
+                    let rt = app.state::<Core>().inner().clone();
+                    rt.cancel();
+                    rt.listen_stop.store(true, SeqCst);
+                    let _ = w.hide();
+                    thread::spawn(move || {
+                        for _ in 0..120 {
+                            let idle = {
+                                let d = rt.lock();
+                                !d.busy && d.mic.is_empty() && d.ask.is_none()
+                            };
+                            if idle {
+                                break;
+                            }
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        app.exit(0);
+                    });
+                } else {
+                    api.prevent_close();
+                    let _ = w.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![command])
+        .build(tauri::generate_context!())
+        .expect("Не удалось запустить Talking");
+    app.run(|app, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            let rt = app.state::<Core>();
+            rt.cancel();
+            if let Ok(mut link) = rt.link.try_lock() {
+                *link = None
+            }
+            rt.listen_stop.store(true, SeqCst);
+            if let Some(stop) = &rt.lock().download {
+                stop.store(true, SeqCst)
+            }
+            app.state::<Mutex<Option<talking::Endpoint>>>()
+                .lock()
+                .unwrap()
+                .take();
+        }
+    });
+}
+#[cfg(test)]
+mod waiting {
+    use super::*;
+    #[test]
+    fn silence() {
+        let stop = Flag::default();
+        let (tx, rx) = mpsc::channel();
+        assert_eq!(wait(&rx, &stop, Some(Duration::from_millis(150))), None);
+        let late = tx.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(700));
+            let _ = late.send("yes".into());
+        });
+        assert_eq!(wait(&rx, &stop, None).as_deref(), Some("yes"));
+        let flag = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            flag.store(true, SeqCst)
+        });
+        assert_eq!(wait(&rx, &stop, None), None);
+    }
+}

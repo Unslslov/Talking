@@ -1,0 +1,900 @@
+import "@fontsource-variable/onest";
+import "./style.css";
+import { setMood, setCaption } from "./stage";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { coin, Wheel, type Face, type Model } from "./coins";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import {
+  createIcons,
+  List,
+  Pause,
+  Play,
+  Monitor,
+  PanelsTopLeft,
+  Box,
+  Mic,
+  Minus,
+  Copy,
+  SquarePen,
+  SlidersHorizontal,
+  Plug,
+  Settings,
+  RefreshCw,
+  Square,
+  ChevronDown,
+  Trash2,
+  X,
+  QrCode,
+  Pencil,
+} from "lucide";
+import QRCode from "qrcode";
+createIcons({
+  icons: {
+    List,
+    Monitor,
+    PanelsTopLeft,
+    Box,
+    Minus,
+    Copy,
+    SquarePen,
+    SlidersHorizontal,
+    Pause,
+    Play,
+    Mic,
+    Plug,
+    Settings,
+
+    RefreshCw,
+    Square,
+    ChevronDown,
+    Trash2,
+    X,
+    QrCode,
+    Pencil,
+  },
+});
+const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
+  document.querySelector<T>(selector)!;
+const el = (id: string) => $("#" + id),
+  field = (id: string) => $<HTMLInputElement>("#" + id),
+  select = (id: string) => $<HTMLSelectElement>("#" + id);
+const btn = (id: string) => $<HTMLButtonElement>("#" + id);
+const text = (id: string, v: string) => (el(id).textContent = v);
+const call = <T = unknown>(op: string, args: unknown = {}) =>
+  invoke<T>("command", { op, args });
+type Target = { h: number; pid: number; name: string; monitor: string };
+type Options = {
+  model: string;
+  wake: string;
+  halt: string;
+  [key: string]: boolean | string;
+};
+type State = {
+  mode: string;
+  auto: boolean;
+  paused: boolean;
+  busy: boolean;
+  mic: string;
+  models: string[];
+  modelName: string;
+  settings: Options;
+  target: Target | null;
+  session: string | null;
+  usage: { used: number; size: number } | null;
+  key: boolean;
+  direct: boolean;
+  bridge: string;
+  extension: string;
+};
+const modes: Record<string, string[]> = {
+  computer: ["Мой компьютер", "Windows и личный Chrome · Автовыбор"],
+  window: ["Отдельное окно", "Доступ только к выбранному окну Windows"],
+  ubuntu: ["Ubuntu", "Временный рабочий стол без доступа к сети"],
+};
+const panel = $<HTMLDialogElement>("#panel"),
+  question = $<HTMLDialogElement>("#question"),
+  input = $<HTMLTextAreaElement>("#input");
+let state: State,
+  targets: Target[] = [],
+  source = "pc",
+  dictated = "",
+  message = "",
+  ready = 0,
+  dialog = "",
+  key = "",
+  saved = "",
+  doing = "",
+  finish = "",
+  ended = 0;
+function log(v: string, kind = "") {
+  const row = document.createElement("div"),
+    time = document.createElement("time"),
+    content = document.createElement("span");
+  row.className = "entry " + kind;
+  time.textContent = new Date().toLocaleTimeString("ru-RU");
+  const step = kind
+    ? null
+    : /^Шаг (\d+)\/\d+ · (.*) · действие ([\d.]+) с · модель ([\d.]+) с$/s.exec(
+        v,
+      );
+  if (step) {
+    row.classList.add("step");
+    const no = document.createElement("b"),
+      spent = document.createElement("small");
+    no.textContent = step[1];
+    spent.textContent = `${step[3]} + ${step[4]} с`;
+    spent.title = `Действие ${step[3]} с, ответ модели ${step[4]} с`;
+    content.append(no, " " + step[2], spent);
+  } else {
+    if (/^(Автоматически|Определяю) /.test(v)) row.classList.add("quiet");
+    content.textContent = v;
+  }
+  row.append(time, content);
+  const list = el("log");
+  list.append(row);
+  while (list.childElementCount > 400) list.firstElementChild?.remove();
+  list.scrollTop = list.scrollHeight;
+  if (["task", "done", "error", "cancelled"].includes(kind)) {
+    const card = btn("latest");
+    card.hidden = false;
+    card.className = kind;
+    card.querySelector("b")!.textContent = {
+      task: "Задача",
+      done: "Готово",
+      error: "Не вышло",
+      cancelled: "Остановлено",
+    }[kind]!;
+    card.querySelector("span")!.textContent = v;
+  }
+}
+function fail(e: unknown) {
+  if (panel.open) text("message", String(e));
+  else log(String(e), "error");
+}
+function on(id: string, fn: () => unknown, event = "click") {
+  el(id).addEventListener(event, async () => {
+    try {
+      await fn();
+    } catch (e) {
+      fail(e);
+      if (state) render(state);
+    }
+  });
+}
+function options(node: HTMLSelectElement, items: string[]) {
+  node.replaceChildren(...items.map((v) => new Option(v, v)));
+}
+function open(id: string, title: string) {
+  dialog = id;
+  for (const child of panel.querySelectorAll<HTMLElement>(
+    ":scope > [id]:not(#message)",
+  ))
+    child.hidden = child.id !== id;
+  text("message", "");
+  text("panelTitle", title);
+  if (!panel.open) panel.showModal();
+}
+panel
+  .querySelectorAll(".close")
+  .forEach((b) => b.addEventListener("click", () => panel.close()));
+panel.addEventListener("close", () => {
+  if (panel.open) return;
+  if (dialog === "pinBox" && state.mic)
+    void call("audio", { mode: "off" }).catch(fail);
+  field("code").value = "";
+  if (dialog === "sources") void call("closeDownload").catch(fail);
+  dialog = "";
+  el("qr").hidden = true;
+});
+const win = getCurrentWindow();
+on("minWin", () => win.minimize());
+on("maxWin", () => win.toggleMaximize());
+on("closeWin", () => win.close());
+async function syncFrame() {
+  const max = await win.isMaximized();
+  const b = btn("maxWin");
+  b.classList.toggle("restore", max);
+  b.ariaLabel = b.title = max ? "Восстановить" : "Развернуть";
+}
+void win.onResized(syncFrame);
+void syncFrame();
+function status() {
+  if (!state) return;
+  const phrase =
+    message ||
+    (state.busy
+      ? state.paused
+        ? "Слушаю тебя"
+        : doing || "Думаю над задачей"
+      : state.mic === "record"
+        ? "Говори, F8 — закончить"
+        : Date.now() < ended && finish
+          ? finish
+          : state.mic === "voice"
+            ? Date.now() < ready
+              ? "Слушаю команду…"
+              : "Жду «" + state.settings.wake + "»"
+            : "Чем займёмся?");
+  const shown = question.open && state.busy ? "Нужен твой ответ" : phrase;
+  setCaption(shown);
+  setMood(
+    question.open || state.paused
+      ? "wait"
+      : state.busy
+        ? "work"
+        : state.mic
+          ? "listen"
+          : "idle",
+  );
+}
+setInterval(status, 300);
+function render(next: State) {
+  state = next;
+  const { settings, mode, busy, mic, auto, usage } = state;
+  text("area", modes[mode][0]);
+  text("subtitle", modes[mode][1]);
+  text("word", settings.wake);
+  field("auto").checked = auto;
+  field("voice").checked = mic === "voice";
+  el("warning").hidden = !auto;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
+    b.disabled = busy;
+    b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+    b.classList.toggle("selected", b.dataset.mode === mode);
+  }
+  el("targetBox").hidden = mode !== "window";
+  select("target").disabled = busy;
+  btn("refresh").disabled = busy;
+  $("#model > span").textContent = state.modelName;
+  if (shownModel !== settings.model) {
+    shownModel = settings.model;
+    void badge();
+  }
+  btn("send").disabled = mic === "record";
+  text("sendLabel", busy ? "Уточнить" : "Выполнить");
+  input.placeholder = busy
+    ? "Уточни задачу на ходу…"
+    : "Напиши команду или нажми F8 для диктовки…";
+  btn("stop").disabled = !busy && !mic;
+  // During a task the floating panel has its own stop.
+  btn("stop").hidden = busy || mic !== "record";
+  const { paused } = state;
+  el("dock").hidden = !busy;
+  el("dock").classList.toggle("paused", paused);
+  document.body.classList.toggle("busy", busy);
+  text("dockText", paused ? "Слушаю тебя" : "Работаю");
+  text("holdLabel", paused ? "Продолжить" : "Пауза");
+  document.documentElement.dataset.theme = String(settings.theme);
+  btn("record").classList.toggle("live", !!mic);
+  btn("record").disabled = busy && !mic;
+  btn("record").ariaLabel = btn("record").title =
+    mic === "voice"
+      ? "Выключить прослушивание"
+      : mic === "record"
+        ? "Завершить диктовку (F8)"
+        : "Диктовать (F8)";
+  for (const id of [
+    "reset",
+    "model",
+    "settings",
+    "micSetup",
+    "integrations",
+    "editWake",
+  ])
+    btn(id).disabled = busy || (!!mic && ["reset", "micSetup"].includes(id));
+  field("auto").disabled = busy;
+  field("voice").disabled = mic === "record" || (busy && !mic);
+  text(
+    "session",
+    state.direct
+      ? "Прямое подключение"
+      : state.session
+        ? "Сессия " + state.session.slice(0, 7) + "   ·   Сжатие 50%"
+        : "Новая сессия",
+  );
+  const pct = usage?.size ? (usage.used * 100) / usage.size : 0;
+  text("context", "Контекст " + pct.toFixed(1) + "%");
+  $<HTMLProgressElement>("progress").value = pct;
+  status();
+}
+async function workspace(
+  mode = state.mode,
+  target = state.target,
+  auto = state.auto,
+) {
+  await call("workspace", {
+    mode,
+    target: mode === "window" ? target : null,
+    auto,
+  });
+}
+async function refresh() {
+  targets = await call<Target[]>("windows");
+  const node = select("target");
+  node.replaceChildren(
+    new Option("Выбери окно…", ""),
+    ...targets.map((w, i) => new Option(w.name + " · " + w.monitor, String(i))),
+  );
+  await workspace("window", null);
+}
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
+  b.onclick = async () => {
+    try {
+      const mode = b.dataset.mode!;
+      if (mode === "window") await refresh();
+      else await workspace(mode);
+    } catch (e) {
+      fail(e);
+    }
+  };
+on(
+  "target",
+  () =>
+    workspace("window", targets[select("target").selectedIndex - 1] ?? null),
+  "change",
+);
+on("refresh", refresh);
+on(
+  "auto",
+  () => workspace(state.mode, state.target, field("auto").checked),
+  "change",
+);
+function audio(mode: string) {
+  ready = 0;
+  message = "";
+  return call("audio", { mode, source });
+}
+on("voice", () => audio(field("voice").checked ? "voice" : "off"), "change");
+on("record", () => audio(state.mic === "voice" ? "off" : "record"));
+on("stop", () =>
+  state.busy || state.mic === "record" ? call("cancel") : audio("off"),
+);
+on("hold", () => call(state.paused ? "resume" : "hold"));
+on("dockStop", () => call("cancel"));
+on("send", async () => {
+  const v = input.value.trim();
+  if (!v) {
+    input.focus();
+    return;
+  }
+  if (state.busy) await call("steer", { text: v });
+  else await call("submit", { text: v, voice: v === dictated });
+  if (input.value.trim() === v) input.value = "";
+  dictated = "";
+});
+on("clear", () => el("log").replaceChildren());
+on("reset", async () => {
+  await call("reset");
+  el("log").replaceChildren();
+  btn("latest").hidden = true;
+  el("preview").hidden = true;
+  log("Новая сессия. История предыдущей сессии не передаётся.");
+});
+document.addEventListener("keydown", (e) => {
+  if (question.open) {
+    if (e.key === "Enter" && e.target === field("answer")) btn("allow").click();
+    return;
+  }
+  if (panel.open || models.open || e.repeat) return;
+  if (e.key === "F8" && state.mic !== "voice") {
+    e.preventDefault();
+    btn("record").click();
+  }
+  if (e.ctrlKey && e.key === "Enter") {
+    e.preventDefault();
+    btn("send").click();
+  }
+  if (e.key === "Escape") btn("stop").click();
+});
+const form = $<HTMLFormElement>("#options");
+for (const [k, v] of Object.entries({
+  background: "Своя мышь: не трогать мою мышь и фокус",
+  live: "Постоянно смотреть на рабочее окно",
+  pause: "Пауза перед оплатой, отправкой и удалением",
+  no_delete: "Запретить удаление файлов",
+  no_edit: "Запретить изменение файлов",
+  no_send: "Запретить отправку сообщений",
+  no_launch: "Запретить запуск программ",
+  no_image: "Запретить снимки окон Windows",
+})) {
+  const l = document.createElement("label"),
+    c = document.createElement("input");
+  l.className = "toggle";
+  l.textContent = v;
+  c.type = "checkbox";
+  c.name = k;
+  l.append(c);
+  el("limits").append(l);
+}
+function settings() {
+  for (const [k, v] of Object.entries(state.settings)) {
+    const node = form.elements.namedItem(k) as HTMLInputElement;
+    if (typeof v === "boolean") node.checked = v;
+    else node.value = v;
+  }
+  open("options", "Настройки");
+  void preview();
+}
+type Skin = { src: string[]; w: number } | null;
+let shown = 0;
+function drawSkin(skin: Skin) {
+  clearInterval(shown);
+  const box = el("cursorView");
+  box.replaceChildren();
+  if (select("cursorKind").value === "off") return;
+  if (!skin) {
+    box.textContent = select("cursorKind").value === "file" ? "Нет файла" : "➤";
+    return;
+  }
+  const img = new Image();
+  img.alt = "";
+  img.src = skin.src[0];
+  box.append(img);
+  let i = 0;
+  if (skin.src.length > 1)
+    shown = window.setInterval(
+      () => (img.src = skin.src[++i % skin.src.length]),
+      100,
+    );
+}
+async function preview() {
+  drawSkin(await call<Skin>("skin", { kind: select("cursorKind").value }));
+}
+on("cursorKind", preview, "change");
+on("cursorPick", () => field("cursorFile").click());
+on(
+  "cursorFile",
+  async () => {
+    const file = field("cursorFile").files?.[0];
+    if (!file) return;
+    const data = await encode(file);
+    field("cursorFile").value = "";
+    const skin = await call<Skin>("cursor", {
+      name: file.name,
+      data,
+    });
+    select("cursorKind").value = "file";
+    drawSkin(skin);
+    text("message", "Курсор загружен. Нажми «Сохранить»");
+  },
+  "change",
+);
+async function setKey(value: string) {
+  await call("key", { key: value });
+  field("apiKey").value = "";
+  text("message", value ? "Ключ сохранён" : "Ключ удалён");
+  keyState();
+}
+function keyState() {
+  field("apiKey").placeholder = state.key ? "Ключ сохранён" : "Ключ OpenCode";
+  btn("dropKey").disabled = !state.key;
+}
+on("saveKey", async () => {
+  const v = field("apiKey").value.trim();
+  if (!v) throw Error("Вставь ключ");
+  await setKey(v);
+});
+on("dropKey", () => setKey(""));
+type Health = { rows: { name: string; ok: boolean; text: string }[] };
+on("check", async () => {
+  btn("check").disabled = true;
+  text("message", "Проверяю…");
+  try {
+    const { rows } = await call<Health>("health");
+    el("health").replaceChildren(
+      ...rows.map((r) => {
+        const row = document.createElement("div"),
+          name = document.createElement("b"),
+          note = document.createElement("small");
+        row.className = r.ok ? "part ok" : "part";
+        name.textContent = (r.ok ? "✓ " : "○ ") + r.name;
+        note.textContent = r.text;
+        row.append(name, note);
+        return row;
+      }),
+    );
+    text("message", "");
+  } finally {
+    btn("check").disabled = false;
+  }
+});
+on("settings", settings);
+// ---- choosing a model
+let shownModel = "";
+const faces = new Map<string, Face>();
+async function face(id: string) {
+  if (!faces.has(id))
+    faces.set(id, await call<Face>("modelImage", { model: id }));
+  return faces.get(id)!;
+}
+async function badge() {
+  const id = shownModel,
+    m = { id, name: state.modelName };
+  el("modelIcon").replaceChildren(coin(m, null));
+  const f = await face(id).catch(() => null);
+  if (f && id === shownModel) el("modelIcon").replaceChildren(coin(m, f));
+}
+const models = $<HTMLDialogElement>("#models");
+const wheel = new Wheel(
+  el("wheel"),
+  (m) => {
+    btn("coinReset").hidden = !faces.get(m.id)?.own;
+    // Pictures are loaded only for the coins in sight.
+    const i = wheel.models.indexOf(m);
+    const n = wheel.models.length,
+      sight = [0, 1, -1, 2, -2, 3, -3].map(
+        (k) => wheel.models[(i + k + n) % n],
+      );
+    for (const near of new Set(sight.filter(Boolean)))
+      if (!faces.has(near.id))
+        void face(near.id)
+          .then((f) => {
+            if (f) wheel.face(near.id, f);
+            btn("coinReset").hidden = !faces.get(wheel.current.id)?.own;
+          })
+          .catch(() => faces.set(near.id, null));
+      else if (!drawn.has(near.id)) {
+        drawn.add(near.id);
+        wheel.face(near.id, faces.get(near.id)!);
+      }
+  },
+  () => btn("coinUse").click(),
+);
+const drawn = new Set<string>();
+on("model", async () => {
+  const show = (list: Model[]) => {
+    drawn.clear();
+    wheel.fill(list, wheel.current?.id ?? state.settings.model);
+  };
+  text("coinMessage", "");
+  wheel.models = [];
+  show(state.models.map((m) => ({ id: m, name: m })));
+  models.showModal();
+  wheel.run();
+  el("wheel").focus();
+  const all = await call<Model[]>("models");
+  // The full list comes from the network, so it replaces the short one later.
+  if (models.open && all.length !== wheel.models.length) {
+    const moved = wheel.current?.id !== state.settings.model;
+    if (!moved || !wheel.current) wheel.models = [];
+    show(all);
+  }
+});
+models.addEventListener("close", () => wheel.stop());
+models.querySelector(".close")!.addEventListener("click", () => models.close());
+on("coinUse", async () => {
+  try {
+    await call("save", { ...state.settings, model: wheel.current.id });
+    models.close();
+    log(`Модель · ${wheel.current.name}`);
+  } catch (e) {
+    text("coinMessage", String(e));
+  }
+});
+async function setFace(data: string) {
+  const { id } = wheel.current;
+  try {
+    const f = await call<Face>("setModelImage", { model: id, data });
+    faces.set(id, f);
+    wheel.face(id, f);
+    btn("coinReset").hidden = !f?.own;
+    text("coinMessage", "");
+    if (id === shownModel) void badge();
+  } catch (e) {
+    text("coinMessage", String(e));
+  }
+}
+async function encode(file: File) {
+  if (file.size > 2_000_000) throw Error("Файл до 2 МБ");
+  let data = "";
+  for (const b of new Uint8Array(await file.arrayBuffer()))
+    data += String.fromCharCode(b);
+  return btoa(data);
+}
+on("coinImage", () => field("coinFile").click());
+on(
+  "coinFile",
+  async () => {
+    const file = field("coinFile").files?.[0];
+    field("coinFile").value = "";
+    if (!file) return;
+    try {
+      await setFace(await encode(file));
+    } catch (e) {
+      text("coinMessage", String(e));
+    }
+  },
+  "change",
+);
+on("coinReset", () => setFace(""));
+// ---- journal
+function journal(show: boolean) {
+  document.body.classList.toggle("journal", show);
+  el("drawer").inert = !show;
+  btn("journal").ariaPressed = String(show);
+}
+on("journal", () => journal(!document.body.classList.contains("journal")));
+on("closeJournal", () => journal(false));
+on("latest", () => journal(true));
+form.onsubmit = async (e) => {
+  e.preventDefault();
+  const values: Record<string, string | boolean> = {};
+  for (const node of form.querySelectorAll<
+    HTMLInputElement | HTMLSelectElement
+  >("input[name],select[name]"))
+    values[node.name] =
+      node instanceof HTMLInputElement && node.type === "checkbox"
+        ? node.checked
+        : node.value;
+  try {
+    await call("save", values);
+    panel.close();
+    log("Настройки сохранены");
+  } catch (e) {
+    fail(e);
+  }
+};
+on("editWake", () => {
+  field("wakeInput").value = state.settings.wake;
+  field("haltInput").value = state.settings.halt;
+  open("phrases", "Голосовое обращение");
+  field("wakeInput").select();
+});
+$<HTMLFormElement>("#phrases").onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    await call("save", {
+      ...state.settings,
+      wake: field("wakeInput").value,
+      halt: field("haltInput").value,
+    });
+    panel.close();
+    log(
+      `Обращение «${state.settings.wake}», остановка «${state.settings.halt}»`,
+    );
+  } catch (err) {
+    fail(err);
+  }
+};
+function config() {
+  const exe = state.bridge,
+    format = select("format").value;
+  const command =
+    format === "WSL"
+      ? "/mnt/" + exe[0].toLowerCase() + exe.slice(2).replaceAll("\\", "/")
+      : exe;
+  text(
+    "config",
+    format === "Codex"
+      ? "[mcp_servers.talking]\ncommand = " +
+          JSON.stringify(exe) +
+          '\nargs = ["--mcp"]\ntool_timeout_sec = 120'
+      : JSON.stringify(
+          { mcpServers: { talking: { command, args: ["--mcp"] } } },
+          null,
+          2,
+        ),
+  );
+}
+on("integrations", () => {
+  text("ext", state.extension);
+  config();
+  keyState();
+  open("connections", "Подключения");
+});
+on("format", config, "change");
+on("copy", async () => {
+  await navigator.clipboard.writeText(el("config").textContent || "");
+  text("message", "Скопировано");
+});
+on("register", async () => text("message", await call<string>("register")));
+on("ping", async () =>
+  text(
+    "message",
+    (await call<{ connected: boolean }>("chrome", { action: "ping" })).connected
+      ? "Chrome подключён"
+      : "Нет связи",
+  ),
+);
+async function devices() {
+  options(select("device"), await call<string[]>("devices"));
+}
+async function type() {
+  const t = select("type").value;
+  el("wifi").hidden = t !== "wifi";
+  el("adb").hidden = t !== "adb";
+  text("message", "");
+  btn("use").textContent = t === "wifi" ? "Получить PIN и слушать" : "Выбрать";
+  if (t === "wifi")
+    options(select("address"), await call<string[]>("addresses"));
+  if (t === "adb") await devices();
+}
+on("micSetup", async () => {
+  open("sources", "Микрофон");
+  select("type").value = source.split(":")[0];
+  await type();
+});
+on("type", type, "change");
+on("devices", devices);
+on("pair", async () => {
+  try {
+    text(
+      "message",
+      await call<string>("pair", {
+        host: field("host").value,
+        pin: field("code").value,
+      }),
+    );
+  } finally {
+    field("code").value = "";
+  }
+});
+on("connect", async () => {
+  const addr = await call<string>("connect", { host: field("host").value });
+  await devices();
+  select("device").value = addr;
+});
+on("download", async () => {
+  const url = await call<string>("download", { host: select("address").value });
+  await QRCode.toCanvas($("#qr canvas"), url, { width: 180 });
+  el("qr").hidden = false;
+});
+on("use", async () => {
+  const type = select("type").value,
+    id = select(type === "wifi" ? "address" : "device").value;
+  if (type !== "pc" && !id) throw Error("Выбери адрес или устройство");
+  source = type === "pc" ? "pc" : type + ":" + id;
+  text(
+    "micLabel",
+    type === "pc"
+      ? "Микрофон ПК"
+      : type === "adb"
+        ? "Android · ADB"
+        : "Телефон · Wi-Fi",
+  );
+  panel.close();
+  if (type === "wifi") await audio("voice");
+});
+on("preview", () => open("viewer", "Ubuntu"));
+on("saveFile", () => {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob([saved], { type: "text/plain;charset=utf-8" }),
+  );
+  link.download = "Result.txt";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+});
+async function reply(v: string) {
+  await call("reply", { key, text: v });
+  // The keyed dismiss event closes only the corresponding prompt.
+}
+on("allow", () => {
+  if (field("answer").hidden) return reply("yes");
+  const v = field("answer").value.trim();
+  // An empty answer would cancel the task.
+  if (v) return reply(v);
+  field("answer").focus();
+});
+on("deny", () => reply(""));
+question.oncancel = (e) => {
+  e.preventDefault();
+  btn("deny").click();
+};
+type EventData = {
+  state: State;
+  task: string;
+  log: string;
+  result: { state: string; text: string };
+  listening: string | null;
+  ready: null;
+  dictation: string;
+  frame: { saved: string | null; image: string };
+  pin: { pin: string; host: string };
+  paired: null;
+  now: string;
+  ask: {
+    key: string;
+    message: string;
+    choices: string[] | null;
+    title: string;
+  };
+  dismiss: string;
+};
+type EventMessage = {
+  [K in keyof EventData]: { kind: K; data: EventData[K] };
+}[keyof EventData];
+async function init() {
+  await listen<EventMessage>("talking", ({ payload }) => {
+    const { kind, data } = payload;
+    switch (kind) {
+      case "state":
+        render(data);
+        break;
+      case "task":
+        log(data, "task");
+        if (!data.startsWith("Уточнение")) doing = "";
+        ready = 0;
+        if (state.mode === "ubuntu") el("preview").hidden = true;
+        break;
+      case "log":
+        log(data);
+        break;
+      case "now":
+        doing = data;
+        status();
+        break;
+      case "result":
+        log(data.text, data.state);
+        ended = Date.now() + 5000;
+        finish = data.state === "done" ? "Готово" : "";
+        status();
+        break;
+      case "listening":
+        message = data || "";
+        status();
+        break;
+      case "ready":
+        ready = Date.now() + 8000;
+        break;
+      case "dictation":
+        input.value = (input.value + " " + data).trim();
+        dictated = input.value;
+        input.focus();
+        break;
+      case "frame":
+        saved = data.saved ?? "";
+        text("saved", saved);
+        btn("saveFile").disabled = !saved;
+        $<HTMLImageElement>("#viewer img").src =
+          "data:image/png;base64," + data.image;
+        el("preview").hidden = false;
+        break;
+      case "pin":
+        text("ip", data.host);
+        text("digits", data.pin);
+        open("pinBox", "Подключение по Wi-Fi");
+        break;
+      case "paired":
+        if (dialog === "pinBox") {
+          dialog = "";
+          panel.close();
+          text("digits", "");
+        }
+        break;
+      case "ask": {
+        key = data.key;
+        $("#question h2").textContent =
+          data.title ||
+          (data.choices ? "Уточни команду" : "Разрешить действие?");
+        $("#question pre").textContent = data.message;
+        field("answer").hidden = !data.choices;
+        field("answer").value = "";
+        text("allow", data.choices ? "Ответить" : "Разрешить");
+        el("choices").replaceChildren(
+          ...(data.choices || []).map((v) => {
+            const b = document.createElement("button");
+            b.textContent = v;
+            b.onclick = () => reply(v).catch(fail);
+            return b;
+          }),
+        );
+        question.showModal();
+        status();
+        if (data.choices) field("answer").focus();
+        else btn("deny").focus();
+        break;
+      }
+      case "dismiss":
+        if (data === key) {
+          question.close();
+          status();
+        }
+        break;
+    }
+  });
+  render(await call<State>("status"));
+  log("F8 — диктовка с проверкой текста. Ctrl + Enter — выполнить.");
+}
+void init().catch(fail);
