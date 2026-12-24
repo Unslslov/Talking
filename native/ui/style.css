@@ -30,6 +30,32 @@ body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
 }
+/* An app, not a page: only what is worth copying can be selected.
+   The browser turns selection back on in an open dialog. */
+body,
+dialog {
+  user-select: none;
+}
+input,
+textarea,
+code,
+pre,
+#body,
+#log .entry > span,
+#message,
+#coinMessage,
+#speechText,
+#ip,
+#digits {
+  user-select: text;
+}
+::placeholder {
+  user-select: none;
+}
+img,
+a {
+  -webkit-user-drag: none;
+}
 
 body:has(.top) {
   --bg: #090a12;
@@ -68,7 +94,6 @@ footer,
   padding: 0 12px 0 19px;
   position: relative;
   z-index: 6;
-  user-select: none;
   background: linear-gradient(180deg, #0b0c16a8, transparent);
 }
 .top button {
@@ -861,7 +886,6 @@ pre {
   margin: 12px 0;
   background: var(--soft);
   border-radius: 12px;
-  user-select: text;
 }
 #question {
   width: min(660px, 92vw);
