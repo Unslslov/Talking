@@ -59,6 +59,19 @@ const russian: Record<string, string> = {
     "Пиши так, как произносишь, на русском или английском. Лучше всего подходят слова из двух и более слогов, которых нет в обычной речи.",
   "Speech recognition": "Распознавание речи",
   Look: "Оформление",
+  Sounds: "Звуки",
+  "All the way to the left turns the sounds off":
+    "Крайнее левое положение выключает звуки",
+  "Find my keys": "Найти мои ключи",
+  "Looking in DeepSeek Harness, OpenCode and Windows…":
+    "Ищу в DeepSeek Harness, OpenCode и Windows…",
+  "already in Talking": "уже в Talking",
+  "No keys were found": "Ключи не найдены",
+  "Talking does not know these yet: {}": "Эти Talking пока не знает: {}",
+  "Add keys: {}": "Добавить ключи: {}",
+  "Models: {}": "Моделей: {}",
+  "Choose a model on the coin under the input field":
+    "Выбери модель на монетке под полем ввода",
   "New theme": "Новая тема",
   "Install .zip": "Установить .zip",
   "Open the folder": "Открыть папку",

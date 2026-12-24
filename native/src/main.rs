@@ -48,7 +48,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_send":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_send":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -81,6 +81,10 @@ fn validate(mut v: V) -> Result<V> {
         "Неизвестный вид курсора"
     );
     ensure!(themes::valid(s(&v, "theme")), "Неизвестное оформление");
+    ensure!(
+        s(&v, "volume").parse::<u8>().is_ok_and(|n| n <= 100),
+        "Громкость от 0 до 100"
+    );
     ensure!(lang::KNOWN.contains(&s(&v, "language")), "Неизвестный язык");
     ensure!(
         matches!(s(&v, "connection"), "auto" | "direct" | "harness"),
@@ -800,6 +804,17 @@ impl Runtime {
             }
             "addresses" | "devices" | "pair" | "connect" | "download" | "closeDownload" => {
                 return phone::ui(self, op, a)
+            }
+            "findKeys" => return Ok(keys::search()),
+            "addKeys" => {
+                let rows = keys::adopt();
+                let mut d = self.lock();
+                if !d.busy {
+                    Self::reset(&mut d)
+                }
+                drop(d);
+                self.sync();
+                return Ok(rows);
             }
             "key" => {
                 let models = keys::store(s(a, "service"), s(a, "key"), s(a, "url"))?;

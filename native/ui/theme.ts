@@ -19,6 +19,7 @@ export type Theme = {
     orb?: Orb;
     coins?: string[][];
     icons?: Record<string, string>;
+    sounds?: Record<string, string | false>;
   };
   css: string;
   shader: string;
@@ -35,6 +36,8 @@ export type Look = {
   speed: number;
   vapor: boolean;
   coins?: string[][];
+  /** Sounds in place of the standard ones. An empty one is silence. */
+  sounds?: Record<string, string>;
 };
 const STANDARD: Look = {
   colors: [
@@ -79,7 +82,7 @@ const FOLLOW: [string, string][] = [
   ["nav", mix("fg", 2)],
   ["tab-fg", "var(--fg)"],
   ["tab", mix("accent", 18)],
-  ["tab-shadow", `inset 0 0 0 1px ${mix("accent", 24)}`],
+  ["tab-line", mix("accent", 36)],
   ["tab-icon", "var(--accent)"],
   ["frame", "var(--muted)"],
   ["option", "var(--bg)"],
@@ -279,6 +282,12 @@ function dress(theme: NonNullable<Theme>, wrong: Wrong) {
     vapor: orb.vapor !== false,
     coins: meta.coins?.filter(
       (c) => Array.isArray(c) && c.length === 3 && c.every((v) => rgb(v)),
+    ),
+    sounds: Object.fromEntries(
+      Object.entries(meta.sounds ?? {}).map(([name, path]) => [
+        name,
+        path ? (file(path) ?? "") : "",
+      ]),
     ),
   };
   film(image?.startsWith("data:video") ? image : "");

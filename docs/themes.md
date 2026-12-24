@@ -2,7 +2,7 @@
 
 # Themes
 
-A theme changes how all of Talking looks: the main window, answers and questions over the desktop, drawings on the screen, the virtual pointer, the orb, icons and model coins. It is a folder with a few text files. You do not need to build the app.
+A theme changes how all of Talking looks: the main window, answers and questions over the desktop, drawings on the screen, the virtual pointer, the orb, icons, model coins and sounds. It is a folder with a few text files. You do not need to build the app.
 
 ![Three themes: Daylight, Terminal and Ember](images/themes.jpg)
 
@@ -38,7 +38,7 @@ my-theme/
   img/…         pictures, fonts and videos, optional
 ```
 
-The name of the folder is the id of the theme: small Latin letters, digits, `-` and `_`, up to 40 characters. A theme can take up to 24 MB. Pictures can be svg, png, jpg, webp, gif or avif, fonts woff2, woff, ttf or otf, videos webm or mp4. Other files are skipped.
+The name of the folder is the id of the theme: small Latin letters, digits, `-` and `_`, up to 40 characters. A theme can take up to 24 MB. Pictures can be svg, png, jpg, webp, gif or avif, fonts woff2, woff, ttf or otf, videos webm or mp4, sounds ogg, mp3 or wav. Other files are skipped.
 
 To share a theme, pack its folder into a .zip.
 
@@ -101,7 +101,7 @@ Start with the base colours. The parts of the window follow them, so three colou
 | `nav`                   | Its background                     |
 | `tab-fg`                | Text of the chosen environment     |
 | `tab`                   | Its background                     |
-| `tab-shadow`            | Its shadow                         |
+| `tab-line`              | Its outline                        |
 | `tab-icon`              | Its icon                           |
 | `frame`                 | Minimize, maximize and close       |
 | `close`                 | Close under the mouse              |
@@ -206,6 +206,25 @@ The name is that of a [Lucide](https://lucide.dev/icons) icon, the value is your
 ### coins
 
 A list of metals for the coins of models. Each is three colours: light, middle and dark.
+
+### sounds
+
+A file of yours in place of a standard sound, or `false` for silence. Files can be ogg, mp3 or wav. How loud they are is up to the user, in Settings.
+
+```json
+"sounds": { "done": "bell.ogg", "chip": false }
+```
+
+| Name                           | When                                                    |
+| ------------------------------ | ------------------------------------------------------- |
+| `launch`                       | Talking has started                                     |
+| `run`, `done`, `error`, `stop` | A task has started, finished, failed or was stopped     |
+| `ask`                          | The agent needs your answer                             |
+| `hear`                         | The agent has heard its name                            |
+| `mode`                         | The environment is switched                             |
+| `on`, `off`, `select`          | A switch is turned, a choice is made in a list          |
+| `open`, `close`                | Settings and other windows inside the app               |
+| `coin`, `chip`                 | A model is chosen, a coin goes by in the list of models |
 
 ## theme.css
 

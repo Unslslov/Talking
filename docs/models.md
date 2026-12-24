@@ -13,7 +13,9 @@ Everything else is optional: the extension for websites in Chrome, the [speech m
 
 ## Keys and services
 
-Talking works with keys of OpenCode, OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, xAI, Groq and Mistral. If the beginning of a key shows which service it belongs to, the service is selected for you. You can save keys of several services and switch between their models. Windows encrypts the keys for your account, and they are stored in `%LOCALAPPDATA%\Talking`. Each key is sent only to its own service.
+Talking works with keys of OpenCode, OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, xAI, Groq, Mistral and Ollama Cloud. If the beginning of a key shows which service it belongs to, the service is selected for you. You can save keys of several services and switch between their models. Windows encrypts the keys for your account, and they are stored in `%LOCALAPPDATA%\Talking`. Each key is sent only to its own service.
+
+**Find my keys** looks for keys you already use in other programs: the credentials of DeepSeek Harness (`~/.dsh`) and the sign-in file of OpenCode, both in Windows and in Ubuntu on WSL2, and variables of Windows such as `OPENAI_API_KEY`. First it only shows the services and where each key was found. **Add keys** checks them and saves copies. Keys that are already in Talking are not replaced, and the other programs are not changed. The keys themselves are never shown and are not sent anywhere but to their own services. Subscriptions you sign in to without a key cannot be moved.
 
 **Your own server** is any other address with the OpenAI protocol (`/chat/completions`), for example Ollama at `http://localhost:11434/v1` or LM Studio at `http://localhost:1234/v1`. The key can be left empty if the server does not need one. Without https, only addresses on this computer and in your home network are accepted.
 

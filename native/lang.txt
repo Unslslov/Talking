@@ -338,3 +338,4 @@ Hex ответил ошибкой · {} => Hex returned an error · {}
 Ошибка в theme.json: {} => A mistake in theme.json: {}
 Название до 60 символов => The name can have up to 60 characters
 В архиве нет theme.json => There is no theme.json in the archive
+Громкость от 0 до 100 => The volume goes from 0 to 100

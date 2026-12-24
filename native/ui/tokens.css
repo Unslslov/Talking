@@ -31,7 +31,7 @@
   --nav: #ffffff04;
   --tab-fg: #f3f1ff;
   --tab: linear-gradient(115deg, #9386ff31, #a499ff1a);
-  --tab-shadow: inset 0 0 0 1px #c5befb1a, inset 0 1px 0 #ffffff0f;
+  --tab-line: #c5befb38;
   --tab-icon: #c3bcff;
   --frame: #999bb4;
   --close: #ce4257;

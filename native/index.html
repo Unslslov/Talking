@@ -160,6 +160,16 @@
         </div>
         <input id="themeFile" type="file" accept=".zip" hidden />
         <small id="lookText" role="status"></small>
+        <label
+          >Sounds<input
+            name="volume"
+            id="volume"
+            type="range"
+            min="0"
+            max="100"
+            step="5"
+            title="All the way to the left turns the sounds off"
+        /></label>
         <label>Wake word<input name="wake" maxlength="36" required /></label
         ><label>Stop phrase<input name="halt" maxlength="36" required /></label>
         <input name="engine" type="hidden" />
@@ -236,6 +246,11 @@
           /><button id="saveKey">Save</button
           ><button id="dropKey">Remove</button>
         </div>
+        <div class="row themes">
+          <button type="button" id="findKeys">Find my keys</button
+          ><button type="button" id="addKeys" hidden></button>
+        </div>
+        <div id="foundKeys"></div>
         <small id="keyText" role="status"></small>
         <hr />
         <h3>Voice</h3>

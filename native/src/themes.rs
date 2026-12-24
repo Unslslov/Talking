@@ -43,6 +43,9 @@ fn mime(name: &str) -> Option<&'static str> {
         "otf" => "font/otf",
         "webm" => "video/webm",
         "mp4" => "video/mp4",
+        "ogg" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
         _ => return None,
     })
 }

@@ -103,6 +103,8 @@ For keyboard shortcuts and programs that ignore background input, turn Own mouse
 
 **Look** changes the theme of the whole app. There are three more besides the standard look, and [you can make your own](themes.md). Ctrl + Alt + T in the main window brings the standard look back.
 
+**Sounds** sets how loud Talking is when it starts and finishes a task, hears its name, asks a question or switches something. All the way to the left is silence.
+
 Restrictions work independently, even in No confirmations mode. For example, with deletion forbidden you can still open RSCode and create an empty tab. Talking checks the type of action, the available element labels, keyboard shortcuts and the model's assessment of the consequences. If the consequences are not stated, it asks the model to clarify before acting. Less obvious actions may be misjudged. Restrictions do not replace Windows access rights. Keep confirmations on when working with important data.
 
 ## No confirmations

@@ -558,6 +558,13 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
             };
             check(&rt.listen_stop)?;
             rt.emit("listening", V::Null);
+            // Without recognition on the go the name is known only now.
+            if !heard.as_ref().is_some_and(|h| h.known) {
+                let d = rt.lock();
+                if began >= d.ignore && called(&d, &text) {
+                    rt.emit("heard", V::Null)
+                }
+            }
             let held = heard.is_some_and(|h| h.held);
             if !react(rt, &text, began, held, &mut ready) && held {
                 // It was only nearby talk, so the task goes on.
@@ -592,6 +599,8 @@ struct Hearing {
     held: bool,
     opened: bool,
     asked: usize,
+    /// The user already knows that the name was heard.
+    known: bool,
 }
 impl Hearing {
     fn new(device: &str) -> Self {
@@ -603,6 +612,7 @@ impl Hearing {
             held: false,
             opened: false,
             asked: 0,
+            known: false,
         }
     }
     fn feed(&mut self, phrase: &[i16]) {
@@ -644,6 +654,13 @@ fn expected(d: &State, began: Instant, ready: Option<Instant>) -> bool {
     let window = Duration::from_secs(if d.busy && d.paused { 30 } else { 8 });
     ready.is_some_and(|t| t >= d.ignore && began <= t + window)
 }
+/// Whether the phrase begins with the name, not just follows it.
+fn called(d: &State, text: &str) -> bool {
+    !matches!(
+        activate(s(&d.options, "wake"), text, false, false),
+        Action::None
+    )
+}
 /// Acts on words before the phrase is over.
 fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Option<Instant>) {
     let d = rt.lock();
@@ -654,6 +671,10 @@ fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Op
     let asking = d.ask.is_some();
     let paused = d.busy && d.paused && !asking;
     let working = d.busy && !paused && !asking;
+    if !h.known && called(&d, text) {
+        h.known = true;
+        rt.emit("heard", V::Null)
+    }
     let action = activate(
         s(&d.options, "wake"),
         text,

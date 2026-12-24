@@ -4,6 +4,8 @@ import "./app.css";
 import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
 import { setCaption, setMood, setWords } from "./stage";
+import { flow } from "./flow";
+import { play, setVolume, type Sound } from "./sound";
 import { dressed, wear, type Theme, type Wrong } from "./theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coin, Wheel, type Face, type Model } from "./coins";
@@ -181,6 +183,7 @@ function on(id: string, fn: () => unknown, event = "click") {
 function options(node: HTMLSelectElement, items: string[]) {
   node.replaceChildren(...items.map((v) => new Option(v, v)));
 }
+const mark = flow($("nav"));
 function open(id: string, title: string) {
   dialog = id;
   for (const child of panel.querySelectorAll<HTMLElement>(
@@ -189,13 +192,17 @@ function open(id: string, title: string) {
     child.hidden = child.id !== id;
   text("message", "");
   text("panelTitle", title);
-  if (!panel.open) panel.showModal();
+  if (!panel.open) {
+    panel.showModal();
+    void play("open");
+  }
 }
 panel
   .querySelectorAll(".close")
   .forEach((b) => b.addEventListener("click", () => panel.close()));
 panel.addEventListener("close", () => {
   if (panel.open) return;
+  void play("close");
   if (dialog === "pinBox" && state.mic)
     void call("audio", { mode: "off" }).catch(fail);
   field("code").value = "";
@@ -266,7 +273,9 @@ function render(next: State) {
     b.disabled = busy;
     b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
     b.classList.toggle("selected", b.dataset.mode === mode);
+    if (b.dataset.mode === mode) mark(b);
   }
+  setVolume(Number(settings.volume));
   el("targetBox").hidden = mode !== "window";
   select("target").disabled = busy;
   btn("refresh").disabled = busy;
@@ -350,6 +359,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   b.onclick = async () => {
     try {
       const mode = b.dataset.mode!;
+      if (mode !== state.mode) void play("mode");
       if (mode === "window") await refresh();
       else await workspace(mode);
     } catch (e) {
@@ -463,6 +473,19 @@ async function tryOn(id: string) {
   problems(wear(theme));
   void badge();
 }
+function slide() {
+  const v = field("volume");
+  v.style.setProperty("--part", v.value + "%");
+}
+on("volume", slide, "input");
+on(
+  "volume",
+  () => {
+    setVolume(Number(field("volume").value));
+    void play("done");
+  },
+  "change",
+);
 on("look", () => tryOn(select("look").value), "change");
 on("openThemes", () => call("openThemes", { id: select("look").value }));
 on("addTheme", () => field("themeFile").click());
@@ -497,6 +520,7 @@ on("newTheme", async () => {
 });
 panel.addEventListener("close", () => {
   text("lookText", "");
+  setVolume(Number(state.settings.volume));
   if (document.documentElement.dataset.theme === (worn?.id ?? "dark")) return;
   wear(worn);
   void badge();
@@ -526,7 +550,8 @@ for (const [k, v] of Object.entries({
   const l = document.createElement("label"),
     c = document.createElement("input");
   l.className = "toggle";
-  l.textContent = v;
+  // The language may already be chosen, and then the page is not translated again.
+  l.textContent = tr(v);
   c.type = "checkbox";
   c.name = k;
   l.append(c);
@@ -539,6 +564,7 @@ async function settings() {
     if (typeof v === "boolean") node.checked = v;
     else node.value = v;
   }
+  slide();
   open("options", tr("Settings"));
   void preview();
 }
@@ -673,6 +699,77 @@ on("dropKey", () => {
   field("apiUrl").value = "";
   return setKey("");
 });
+// Keys that Harness, OpenCode or Windows already keep on this computer.
+type Found = {
+  keys: { name: string; from: string; saved: boolean }[];
+  other: string[];
+};
+function rows(list: [string, string][]) {
+  el("foundKeys").replaceChildren(
+    ...list.map(([name, note]) => {
+      const row = document.createElement("div"),
+        b = document.createElement("b"),
+        small = document.createElement("small");
+      row.className = "part ok";
+      b.textContent = name;
+      small.textContent = note;
+      row.append(b, small);
+      return row;
+    }),
+  );
+}
+on("findKeys", async () => {
+  btn("findKeys").disabled = true;
+  btn("addKeys").hidden = true;
+  rows([]);
+  text("keyText", tr("Looking in DeepSeek Harness, OpenCode and Windows…"));
+  try {
+    const { keys, other } = await call<Found>("findKeys");
+    const fresh = keys.filter((v) => !v.saved).length;
+    rows(
+      keys.map((v) => [
+        v.name,
+        v.from + (v.saved ? " · " + tr("already in Talking") : ""),
+      ]),
+    );
+    text(
+      "keyText",
+      [
+        keys.length ? "" : tr("No keys were found"),
+        other.length
+          ? tr("Talking does not know these yet: {}", other.join(", "))
+          : "",
+      ]
+        .filter(Boolean)
+        .join(". "),
+    );
+    text("addKeys", tr("Add keys: {}", fresh));
+    btn("addKeys").hidden = !fresh;
+  } finally {
+    btn("findKeys").disabled = false;
+  }
+});
+on("addKeys", async () => {
+  btn("addKeys").disabled = true;
+  text("keyText", tr("Checking…"));
+  try {
+    const list =
+      await call<
+        { name: string; ok: boolean; models?: number | null; text?: string }[]
+      >("addKeys");
+    rows(
+      list.map((v) => [
+        (v.ok ? "✓ " : "○ ") + v.name,
+        v.ok ? (v.models ? tr("Models: {}", v.models) : "") : v.text!,
+      ]),
+    );
+    text("keyText", tr("Choose a model on the coin under the input field"));
+    void play("coin");
+  } finally {
+    btn("addKeys").hidden = true;
+    btn("addKeys").disabled = false;
+  }
+});
 type Health = { rows: { name: string; ok: boolean; text: string }[] };
 on("check", async () => {
   btn("check").disabled = true;
@@ -737,6 +834,7 @@ const wheel = new Wheel(
       }
   },
   () => btn("coinUse").click(),
+  () => void play("chip"),
 );
 const drawn = new Set<string>();
 let every: Model[] = [];
@@ -797,6 +895,7 @@ models.querySelector(".close")!.addEventListener("click", () => models.close());
 on("coinUse", async () => {
   try {
     await call("save", { ...state.settings, model: wheel.current.id });
+    void play("coin");
     models.close();
     log(tr("Model · {}", wheel.current.name));
   } catch (e) {
@@ -1056,6 +1155,8 @@ function connections() {
   text("speechText", "");
   if (state.settings.engine === "hex") void hexLoad();
   text("keyText", "");
+  rows([]);
+  btn("addKeys").hidden = true;
   open("connections", tr("Connections"));
 }
 on("integrations", connections);
@@ -1169,6 +1270,7 @@ type EventData = {
   hearing: string;
   install: { part?: number; done?: boolean; ok?: boolean; text?: string };
   ready: null;
+  heard: null;
   dictation: string;
   frame: { saved: string | null; image: string };
   pin: { pin: string; host: string };
@@ -1184,6 +1286,7 @@ type EventData = {
   };
   dismiss: string;
 };
+const ENDS: Record<string, Sound> = { error: "error", cancelled: "stop" };
 type EventMessage = {
   [K in keyof EventData]: { kind: K; data: EventData[K] };
 }[keyof EventData];
@@ -1196,6 +1299,7 @@ async function init() {
         break;
       case "task":
         log(data, "task");
+        void play("run");
         if (!/^(Change|Уточнение) · /.test(data)) doing = "";
         ready = 0;
         if (state.mode === "ubuntu") el("preview").hidden = true;
@@ -1209,6 +1313,7 @@ async function init() {
         break;
       case "result":
         log(data.text, data.state);
+        void play(ENDS[data.state] ?? "done");
         ended = Date.now() + 5000;
         finish = data.state === "done" ? tr("Done") : "";
         status();
@@ -1231,6 +1336,9 @@ async function init() {
           if (dialog === "connections") text("speechText", v);
           else log(v, data.ok ? "" : "error");
         }
+        break;
+      case "heard":
+        void play("hear");
         break;
       case "ready":
         ready = Date.now() + 8000;
@@ -1279,6 +1387,7 @@ async function init() {
           }),
         );
         question.showModal();
+        void play("ask");
         status();
         if (data.choices) field("answer").focus();
         else btn("deny").focus();
@@ -1293,6 +1402,7 @@ async function init() {
     }
   });
   render(await call<State>("status"));
+  void play("launch");
   log(tr("F8 to dictate and check the text. Ctrl + Enter to run."));
 }
 void init().catch(fail);

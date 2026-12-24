@@ -62,6 +62,7 @@ export class Wheel {
     private box: HTMLElement,
     private changed: (m: Model) => void,
     private chosen: () => void,
+    private passed: () => void,
   ) {
     box.addEventListener(
       "wheel",
@@ -145,7 +146,10 @@ export class Wheel {
     const next = this.ring
       ? i
       : Math.max(0, Math.min(this.models.length - 1, i));
-    if (next !== this.goal) this.spin += Math.sign(next - this.goal) * 360;
+    if (next !== this.goal) {
+      this.spin += Math.sign(next - this.goal) * 360;
+      this.passed();
+    }
     this.goal = next;
     this.rows.forEach(
       (r, k) => (r.row.ariaSelected = String(k === this.index)),
