@@ -32,10 +32,13 @@ Talking turns a request into actions in Windows programs, your own Chrome or a d
 
 There is no installer yet, so the first run builds the app from source. You need:
 
-- Git and Node.js 22 with npm
-- Stable Rust for MSVC
+- Windows 10 or 11, 64-bit
+- Git and Node.js 22.12 or later with npm
+- Rust 1.92 or later for MSVC
 - Visual Studio Build Tools with C++ and the Windows SDK
 - WebView2 Runtime
+
+Links and everything needed for the optional features are in [Dependencies](docs/dependencies.md).
 
 ```powershell
 git clone https://github.com/Unslslov/Talking.git
@@ -115,13 +118,14 @@ Ctrl + Alt + F12    Stop everything and turn the microphone off
 | Ubuntu desktop | WSL2, KVM, QEMU and your own guest image. See [Ubuntu](docs/ubuntu.md) |
 | Harness instead of a direct connection | WSL2 with a configured `dsh`. See [Models](docs/models.md) |
 
-In the app, **Check components** shows what was found.
+The full list with versions and licenses is in [Dependencies](docs/dependencies.md). In the app, **Check components** shows what was found.
 
 ## Documentation
 
 | Page | What is inside |
 | --- | --- |
 | [User guide](docs/guide.md) | Commands, voice, settings, confirmations and the interface language |
+| [Dependencies](docs/dependencies.md) | What to install for the app and for every optional feature, versions and licenses |
 | [Chrome](docs/chrome.md) | Connecting the extension, tab groups, what the agent can see |
 | [Models](docs/models.md) | Direct connection and Harness, choosing a model, sessions and context |
 | [Talking MCP](docs/mcp.md) | Controlling Talking from other AI clients |

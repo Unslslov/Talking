@@ -29,7 +29,7 @@ On the first run the script creates a certificate for this PC and writes `Talkin
 
 ## Android microphone over ADB
 
-The phone and the computer must be on the same trusted network. Talking receives sound separately from the PhoneBox stream, with no audio driver to install. You need Android 11 or later. Talking uses scrcpy-server 5.0.1 from `bin/scrcpy-win64-v5.0.1`. An installed PhoneBox or FFmpeg does not need to be changed. Do not use Phone mic in PhoneBox at the same time as Talking.
+The phone and the computer must be on the same trusted network. Talking receives sound separately from the PhoneBox stream, with no audio driver to install. You need Android 11 or later. Talking uses scrcpy-server 5.0.1: download [scrcpy for Windows](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1) of this version and unpack it to `bin\scrcpy-win64-v5.0.1` in the project root. An installed PhoneBox or FFmpeg does not need to be changed. Do not use Phone mic in PhoneBox at the same time as Talking.
 
 1. Turn Listen off and choose PC microphone → Android over ADB. If your phone is already in the list, select it and go to step 4.
 2. On the phone, open Developer options → Wireless debugging → Pair device with pairing code. Enter the IP:port and the six-digit code in the matching Talking fields and press Create pair («Создать пару»). Do not send the code in chat. Pairing gives the PC Android debugging rights.
