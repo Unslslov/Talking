@@ -1094,7 +1094,10 @@ impl Computer {
     /// Carries out one step. Returns false if the series must not go on.
     pub fn advance(&mut self, rt: &Core, run: &mut Run, a: &V) -> Result<bool> {
         check(&rt.stop)?;
-        if rt.called() {
+        let begin = Instant::now();
+        rt.idle()?;
+        // After a long pause the window may already be different.
+        if rt.overruled() || begin.elapsed() > Duration::from_secs(15) {
             run.halted = true;
             return Ok(false);
         }

@@ -13,7 +13,11 @@ Talking first looks for a tab that is already open. If the task concerns the pag
 
 You can look at a tab while Talking works in it. When you type or click there yourself, it waits until you stop. To end the task, press Esc twice. If you close the tab, Talking asks what to do next. After a new session it forgets the tabs of the previous one, and they stay open. Chrome's internal pages, local files and pages the browser protects from extensions are not available. Some sites need a real user click, contain nested frames or stop working in the background.
 
-Talking sees whether a page is playing something, so "Play the song…" ends only when it can be heard. Chrome does not let sound into a tab nobody has clicked yet. If Talking says so, click anywhere in that tab. To allow it for good, press the icon to the left of the address, then **Site settings**, and set **Sound** to **Allow**.
+Some buttons listen only to a real mouse. When an ordinary press changes nothing on the page, Talking presses once more the way a hand does, still in the background and without your mouse. For that the extension has the `debugger` permission, and Chrome shows a bar at the top saying that Talking is debugging the browser. The bar goes away after the press. An advertisement that covers the button is not pressed. If the site opens a new tab, your tab stays in front.
+
+Talking also points at an element to open what appears only under the mouse, and opens a site's own right-click menu. The menu of Chrome itself is not available.
+
+Talking sees whether a page is playing something, so "Play the song…" ends only when it can be heard. Chrome does not let sound into a tab nobody has clicked yet, so Talking makes a real press there. If it still says that there is no sound, click anywhere in that tab. To allow it for good, press the icon to the left of the address, then **Site settings**, and set **Sound** to **Allow**.
 
 To point something out on a page you have open, Talking does not use the extension. It looks at the Chrome window itself, for viewing only, and [draws over it](guide.md#how-talking-carries-out-commands). The text and image of that window go to the selected model.
 

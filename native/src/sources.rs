@@ -50,6 +50,24 @@ pub fn tool(rt: &Runtime, name: &str, a: &V) -> Result<V> {
         }
         return Ok(json!({"files":out}));
     }
+    // A change is complete only when every place that knows about it is found.
+    if name == "search_sources" {
+        let text = s(a, "text").to_lowercase();
+        ensure!(text.trim().chars().count() > 1, "Укажи, что искать");
+        let (mut found, mut total) = (vec![], 0);
+        for (path, p) in files {
+            for (i, line) in content(&fs::read(p)?)?.lines().enumerate() {
+                if line.to_lowercase().contains(&text) {
+                    total += 1;
+                    if found.len() < 80 {
+                        let line: String = line.trim().chars().take(180).collect();
+                        found.push(json!([path, i + 1, line]))
+                    }
+                }
+            }
+        }
+        return Ok(json!({"found":found,"total":total}));
+    }
     let path = s(a, "path");
     let f = files.get(path).context("Выбери файл из list_sources")?;
     let raw = fs::read(f)?;

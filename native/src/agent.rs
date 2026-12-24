@@ -50,7 +50,7 @@ impl<'de> Deserialize<'de> for Unique {
         d.deserialize_any(Decode)
     }
 }
-fn parse(raw: &str) -> Result<V> {
+pub fn parse(raw: &str) -> Result<V> {
     let input = raw
         .trim()
         .trim_start_matches("```json")
@@ -148,7 +148,8 @@ fn send(
     image: Option<&String>,
     sink: Option<&mut series::Sink>,
 ) -> Result<String> {
-    let cut = || rt.called();
+    // A pause lets the thought come to its end, only new words interrupt it.
+    let cut = || rt.overruled();
     if rt.straight() {
         let (model, mut talk) = {
             let d = rt.lock();
@@ -227,7 +228,7 @@ fn serial(a: &V, mode: &str) -> Result<()> {
     let op = s(a, "action");
     ensure!(
         match mode {
-            "chrome" => matches!(op, "click" | "fill" | "enter"),
+            "chrome" => matches!(op, "click" | "fill" | "enter" | "right" | "hover"),
             "computer" | "window" => {
                 pc::pointing(op) || matches!(op, "click" | "fill" | "focus" | "type" | "key")
             }
@@ -298,7 +299,7 @@ fn consent(
         }
         a["confirmed"] = json!(true)
     }
-    if mode == "chrome" && matches!(op.as_str(), "click" | "fill" | "enter") {
+    if mode == "chrome" && matches!(op.as_str(), "click" | "fill" | "enter" | "right") {
         let row = row.context("Устаревший элемент")?;
         rt.approve_step(a, &format!("Chrome · {op} {row}\n{detail}"))?
     }
@@ -355,6 +356,8 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
                         | "click"
                         | "fill"
                         | "enter"
+                        | "right"
+                        | "hover"
                         | "scroll"
                         | "tab"
                         | "images"
@@ -370,7 +373,9 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
         if op == "enter" && a["id"].is_null() {
             a["id"] = last.clone()
         }
-        if matches!(op.as_str(), "click" | "fill" | "enter") && policy::row(state, a).is_none() {
+        let precise = matches!(op.as_str(), "click" | "fill" | "enter")
+            || mode == "chrome" && matches!(op.as_str(), "right" | "hover");
+        if precise && policy::row(state, a).is_none() {
             ensure!(
                 i > 0,
                 "Для «{op}» нужен id из controls текущего состояния, а «{}» там нет",
@@ -524,7 +529,7 @@ impl Drop for Ahead {
 impl Ahead {
     fn wait(self, rt: &Runtime) -> Option<V> {
         loop {
-            if rt.stop.load(SeqCst) || rt.called() {
+            if rt.stop.load(SeqCst) || rt.overruled() {
                 return None;
             }
             if let Some(reply) = self.reply.lock().unwrap().take() {
@@ -674,6 +679,7 @@ fn control(rt: &Core, task: &str) -> Result<After> {
                 | "wear_theme"
                 | "save_theme"
                 | "list_sources"
+                | "search_sources"
                 | "read_source"
                 | "edit_source"
                 | "restore_source"
@@ -706,7 +712,6 @@ fn control(rt: &Core, task: &str) -> Result<After> {
             r => r?,
         };
         rt.now(s(&a, "now"));
-        rt.tell(s(&a, "say"));
         if a["action"] == "done" {
             return Ok(After::Said(s(&a, "text").into()));
         }
@@ -729,7 +734,6 @@ fn control(rt: &Core, task: &str) -> Result<After> {
         rt.note(format!("Talking MCP · {name}"));
         check(&rt.stop)?;
         // A wrong path or value is a reason to correct it, not to give up.
-        rt.lock().patient = false;
         result = match rt.tool(name, &a["arguments"], true) {
             Err(e) if ends(rt, &e) || failed >= 5 => return Err(e),
             Err(e) => {
@@ -943,7 +947,7 @@ fn work(
     for step in 1..=350 {
         check(&rt.stop)?;
         rt.idle()?;
-        if rt.steered() {
+        if rt.overruled() {
             // The prepared steps belong to the previous wording.
             acts = vec![json!({"action":"inspect"})]
         }
@@ -976,7 +980,7 @@ fn work(
                 let q = if acts.len() > 1 {
                     json!({"session":sid,"action":"batch","steps":acts})
                 } else {
-                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true})
+                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true,"real":a["real"] == true})
                 };
                 (
                     chrome_step(rt, &sid, q)?,
@@ -1027,12 +1031,7 @@ fn work(
         };
         check(&rt.stop)?;
         drop(guard);
-        {
-            // The step is made, so the user's words may interrupt again.
-            let mut d = rt.lock();
-            d.patient = false;
-            d.step = step
-        }
+        rt.lock().step = step;
         let mut state = state;
         if let Some((key, value)) = carry.take() {
             state[key] = value
@@ -1071,6 +1070,10 @@ fn work(
             "Продолжай по тем же правилам, ответ строго один JSON.".into()
         };
         fresh = false;
+        rt.lock().trail = json!({
+            "place": state["url"].as_str().unwrap_or(s(&state, "title")),
+            "actions": history, "error": state["error"],
+        });
         let mut next = None;
         let mut hint = String::new();
         let mut attempt = 0;
@@ -1096,7 +1099,6 @@ fn work(
                 };
                 if live.is_none() {
                     rt.now(s(head, "now"));
-                    rt.tell(s(head, "say"));
                     match pc.as_ref().unwrap().begin(true) {
                         Ok(run) => {
                             live = Some(Live {
@@ -1157,11 +1159,9 @@ fn work(
                 Some(e) => Err(e),
                 None => answer,
             };
-            if rt.called() {
-                rt.idle()?;
-                if rt.steered() {
-                    rt.note("Учитываю уточнение")
-                }
+            rt.idle()?;
+            if rt.overruled() || answer.as_ref().is_err_and(|e| e.is::<Cut>()) {
+                rt.note("Учитываю уточнение");
                 continue;
             }
             if answer
@@ -1171,8 +1171,7 @@ fn work(
                 return Err(answer.unwrap_err());
             }
             if let Ok(v) = &answer {
-                rt.now(s(v, "now"));
-                rt.tell(s(v, "say"))
+                rt.now(s(v, "now"))
             }
             let result = answer.and_then(|v| {
                 let mut list = steps(&v, mode)?;
@@ -1217,6 +1216,13 @@ fn work(
             continue;
         }
         if acts[0]["action"] == "done" {
+            // The user has added something at the last moment.
+            let late = rt.heed();
+            if !late.is_empty() {
+                *task += &format!("\nУточнение пользователя: {}", late.join("\n"));
+                acts = vec![json!({"action":"inspect"})];
+                continue;
+            }
             rt.note(format!("Задача завершена · шагов {step}"));
             return Ok(s(&acts[0], "text").into());
         }

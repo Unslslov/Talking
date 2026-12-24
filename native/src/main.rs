@@ -19,6 +19,7 @@ mod pc;
 mod phone;
 mod policy;
 mod process;
+mod remarks;
 mod screens;
 mod series;
 mod skin;
@@ -209,8 +210,14 @@ struct State {
     aloud: bool,
     /// Something was said to the agent by name, so it must not wait.
     urgent: bool,
-    /// The agent already thinks over the user's words.
-    patient: bool,
+    /// Said during the task and not understood yet.
+    remarks: Vec<remarks::Remark>,
+    judging: bool,
+    /// The last stop, so its echo does not become a new task.
+    stopped: Option<Instant>,
+    /// The words of the running task and what has been done in it.
+    task: String,
+    trail: V,
     /// The stage of the running task, its step and its beginning.
     doing: String,
     step: u32,
@@ -230,6 +237,8 @@ struct State {
 }
 struct Runtime {
     link: Mutex<Option<acp::Client>>,
+    /// A second one that understands remarks while the first one thinks.
+    side: Mutex<Option<acp::Client>>,
     typed: Mutex<Option<Instant>>,
     app: AppHandle,
     state: Mutex<State>,
@@ -528,22 +537,16 @@ impl Runtime {
         self.hide();
         self.sync()
     }
-    /// Whether the current answer or series should be dropped.
-    /// Whether new words have to interrupt the agent. While it already thinks
-    /// over some, the next ones wait for one step, or nothing would ever be done.
-    fn overruled(d: &State) -> bool {
-        !d.notes.is_empty() && (d.urgent || !d.patient)
+    /// Whether the user has said something that makes the current step wrong.
+    fn overruled(&self) -> bool {
+        let d = self.lock();
+        d.urgent && !d.notes.is_empty()
     }
     /// Takes what the user has added.
     fn heed(&self) -> Vec<String> {
         let mut d = self.lock();
         d.urgent = false;
-        d.patient |= !d.notes.is_empty();
         std::mem::take(&mut d.notes)
-    }
-    fn called(&self) -> bool {
-        let d = self.lock();
-        d.paused || Self::overruled(&d)
     }
     /// Waits as long as the user needs. A stop ends the wait.
     fn idle(&self) -> Result<()> {
@@ -590,54 +593,14 @@ impl Runtime {
             let _ = self.notice("", &text, "");
         }
     }
-    /// What the agent is doing, without asking the model.
-    fn report(&self) {
-        let (doing, step, time, paused) = {
-            let d = self.lock();
-            let time = d.begun.elapsed().as_secs();
-            (d.doing.clone(), d.step, time, d.paused)
-        };
-        let doing = if doing.is_empty() {
-            tr("Думаю над задачей")
-        } else {
-            doing
-        };
-        let time = format!("{}:{:02}", time / 60, time % 60);
-        self.tell(&if paused {
-            format!("Стою на паузе. До неё: {doing}. Шаг {step}, прошло {time}.")
-        } else {
-            format!("{doing}. Шаг {step}, прошло {time}.")
-        });
-    }
-    fn steered(&self) -> bool {
-        Self::overruled(&self.lock())
-    }
-    /// A `loose` remark came without the wake word and may not concern the task.
-    fn steer(&self, text: &str, loose: bool) -> Result<()> {
-        let text = text.trim();
-        ensure!(
-            (1..=2000).contains(&text.chars().count()),
-            "Введите от 1 до 2000 символов"
-        );
-        if self.drawn() && draw::wipe(text) {
-            self.clear_marks();
-            self.note("Рисунок убран");
-            return Ok(());
-        }
-        {
-            let mut d = self.lock();
-            ensure!(d.busy, "Задача уже завершена");
-            ensure!(d.notes.len() < 10, "Слишком много уточнений подряд");
-            d.urgent |= !loose;
-            d.notes.push(if loose {
-                format!("(сказано без обращения; если это не тебе, не учитывай) {text}")
-            } else {
-                text.into()
-            });
-        }
-        self.engage();
-        self.resume();
-        self.emit("task", json!(tr(&format!("Уточнение · {text}"))));
+    /// Hands a change over to the agent. With `now` it drops its current thought,
+    /// otherwise it takes the change at the next step.
+    fn steer(&self, text: &str, now: bool) -> Result<()> {
+        let mut d = self.lock();
+        ensure!(d.busy, "Задача уже завершена");
+        ensure!(d.notes.len() < 10, "Слишком много уточнений подряд");
+        d.urgent |= now;
+        d.notes.push(text.into());
         Ok(())
     }
     /// Starts Harness ahead of the first command. The task waits for it if needed.
@@ -673,16 +636,17 @@ impl Runtime {
         if self.lock().mic.is_empty() {
             speech::rest()
         }
-        if let Ok(mut link) = self.link.try_lock() {
-            if link
-                .as_ref()
-                .is_some_and(|c| c.used.elapsed() > Duration::from_secs(600))
-                && {
-                    let d = self.lock();
-                    d.mic.is_empty() && !d.busy
+        let idle = {
+            let d = self.lock();
+            d.mic.is_empty() && !d.busy
+        };
+        let free = !self.lock().busy;
+        for (link, idle) in [(&self.link, idle), (&self.side, free)] {
+            if let Ok(mut link) = link.try_lock() {
+                let old = |c: &acp::Client| c.used.elapsed() > Duration::from_secs(600);
+                if idle && link.as_ref().is_some_and(old) {
+                    *link = None
                 }
-            {
-                *link = None
             }
         }
     }
@@ -728,7 +692,8 @@ impl Runtime {
     fn cancel(&self) {
         let mut d = self.lock();
         if d.busy || d.ask.is_some() {
-            self.stop.store(true, SeqCst)
+            self.stop.store(true, SeqCst);
+            d.stopped = Some(Instant::now())
         }
         if d.mic == "record" {
             self.listen_stop.store(true, SeqCst)
@@ -781,7 +746,8 @@ impl Runtime {
         d.notes.clear();
         d.paused = false;
         d.urgent = false;
-        d.patient = false;
+        d.task.clone_from(&text);
+        d.trail = V::Null;
         d.doing.clear();
         d.step = 0;
         d.begun = Instant::now();
@@ -801,6 +767,7 @@ impl Runtime {
         } else {
             self.accept(&text)
         }
+        remarks::warm(self);
         let rt = self.clone();
         let work = move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -879,7 +846,9 @@ impl Runtime {
                 return Ok(json!({"stop_requested":self.lock().busy}));
             }
             "run_task" => return self.start(s(args, "text"), false, false),
-            "list_sources" | "read_source" => return sources::tool(self, name, args),
+            "list_sources" | "search_sources" | "read_source" => {
+                return sources::tool(self, name, args)
+            }
             _ => (),
         }
         let mut d = self.lock();
@@ -986,11 +955,22 @@ impl Runtime {
                 let d = self.lock();
                 let p = d.ask.as_ref().context("Диалог уже закрыт")?;
                 ensure!(p.key == s(a, "key"), "Устаревший диалог");
+                let text = s(a, "text");
+                let listed = p.choices.iter().flatten().any(|v| v == text);
+                if !listed && audio::halted(s(&d.options, "halt"), text) {
+                    drop(d);
+                    self.cancel();
+                    return Ok(V::Null);
+                }
                 p.tx.send(s(a, "text").to_owned())?;
                 return Ok(V::Null);
             }
             "submit" => return self.start(s(a, "text"), a["voice"] == true, false),
-            "steer" => self.steer(s(a, "text"), false)?,
+            // The stop word works in writing too.
+            "steer" if audio::halted(s(&self.lock().options.clone(), "halt"), s(a, "text")) => {
+                self.cancel()
+            }
+            "steer" => remarks::hear(self, s(a, "text"), true, false)?,
             "hold" => self.hold(),
             "resume" => self.resume(),
             "cancel" => self.cancel(),
@@ -1210,7 +1190,11 @@ fn main() {
                     aloud: false,
                     worn: None,
                     urgent: false,
-                    patient: false,
+                    remarks: vec![],
+                    judging: false,
+                    stopped: None,
+                    task: String::new(),
+                    trail: V::Null,
                     doing: String::new(),
                     step: 0,
                     begun: Instant::now(),
@@ -1224,6 +1208,7 @@ fn main() {
                     mouse: "",
                 }),
                 link: Mutex::new(None),
+                side: Mutex::new(None),
                 typed: Mutex::new(None),
                 stop: Flag::default(),
                 listen_stop: Flag::default(),

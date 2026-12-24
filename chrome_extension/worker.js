@@ -20,7 +20,7 @@ function web(address) {
 }
 
 // This function runs in the isolated extension world of a single tab.
-async function interact({action,id,text,stamp}) {
+async function interact({action,id,text,stamp,real}) {
   // The user's own input in the page goes first. Looking at it changes nothing.
   if (!globalThis.__talkingHand) {
     const hand=globalThis.__talkingHand={at:0}
@@ -122,6 +122,30 @@ async function interact({action,id,text,stamp}) {
   }
   if (action==='went')
     return {went:(globalThis.__talkingWent||[]).filter(v=>Date.now()-v[0]<300000).map(v=>v[1]).reverse().slice(0,5)}
+  // Whether the page has reacted to the last press in any way.
+  if (action==='effect') {
+    const seen=globalThis.__talkingEffect
+    return {any:!seen || seen.any || performance.getEntriesByType('resource').length!==seen.loaded || location.href!==seen.href}
+  }
+  // The press of the debugger came from Talking, not from the user.
+  if (action==='mine') {globalThis.__talkingHand.at=0;return {}}
+  if (action==='point') {
+    const e=id===undefined ? globalThis.__talkingLast : stamp===cache?.stamp ? cache.items[id] : undefined
+    if (!e?.isConnected || !visible(e)) return {gone:true}
+    if (!reached(e)) {
+      e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+      await new Promise(resolve=>setTimeout(resolve,80))
+    }
+    // An advertisement over the button would take the press.
+    const top=reached(e)
+    if (!top || !e.contains(top)) return {covered:true}
+    let [x,y]=middle(e)
+    for (let w=e.ownerDocument.defaultView;w!==window;w=w.parent) {
+      const f=w.frameElement, r=f.getBoundingClientRect()
+      x+=r.left+f.clientLeft;y+=r.top+f.clientTop
+    }
+    return {x,y}
+  }
   if (!cache || stamp!==cache.stamp || cache.href!==location.href) return {stale:true}
   if (action==='images') {
     const files=[]
@@ -163,26 +187,36 @@ async function interact({action,id,text,stamp}) {
   }
   const e=cache.items[id]
   if (!Number.isInteger(id) || !e?.isConnected || !visible(e) || lasting(e)!==cache.keys[id]) return {stale:true}
+  // Follows what the page does after a press, to know whether it has listened.
+  const track=e=>{
+    globalThis.__talkingLast=e
+    if (!globalThis.__talkingEffect) {
+      const seen=globalThis.__talkingEffect={}
+      const mark=()=>{seen.any=true}
+      new MutationObserver(mark).observe(document,{subtree:true,childList:true,attributes:true,characterData:true})
+      for (const type of ['change','input','toggle','scroll','play','pause','submit','beforeunload']) addEventListener(type,mark,{capture:true,passive:true})
+      globalThis.navigation?.addEventListener('navigate',mark)
+    }
+    Object.assign(globalThis.__talkingEffect,{any:false,loaded:performance.getEntriesByType('resource').length,href:location.href})
+  }
   if (action==='right' || action==='hover') {
     if (!reached(e)) e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    track(e)
     const [x,y]=middle(e), inner=reached(e), spot=inner && e.contains(inner) ? inner : e
-    const button=action==='right'?2:0
-    const at={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,view:window,button,detail:0}
+    const at={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,view:window,button:action==='right'?2:0}
     const finger={...at,pointerId:1,isPrimary:true,pointerType:'mouse'}
-    spot.dispatchEvent(new PointerEvent('pointerenter',{...finger,bubbles:false}))
-    spot.dispatchEvent(new MouseEvent('mouseenter',{...at,bubbles:false}))
-    spot.dispatchEvent(new PointerEvent('pointerover',finger))
-    spot.dispatchEvent(new MouseEvent('mouseover',at))
-    spot.dispatchEvent(new PointerEvent('pointermove',finger))
-    spot.dispatchEvent(new MouseEvent('mousemove',at))
-    if (action==='hover') return {}
+    for (const type of ['over','enter','move']) {
+      const plain=type==='enter' ? {bubbles:false} : {}
+      spot.dispatchEvent(new PointerEvent('pointer'+type,{...finger,...plain}))
+      spot.dispatchEvent(new MouseEvent('mouse'+type,{...at,...plain}))
+    }
+    if (action==='hover') return {watch:true}
     spot.dispatchEvent(new PointerEvent('pointerdown',{...finger,buttons:2}))
-    const free=spot.dispatchEvent(new MouseEvent('mousedown',{...at,buttons:2}))
-    if (free) (spot.closest('a[href],button,input,textarea,select,[tabindex],[contenteditable]')||e).focus?.({preventScroll:true})
+    spot.dispatchEvent(new MouseEvent('mousedown',{...at,buttons:2}))
     spot.dispatchEvent(new PointerEvent('pointerup',finger))
     spot.dispatchEvent(new MouseEvent('mouseup',at))
-    spot.dispatchEvent(new MouseEvent('contextmenu',{...at,buttons:0}))
-    return {}
+    // A site that has its own menu cancels the one of Chrome.
+    return {menu:!spot.dispatchEvent(new MouseEvent('contextmenu',at))}
   }
   if (action==='click') {
     const a=e.closest('a[href]')
@@ -198,6 +232,11 @@ async function interact({action,id,text,stamp}) {
       }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['src']})
     }
     if (!reached(e)) e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    const tried=globalThis.__talkingTried??=new WeakSet()
+    // The real press is only for what has not listened to the usual one.
+    if (real && tried.has(e)) return {press:true}
+    tried.add(e)
+    track(e)
     // Menus and lists often react to the press itself, not to the click.
     const [x,y]=middle(e), inner=reached(e), spot=inner && e.contains(inner) ? inner : e
     const at={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,view:window,button:0,detail:1}
@@ -213,6 +252,8 @@ async function interact({action,id,text,stamp}) {
     if (spot.isConnected) spot.dispatchEvent(new MouseEvent('click',at))
     // Pause and playlists are not about starting.
     if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(key(e))) return {play:true}
+    // Nothing has to happen when a field is clicked.
+    return {watch:!field(e)}
   } else if (action==='fill') {
     if (e.readOnly || typeof text!=='string') return {error:'Поле недоступно.'}
     if (e.isContentEditable) {
@@ -374,9 +415,16 @@ async function heard(id) {
   return {...m,playing:m.known?m.playing:!!tab.audible}
 }
 async function started(id) {
+  let pressed=false
   for (let i=0;i<20;i++) {
     const m=await heard(id)
     if (m.playing) return ''
+    // Chrome lets a page sound only after a real press in it.
+    if (i===19 && !m.touched && !pressed) {
+      pressed=true;i=0
+      await press().catch(()=>{})
+      continue
+    }
     if (i===19) return m.touched
       ? 'Нажато, но воспроизведение не началось.'
       : 'Нажато, но Chrome не пускает звук во вкладку, по которой человек ещё не кликал. Повторный клик не поможет. Попроси пользователя кликнуть по ней или один раз разрешить звук: значок слева от адреса, Настройки сайтов, Звук, Разрешать.'
@@ -454,11 +502,62 @@ async function file(q) {
   if (start+data.length>=all.length) parcel={}
   return {size,data}
 }
+/** Presses a button the way a hand does, for pages that ignore other presses.
+    The tab stays in the background. Chrome shows a bar while this lasts. */
+async function press(id,only) {
+  const tab=await check(current), target={tabId:tab.id}, front=await active()
+  const send=(method,params)=>Promise.race([chrome.debugger.sendCommand(target,method,params),sleep(4000).then(()=>{throw Error('Страница не ответила на нажатие.')})])
+  // Chrome does not always tell which page has opened a tab, but nobody opens
+  // one by hand in this very second.
+  const opened=[], note=t=>{opened.push(t)}
+  try {await chrome.debugger.attach(target,'1.3')} catch {
+    throw Error('Настоящее нажатие недоступно: эта вкладка открыта в инструментах разработчика.')
+  }
+  chrome.tabs.onCreated.addListener(note)
+  let spot
+  try {
+    // A hidden page does not get input, so it is told that it is in sight.
+    await send('Emulation.setFocusEmulationEnabled',{enabled:true})
+    // The bar of Chrome moves the page down.
+    await sleep(300)
+    spot=await inject(current,{action:'point',id,stamp:version})
+    if (spot.x!==undefined) {
+      const at={x:spot.x,y:spot.y}
+      await send('Input.dispatchMouseEvent',{...at,type:'mouseMoved',button:'none'})
+      await sleep(60)
+      if (only!=='hover') {
+        await send('Input.dispatchMouseEvent',{...at,type:'mousePressed',button:'left',buttons:1,clickCount:1})
+        await sleep(70)
+        await send('Input.dispatchMouseEvent',{...at,type:'mouseReleased',button:'left',buttons:0,clickCount:1})
+      }
+      await sleep(only==='hover'?300:900)
+    }
+  } finally {
+    await chrome.debugger.detach(target).catch(()=>{})
+    chrome.tabs.onCreated.removeListener(note)
+  }
+  await inject(current,{action:'mine'}).catch(()=>{})
+  for (const t of opened) owned.add(t.id)
+  // A window of the site must not take the user's place.
+  if (opened.length && front) await chrome.tabs.update(front.id,{active:true}).catch(()=>{})
+  if (spot.gone) return 'Кнопки больше нет на странице.'
+  if (spot.covered) return 'Кнопка перекрыта другим элементом. Сначала закрой то, что поверх неё.'
+  if (only==='hover') return ''
+  return 'Обычное нажатие не подействовало, нажато по-настоящему.'+(opened.length?' Сайт открыл новую вкладку.':'')
+}
+/** Waits a little for any reaction of the page to the usual click. */
+async function reacted() {
+  for (let i=0;i<9;i++) {
+    await sleep(100)
+    try {if ((await inject(current,{action:'effect'})).any) return true} catch {return true}
+  }
+  return false
+}
 // The file that the last click on a page has brought. Chrome knows where it is,
 // whatever folder the user keeps downloads in.
 async function brought() {
   const fits=d=>/\.(zip|rar|7z|ani|cur)$/i.test(d.filename||'') || /zip|rar|7z/i.test(d.mime||'')
-  let last
+  let last, pressed=false
   for (let i=0;i<36;i++) {
     const list=(await chrome.downloads.search({orderBy:['-startTime'],limit:8})).filter(d=>Date.now()-Date.parse(d.startTime)<300000 && fits(d))
     const ready=list.find(d=>d.state==='complete' && d.exists!==false)
@@ -466,7 +565,15 @@ async function brought() {
     last=list[0]
     // A download that stands still waits for the user: where to save, or whether to keep.
     if (last && last.state==='interrupted' || last?.danger && !['safe','accepted'].includes(last.danger) && i>3) break
-    if (!last && i>11) break
+    if (!last && i>7) {
+      const went=pressed || current===undefined || (await inject(current,{action:'went'}).catch(()=>({}))).went?.length
+      if (went) {if (i>15 || !pressed) break}
+      else {
+        // The button has not listened, so it is pressed for real, once.
+        pressed=true;i=0
+        await press().catch(()=>{})
+      }
+    }
     await sleep(500)
   }
   if (last) return {link:last.finalUrl||last.url}
@@ -531,6 +638,9 @@ async function run(q) {
     const result=await inject(current,{...q,stamp:version})
     images=result.images;play=!!result.play;note=result.note||''
     if (result.link) await follow(result.link)
+    if (result.press) status=await press(q.id)
+    else if (result.menu===false && !await reacted()) status='У сайта нет своего меню для этого элемента.'
+    else if (result.watch && !await reacted()) status=await press(undefined,q.action)
     if (result.stale) status='Страница изменилась, действие не выполнено. Выбери элемент заново.'
   }
   const id=current, front=await active()

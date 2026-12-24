@@ -262,6 +262,11 @@ pub fn tools() -> V {
         ),
         ("list_sources", "List editable project sources", ""),
         (
+            "search_sources",
+            "Find a text in all project sources: file, line number, line. Look here for every place that has to change together",
+            "text",
+        ),
+        (
             "read_source",
             "Read lines from a listed source, 1-based, at most 200 lines",
             "path start lines",

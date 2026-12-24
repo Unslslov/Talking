@@ -147,7 +147,11 @@ function log(v: string, kind = "") {
     spent.title = tr("Action {} s, model reply {} s", step[3], step[4]);
     content.append(no, " " + step[2], spent);
   } else {
-    if (/^(Automatically|Checking the type|Автоматически|Определяю) /.test(v))
+    if (
+      /^(Automatically|Checking the type|Heard|Автоматически|Определяю|Услышал) /.test(
+        v,
+      )
+    )
       row.classList.add("quiet");
     if (kind === "done") content.replaceChildren(rich(v));
     else content.textContent = v;

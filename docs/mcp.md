@@ -21,6 +21,7 @@ Call `status` and check `connected`. The tools work only while the main app is r
 | `cancel_task` | Stops the current task |
 | `new_session` | Starts a new session when the app is idle |
 | `list_sources` | Lists the Talking source files that can be edited |
+| `search_sources` | Finds a text in all of them and returns the file, the line number and the line |
 | `read_source` | Reads part of a file by `path`, `start` and `lines`. Line numbers start at one |
 | `edit_source` | Proposes replacing one unique fragment, `old`, with `new` in the file at `path` |
 | `restore_source` | Proposes restoring the previous version of the file at `path` |

@@ -255,7 +255,7 @@ impl Drop for Draft {
 fn complete(rt: &Runtime, text: &str) -> bool {
     let d = rt.lock();
     if halted(s(&d.options, "halt"), text) {
-        return true;
+        return d.busy || d.ask.is_some();
     }
     if d.ask.is_some() {
         return false;
@@ -439,33 +439,6 @@ const AROUND: [&str; 24] = [
     "on",
     "a",
 ];
-/// Agreement and other sounds that change nothing in a running task.
-const NODS: [&str; 24] = [
-    "да",
-    "ок",
-    "окей",
-    "okay",
-    "ok",
-    "хорошо",
-    "ладно",
-    "понял",
-    "поняла",
-    "понятно",
-    "ясно",
-    "отлично",
-    "круто",
-    "супер",
-    "спасибо",
-    "давай",
-    "продолжай",
-    "работай",
-    "yes",
-    "yeah",
-    "yep",
-    "good",
-    "great",
-    "thanks",
-];
 fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .replace('ё', "е")
@@ -473,15 +446,6 @@ fn tokens(text: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_owned)
         .collect()
-}
-/// Whether the words around a stop mean nothing. One misheard scrap is forgiven
-/// when the stop has been said twice.
-fn empty(rest: &[&String], stops: usize) -> bool {
-    let odd: Vec<_> = rest
-        .iter()
-        .filter(|w| !HUM.contains(&w.as_str()) && !AROUND.contains(&w.as_str()))
-        .collect();
-    odd.is_empty() || stops > 1 && odd.len() == 1 && odd[0].chars().count() <= 3
 }
 /// "Стоп, так, стоп, короче" is a stop, "стоп музыку" is a request. True means
 /// that the user wants it to end, false that it should only wait.
@@ -494,50 +458,32 @@ fn brake(text: &str) -> Option<bool> {
         all.iter().filter(pause).count(),
     );
     let rest: Vec<_> = all.iter().filter(|w| !stop(w) && !pause(w)).collect();
-    if stops + waits > 0 && empty(&rest, stops + waits) {
+    let empty = |w: &&String| HUM.contains(&w.as_str()) || AROUND.contains(&w.as_str());
+    if stops + waits > 0 && rest.iter().all(empty) {
         // "Стоп, подожди" asks to wait.
         return Some(stops > 0 && waits == 0);
     }
     word(text, &WAIT).then_some(false)
 }
-fn nod(text: &str) -> bool {
-    let known = |w: &String| NODS.contains(&w.as_str()) || HUM.contains(&w.as_str());
-    tokens(text).iter().all(known)
-}
-/// A question about the running task that Talking answers by itself at once.
-fn curious(text: &str) -> bool {
-    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"(?i)(?:^|[^\p{L}])(?:(?:что|че|чего|шо)\s+(?:(?:ты|там|тут|сейчас|щас|вообще|у тебя)\s+)*(?:делаешь|происходит|случилось|творишь|творится)|чем\s+(?:ты\s+)?(?:сейчас\s+)?занят|ты\s+(?:там\s+|тут\s+|еще\s+)*(?:завис|жив|живой|работаешь|застрял)|на каком\s+(?:ты\s+)?(?:шаге|этапе)|what are you doing|what's (?:going on|happening)|are you (?:there|stuck))").unwrap()
-    });
-    tokens(text).len() <= 14 && re.is_match(&text.replace(['ё', 'Ё'], "е").replace('’', "'"))
-}
 fn word(text: &str, list: &[&str]) -> bool {
     let text = text.to_lowercase().replace('ё', "е").replace('’', "'");
     list.contains(&text.trim_matches(|c: char| !c.is_alphanumeric()))
 }
-/// The user's own stop phrase, alone or repeated in agitation. With anything
-/// else that has a meaning it is not a stop.
-fn halted(halt: &str, text: &str) -> bool {
+/// The user's stop word or phrase stops the task wherever it is in what has been
+/// said, whatever the other words are.
+pub fn halted(halt: &str, text: &str) -> bool {
     let pattern = spoken(halt);
-    if pattern.is_empty() {
-        return false;
-    }
     let edge = r"[^\p{L}\p{N}]";
-    let re = Regex::new(&format!("(?i)(^|{edge}){pattern}($|{edge})")).unwrap();
-    let mut text = text.replace(['ё', 'Ё'], "е");
-    let mut count = 0;
-    while let Some(m) = re.find(&text) {
-        text.replace_range(m.range(), " · ");
-        count += 1
-    }
-    let rest = tokens(&text);
-    let more = rest.iter().filter(|w| STOPS.contains(&w.as_str())).count();
-    let rest: Vec<_> = rest
-        .iter()
-        .filter(|w| !STOPS.contains(&w.as_str()))
-        .collect();
-    count > 0 && empty(&rest, count + more)
+    !pattern.is_empty()
+        && Regex::new(&format!("(?i)(^|{edge}){pattern}($|{edge})"))
+            .unwrap()
+            .is_match(&text.replace(['ё', 'Ё'], "е"))
+}
+/// The same while the phrase is still going on: the last word may be only a
+/// beginning of a longer one.
+fn halting(halt: &str, text: &str) -> bool {
+    let known = text.trim_end().rsplit_once(|c: char| !c.is_alphanumeric());
+    known.is_some_and(|(head, _)| halted(halt, head))
 }
 fn activate(wake: &str, text: &str, ready: bool, busy: bool) -> Action {
     let pattern = spoken(wake);
@@ -712,6 +658,7 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
     let mut ready: Option<Instant> = None;
     let mut draft: Option<Draft> = None;
     let mut hearing: Option<Hearing> = None;
+    let mut hush: Option<Instant> = None;
     loop {
         check(&rt.listen_stop)?;
         {
@@ -765,6 +712,14 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
             continue;
         }
         let mut finished = phrases.feed(hz, &chunk, stamp);
+        // The rest of a phrase with the stop word means nothing any more.
+        if let Some(since) = hush {
+            let silent = phrases.phrase.is_empty() && since.elapsed() > Duration::from_millis(900);
+            if silent || !finished.is_empty() {
+                hush = None
+            }
+            continue;
+        }
         if finished.is_empty() {
             if phrases.phrase.is_empty() {
                 draft = None;
@@ -781,8 +736,15 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
                 if let Some(text) = h.news() {
                     overhear(rt, h, &text, &phrases, ready)
                 }
-                // The stop phrase does not wait even for the short pause.
-                if phrases.quiet >= 5 && halted(s(&rt.lock().options, "halt"), &h.text) {
+                // The stop word does not wait for the end of the phrase.
+                let halt = {
+                    let d = rt.lock();
+                    let halt = s(&d.options, "halt");
+                    (d.busy || d.ask.is_some())
+                        && (halting(halt, &h.text) || phrases.quiet >= 5 && halted(halt, &h.text))
+                };
+                if halt {
+                    hush = Some(Instant::now());
                     finished.push((phrases.start, phrases.take()))
                 }
             }
@@ -995,11 +957,20 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
         return false;
     }
     if halted(s(&d.options, "halt"), text) {
-        drop(d);
-        *ready = None;
-        rt.cancel();
-        rt.note("Голосовая отмена");
-        return true;
+        if d.busy || d.ask.is_some() {
+            drop(d);
+            *ready = None;
+            rt.cancel();
+            rt.note("Голосовая отмена");
+            return true;
+        }
+        // Said once more after the task has already stopped.
+        let echo = d
+            .stopped
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(8));
+        if echo || tokens(text).len() == tokens(s(&d.options, "halt")).len() {
+            return true;
+        }
     }
     if let Some(p) = &d.ask {
         if let Some(options) = &p.choices {
@@ -1051,19 +1022,9 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
                 *ready = Some(Instant::now())
             }
         }
-        Action::Task(cmd) | Action::Chat(cmd) if busy && !asking && curious(&cmd) => {
-            rt.report();
-            if held {
-                rt.resume()
-            }
-        }
         Action::Chat(cmd) if busy && !paused => {
             *ready = None;
-            // "Yes" and "okay" would only make the agent think anew.
-            if nod(&cmd) {
-                return true;
-            }
-            if let Err(e) = rt.steer(&cmd, true) {
+            if let Err(e) = remarks::hear(rt, &cmd, false, false) {
                 rt.note(e)
             }
         }
@@ -1096,7 +1057,7 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
         Action::Task(cmd) | Action::Chat(cmd) => {
             *ready = None;
             let result = if rt.lock().busy {
-                rt.steer(&cmd, false)
+                remarks::hear(rt, &cmd, true, held)
             } else {
                 rt.start(&cmd, true, false).map(drop)
             };
@@ -1269,7 +1230,7 @@ mod tests {
     fn agitated() {
         for (text, expected) in [
             ("Стоп, так, стоп, короче", Some(true)),
-            ("Стоп, лю, стопни остановись", Some(true)),
+            ("Стой, остановись", Some(true)),
             ("Остановись, блять!", Some(true)),
             ("Стоп, подожди", Some(false)),
             ("Подожди секунду", Some(false)),
@@ -1281,30 +1242,20 @@ mod tests {
         ] {
             assert_eq!(brake(text), expected, "{text}")
         }
-        assert!(nod("Да") && nod("Okay.") && nod("Ну да, хорошо") && !nod("Да, открой почту"));
-        for text in [
-            "Так, дипсик, чё случилось",
-            "Прежде чем ты будешь че-то делать, сначала мне ответь, что ты делаешь",
-            "Что ты там делаешь?",
-            "Ты завис?",
-        ] {
-            assert!(curious(text), "{text}")
-        }
-        assert!(!curious("Что делать с файлом") && !curious("Открой то, что там написано"));
     }
     #[test]
     fn stop_phrase() {
         for (halt, text, expected) in [
+            // The word works anywhere in a phrase, but not inside another word.
             ("стоп", "Стоп, так, стоп, короче", true),
-            ("стоп", "Стоп, лю, стопни остановись", true),
-            ("стоп", "Стоп стоп стоп", true),
-            ("стоп", "Стоп музыку", false),
-            ("стоп", "стопка бумаги", false),
-            ("стоп", "Стоп, подожди", false),
-            ("Стоп, Дипсик", "Стоп, Дипсик, стоп!", true),
+            ("стоп", "Нет, подожди, стоп, я не это имел в виду", true),
+            ("стоп", "Стоп музыку", true),
+            ("стоп", "Стопка бумаги", false),
+            ("стоп", "Автостоп", false),
+            ("хватит", "Да хватит уже искать", true),
             ("Стоп, Дипсик", "Стоп Дипсик.", true),
             ("Стоп, Дипсик", "стоп, DeepSeek!", true),
-            ("Стоп, Дипсик", "Стоп, Дипсик, это не то", false),
+            ("Стоп, Дипсик", "Стоп, Дипсик, это не то", true),
             ("Стоп, Дипсик", "Стоп", false),
             // The English defaults understand the same Russian speech.
             ("Stop, DeepSeek", "Стоп, Дипсик.", true),
@@ -1315,6 +1266,8 @@ mod tests {
         ] {
             assert_eq!(halted(halt, text), expected, "{halt} / {text}")
         }
+        // "Стоп" may turn out to be "стопка" while it is still being said.
+        assert!(halting("стоп", "стоп, так") && !halting("стоп", "ну стоп"));
         assert_eq!(
             activate(
                 "Привет, Комета",

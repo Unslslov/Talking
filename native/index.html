@@ -175,7 +175,11 @@
             title="All the way to the left turns the sounds off"
         /></label>
         <label>Wake word<input name="wake" maxlength="36" required /></label
-        ><label>Stop phrase<input name="halt" maxlength="36" required /></label>
+        ><label>Stop word<input name="halt" maxlength="36" required /></label
+        ><small
+          >As soon as Talking hears or gets this word, it stops, whatever else
+          is in the phrase.</small
+        >
         <input name="engine" type="hidden" />
         <input name="hex_model" type="hidden" />
         <input name="hex_language" type="hidden" />
@@ -223,8 +227,12 @@
       <form id="phrases" hidden>
         <label>Wake word<input id="wakeInput" maxlength="36" required /></label
         ><label
-          >Stop phrase<input id="haltInput" maxlength="36" required
+          >Stop word<input id="haltInput" maxlength="36" required
         /></label>
+        <small
+          >As soon as Talking hears or gets this word, it stops, whatever else
+          is in the phrase.</small
+        >
         <small
           >Write it the way you say it, in English or Russian. Words of two or
           more syllables that do not come up in ordinary talk work best.</small

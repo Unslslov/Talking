@@ -42,7 +42,9 @@ const russian: Record<string, string> = {
   "Stop the task": "Остановить задачу",
   Stop: "Стоп",
   "Wake word": "Слово обращения",
-  "Stop phrase": "Фраза остановки",
+  "Stop word": "Стоп-слово",
+  "As soon as Talking hears or gets this word, it stops, whatever else is in the phrase.":
+    "Talking остановится сразу, как услышит или получит это слово, что бы ещё ни было во фразе.",
   "Model connection": "Связь с моделью",
   Automatic: "Автоматически",
   "Direct, without WSL": "Напрямую, без WSL",
