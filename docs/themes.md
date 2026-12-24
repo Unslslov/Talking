@@ -223,7 +223,7 @@ A file of yours in place of a standard sound, or `false` for silence. Files can 
 
 | Name                           | When                                                    |
 | ------------------------------ | ------------------------------------------------------- |
-| `launch`                       | Talking has started                                     |
+| `launch`                       | The window appears. The animation lasts 2.8 seconds     |
 | `run`, `done`, `error`, `stop` | A task has started, finished, failed or was stopped     |
 | `mode`                         | The environment is switched                             |
 | `on`, `off`, `select`          | A switch is turned, a choice is made in a list          |

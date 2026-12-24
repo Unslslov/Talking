@@ -62,6 +62,9 @@ export function setWords(value: string) {
   layoutText();
   schedule();
 }
+let begin: (at: number) => void;
+/** The moment when the sphere begins to appear. */
+export const appearing = new Promise<number>((done) => (begin = done));
 export function setMood(value: Mood) {
   if (value !== mood) {
     mood = value;
@@ -223,6 +226,7 @@ function frame(now: number) {
   if (document.hidden) return;
   if (!started) {
     started = previous = change = now;
+    begin(now);
   }
   const elapsed = now - started;
   const reduced = calm.matches;

@@ -3,7 +3,7 @@ import "./app.css";
 // The language comes first: the stage reads the greeting from the page.
 import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
-import { setCaption, setMood, setWords } from "./stage";
+import { appearing, setCaption, setMood, setWords } from "./stage";
 import { flow } from "./flow";
 import { play, setVolume, type Sound } from "./sound";
 import { dressed, wear, type Theme, type Wrong } from "./theme";
@@ -1520,7 +1520,7 @@ async function init() {
     }
   });
   render(await call<State>("status"));
-  void play("launch");
+  void appearing.then((at) => play("launch", at));
   log(tr("F8 to dictate and check the text. Ctrl + Enter to run."));
 }
 void init().catch(fail);

@@ -3,8 +3,8 @@
 import { look } from "./theme";
 /** Loudness of each sound next to the others. */
 const LEVEL = {
-  /** The window has opened. */
-  launch: 0.5,
+  /** The window appears. It lasts as long as the animation, about 2.8 seconds. */
+  launch: 0.32,
   /** A task has started. */
   run: 0.6,
   /** The agent has finished. */
@@ -43,7 +43,9 @@ function source(name: Sound) {
   if (name !== "chip") return FILES[`./sounds/${name}.ogg`];
   return FILES[`./sounds/chip-${1 + Math.floor(Math.random() * 3)}.ogg`];
 }
-export async function play(name: Sound) {
+/** With `since` the sound goes together with what began at that moment, even if
+    it could start only later. */
+export async function play(name: Sound, since?: number) {
   const src = volume > 0 && source(name);
   if (!src) return;
   // A fast wheel must not turn into a rattle.
@@ -64,7 +66,7 @@ export async function play(name: Sound) {
       const asked = performance.now();
       await audio.resume();
       // A late sound would only confuse.
-      if (performance.now() - asked > 400) return;
+      if (performance.now() - (since ?? asked) > (since ? 1200 : 400)) return;
     }
     if (!ready.has(src)) {
       const bytes = Uint8Array.from(
@@ -77,10 +79,18 @@ export async function play(name: Sound) {
       gain = audio.createGain();
     node.buffer = await ready.get(src)!;
     // Hearing is not linear, so the slider is squared.
-    gain.gain.value = LEVEL[name] * volume ** 2;
+    const level = LEVEL[name] * volume ** 2;
+    // Only a long sound can be entered in the middle, and it has to be soft.
+    const late =
+      since && node.buffer.duration > 2
+        ? Math.max(0, performance.now() - since) / 1000
+        : 0;
+    gain.gain.value = late ? 0 : level;
+    if (late)
+      gain.gain.linearRampToValueAtTime(level, audio.currentTime + 0.12);
     if (name === "chip") node.playbackRate.value = 0.94 + Math.random() * 0.12;
     node.connect(gain).connect(master);
-    node.start();
+    node.start(0, late);
   } catch (e) {
     // Without a sound device the app works as usual.
     console.warn(e);
