@@ -7,7 +7,8 @@ use std::{
 };
 use uiautomation::{
     patterns::*,
-    types::{ControlType, ExpandCollapseState, TreeScope},
+    types::{ControlType, ExpandCollapseState, TreeScope, UIProperty},
+    variants::Variant,
     UIAutomation, UIElement,
 };
 use windows::{
@@ -790,6 +791,76 @@ impl Computer {
         let exe = process_name(self.current.as_ref()?.pid).ok()?;
         Some(exe.rsplit(['\\', '/']).next()?.to_lowercase())
     }
+    /// Refuses to enter anything where it would become a command.
+    pub fn barred(&self, a: &V) -> Result<()> {
+        let Some(t) = &self.current else {
+            return Ok(());
+        };
+        let Ok(h) = t.valid() else { return Ok(()) };
+        let (class, exe) = (class(h), self.place().unwrap_or_default());
+        let inside = || class == "Chrome_WidgetWin_1" && self.built_in(h, a).unwrap_or(false);
+        ensure!(!shell::enters(&class, &exe, a) && !inside(), shell::REFUSAL);
+        Ok(())
+    }
+    /// The terminal inside an editor such as VS Code. The rest of its window is
+    /// used as usual, so the place where the text will go decides.
+    fn built_in(&self, h: HWND, a: &V) -> Result<bool> {
+        let op = s(a, "action");
+        let ours = |e: &UIElement| e.get_classname().is_ok_and(|c| c.contains("xterm"));
+        if op == "fill" {
+            return Ok(self.items.get(&choose(a)?).is_some_and(|c| ours(&c.e)));
+        }
+        if !matches!(op, "type" | "key" | "right") {
+            return Ok(false);
+        }
+        let name = Variant::from("xterm-helper-textarea");
+        let wanted = (self.ui).create_property_condition(UIProperty::ClassName, name, None)?;
+        let root = self.ui.element_from_handle((h.0 as isize).into())?;
+        let mut found = root.find_all(TreeScope::Descendants, &wanted)?;
+        found.extend(
+            self.items
+                .values()
+                .map(|c| &c.e)
+                .filter(|e| ours(e))
+                .cloned(),
+        );
+        if found.is_empty() {
+            return Ok(false);
+        }
+        let aimed = if op == "right" {
+            let Aim::One(p) = self.aim(h, a)? else {
+                return Ok(false);
+            };
+            Some(p)
+        } else if found.iter().any(|e| e.has_keyboard_focus() == Ok(true)) {
+            return Ok(true);
+        } else {
+            self.last
+        };
+        // Nobody knows where the text would go: first a field has to be clicked.
+        let Some(p) = aimed else { return Ok(true) };
+        let window = rect(h)?;
+        let walker = self.ui.get_raw_view_walker()?;
+        for e in found {
+            let mut item = e;
+            for _ in 0..6 {
+                let r = area(&item)?;
+                if r.right - r.left >= 120 && r.bottom - r.top >= 40 {
+                    // The whole window says nothing about the terminal in it.
+                    let whole = (r.bottom - r.top) * 10 >= (window.bottom - window.top) * 9;
+                    if !whole && holds(&r, p) {
+                        return Ok(true);
+                    }
+                    break;
+                }
+                let Ok(next) = walker.get_parent(&item) else {
+                    break;
+                };
+                item = next
+            }
+        }
+        Ok(false)
+    }
     /// Takes settings that have changed during the task.
     pub fn tune(&mut self, old: &V, new: &V) {
         if old["background"] != new["background"] {
@@ -1312,12 +1383,14 @@ impl Computer {
             _ => {
                 let t = self.current.clone().context("Сначала выбери окно")?;
                 let h = t.valid()?;
+                self.barred(a)?;
                 match op {
                     "click" | "fill" => {
                         let item = self.items.get(&choose(a)?).context("Устаревший ID")?;
                         rt.approve_step(a, &format!("{} · {op}\n{}\n{text}", title(h), item.name))?;
                         if let Ok(r) = area(&item.e) {
-                            rt.pointer(h, middle(&r), op)
+                            rt.pointer(h, middle(&r), op);
+                            self.last = Some(middle(&r))
                         }
                         item.act(&self.ui, t.valid()?, self.bg, op, text)?
                     }
@@ -1413,6 +1486,11 @@ impl Computer {
             .is_some_and(|t| self.views.check(Some(t.h), "click").is_err())
         {
             state["view"] = json!("только просмотр: inspect, screenshot, show")
+        } else if self.current.as_ref().is_some_and(|t| {
+            let exe = self.place().unwrap_or_default();
+            shell::terminal(&class(hwnd(t.h)), &exe)
+        }) {
+            state["view"] = json!(shell::REFUSAL)
         }
         if !self.single {
             self.targets = windows()?;

@@ -347,11 +347,12 @@ impl Runtime {
             win.outer_size()?.width as i32,
             win.outer_size()?.height as i32,
         );
-        let (language, volume) = {
-            let p = &self.lock().options;
-            (s(p, "language").to_owned(), s(p, "volume").to_owned())
+        let (language, volume, offer) = {
+            let d = self.lock();
+            let word = |k| s(&d.options, k).to_owned();
+            (word("language"), word("volume"), d.offer.clone())
         };
-        win.emit("notice", json!({"key":key,"always":!key.is_empty() && text.starts_with(policy::SEND),"text":tr(text),"title":tr(title),"language":language,"volume":volume}))?;
+        win.emit("notice", json!({"key":key,"offer":offer,"text":tr(text),"title":tr(title),"language":language,"volume":volume}))?;
         unsafe {
             let monitor = MonitorFromWindow(HWND(main.hwnd()?.0), MONITOR_DEFAULTTONEAREST);
             let mut mi = MONITORINFO {

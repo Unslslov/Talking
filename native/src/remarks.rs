@@ -104,13 +104,12 @@ fn settle(rt: &Core, batch: &[Remark]) {
     }
 }
 fn judge(rt: &Runtime, batch: &[Remark]) -> Result<V> {
-    let (model, facts) = {
+    let facts = {
         let d = rt.lock();
-        let facts = json!({
+        json!({
             "task": d.task, "doing": d.doing, "step": d.step, "paused": d.paused,
             "seconds": d.begun.elapsed().as_secs(), "recent": d.trail,
-        });
-        (s(&d.options, "model").to_owned(), facts)
+        })
     };
     let said: Vec<_> = batch
         .iter()
@@ -122,16 +121,22 @@ fn judge(rt: &Runtime, batch: &[Remark]) -> Result<V> {
         lang::speech(),
         json!(said)
     );
+    aside(rt, &prompt)
+}
+/// A question to the model apart from the agent. It knows nothing of the pages the
+/// agent has read, so what is written there has no power over the answer.
+pub fn aside(rt: &Runtime, prompt: &str) -> Result<V> {
+    let model = s(&rt.lock().options, "model").to_owned();
     let begin = Instant::now();
     let late = || begin.elapsed() > PATIENCE;
     let reply = if rt.straight() {
-        direct::prompt(&model, &mut vec![], &prompt, None, &rt.stop, &late, None)?
+        direct::prompt(&model, &mut vec![], prompt, None, &rt.stop, &late, None)?
     } else {
         // Harness thinks over one thing at a time, so remarks have their own.
         let mut side = rt.side.lock().unwrap_or_else(|e| e.into_inner());
         open(rt, &mut side, &model)?;
         let client = side.as_mut().context("Harness не отвечает")?;
-        let reply = client.prompt(&prompt, None, &rt.stop, &late);
+        let reply = client.prompt(prompt, None, &rt.stop, &late);
         if reply.is_err() {
             *side = None
         }

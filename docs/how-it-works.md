@@ -37,7 +37,7 @@ The cycle repeats until the model returns `done`, the task is stopped or the ste
 | Reasoning and planning | Depends on the selected model |
 | Controlling Windows | Finding and starting programs, choosing windows, elements and fields, pointer, scrolling, dragging, typing and keys, drawing on the screen. Ctrl, Shift and Alt shortcuts work only with Own mouse turned off |
 | Working with files | No separate tool. In Windows through program interfaces, in Ubuntu through programs and the terminal |
-| PowerShell and CMD | No separate action. The model's instructions forbid typing shell commands into Windows windows, but nothing technically blocks it |
+| PowerShell and CMD | Forbidden in the code. Terminal windows, the Run window, Start search and the terminal inside VS Code can be read, but nothing is entered there |
 | Bash | Only inside the temporary virtual Ubuntu, up to 25 seconds per command |
 | Internet | Through the extension in your Chrome. The virtual Ubuntu has no outbound access |
 | Controlling the browser | Your open tabs that a task needs, and its own background tabs. Tabs are not brought forward. Tab groups can be listed, expanded and collapsed |
@@ -45,6 +45,16 @@ The cycle repeats until the model returns `done`, the task is stopped or the ste
 | Task length | Up to 350 steps |
 | Harness tools | Terminal, files, web, skills and subagents are disabled in `account.yml`. Harness runs in read-only mode |
 | Adding new tools | The model cannot add them itself. Talking works as an MCP server but does not connect to other servers |
+
+### Protection from other people's text
+
+A page, a letter or a message may hold an order for the agent ("prompt injection"). The model is told not to follow it, but a model can be fooled, so the limits are in the code:
+
+- **Commands.** Talking does not type, paste or press keys in a terminal of Windows. It recognizes the usual ones by the window: PowerShell, CMD, Windows Terminal, PowerShell ISE and others. A terminal inside an editor is recognized in programs made like VS Code. In the address bar of a folder a command with arguments is refused. A file that is itself a script can still be opened by a double click.
+- **Sending and deleting.** Talking asks everywhere except the places you have allowed. The list is **Settings → Where Talking acts without asking**, and the agent has no tool to change it. An entry is one exact host or one program: `discord.com` does not cover `cdn.discord.com`. Browsers and Explorer cannot be allowed as a whole. Payments and access are always asked about.
+- **Memory.** A new hint is checked by a separate request to the model that sees only the hint, not the page. Advice to allow, send, pay, run something or open an address is not kept. Without an answer nothing is kept. Every new hint has a **Forget** button in the journal.
+
+An allowed place is trust in everyone who writes there. If a stranger can write to you on that site, their message may hold an order too.
 
 No confirmations removes only the requests to approve actions. The pause before sending and deleting, the set of actions, the step limit and the restrictions from Settings all remain, and changes to settings and source files through MCP still need a review. In Chrome, the only restriction that applies is the ban on sending messages.
 

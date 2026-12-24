@@ -880,7 +880,7 @@ pre {
   border-radius: var(--field-radius);
 }
 #question {
-  width: min(660px, 92vw);
+  width: min(740px, 92vw);
   outline: none;
 }
 #question pre {
@@ -890,6 +890,7 @@ pre {
   overflow: auto;
 }
 #question .row {
+  flex-wrap: wrap;
   justify-content: end;
   margin-bottom: 0;
 }
@@ -960,27 +961,47 @@ dialog:has(#viewer:not([hidden])) {
   font-size: 12px;
   text-align: center;
 }
-#lessons summary {
+:is(#lessons, #trust) summary {
   cursor: pointer;
   padding: 10px 0;
 }
-#lessons ul {
+:is(#lessons, #trust) ul {
   list-style: none;
   margin: 10px 0 0;
   padding: 0;
 }
-#lessons li {
+:is(#lessons, #trust) li {
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 10px 0;
   border-top: 1px solid var(--line);
 }
-#lessons li span {
+:is(#lessons, #trust) li span {
   flex: 1;
   overflow-wrap: anywhere;
 }
-#lessons li small {
+#trust ul:empty {
+  display: none;
+}
+#trust .row {
+  align-items: center;
+}
+#trust .row select {
+  flex: 0 1 38%;
+}
+#trustText:not(:empty) {
+  color: var(--warn);
+}
+/* A hint that has just been remembered can be dropped at once. */
+.learned button {
+  display: block;
+  min-height: 28px;
+  margin-top: 4px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+:is(#lessons, #trust) li small {
   display: block;
   margin: 0 0 2px;
 }

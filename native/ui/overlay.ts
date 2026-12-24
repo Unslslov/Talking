@@ -35,27 +35,28 @@ document.documentElement.addEventListener("mouseleave", () => {
   over = false;
   run();
 });
-async function close(yes = false, always = false) {
+async function close(reply = "") {
   clearTimeout(timer);
   left = null;
   over = false;
   await invoke("command", {
-    op: key === "open" ? (yes ? "open" : "hide") : key ? "reply" : "hide",
-    args: { text: always ? "always" : yes ? "yes" : "", key },
+    op: key === "open" ? (reply ? "open" : "hide") : key ? "reply" : "hide",
+    args: { text: reply, key },
   });
 }
 dressed(() => {});
 $(".close").onclick = () => close();
 $("#no").onclick = () => close();
-$("#yes").onclick = () => close(true);
-$("#always").onclick = () => close(true, true);
+$("#yes").onclick = () => close("yes");
+$("#always").onclick = () => close("always");
+$("#everything").onclick = () => close("all");
 void listen<{
   text: string;
   key: string;
   title: string;
   language: string;
   volume: string;
-  always: boolean;
+  offer: { site: boolean } | null;
 }>("notice", ({ payload }) => {
   over = false;
   key = payload.key;
@@ -69,7 +70,11 @@ void listen<{
   // "open" only brings the main window forward, the answer is given there.
   const visit = key === "open";
   $("#no").hidden = visit;
-  $("#always").hidden = visit || !payload.always;
+  const offer = visit || !key ? null : payload.offer;
+  $("#always").hidden = $("#everything").hidden = !offer;
+  $("#everything").textContent = offer?.site
+    ? tr("Everything on this site, always")
+    : tr("Everything in this program, always");
   $("#yes").textContent = visit ? tr("Answer") : tr("Allow");
   $(".row").hidden = !key;
   left = key ? null : clamp(6000 + 60 * payload.text.length, 8000, 60000);

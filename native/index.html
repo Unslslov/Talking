@@ -222,6 +222,30 @@
           />
         </div>
         <div id="limits"></div>
+        <details id="trust">
+          <summary>Where Talking acts without asking</summary>
+          <small
+            >Everywhere else it asks first. Paying and access are always asked
+            about. Allowing a site means trusting everyone who writes there: an
+            instruction for the agent may hide in someone else's message.</small
+          >
+          <ul></ul>
+          <div class="row">
+            <input
+              id="trustPlace"
+              placeholder="discord.com or telegram"
+              aria-label="Site or program"
+              autocomplete="off"
+            />
+            <select id="trustWhat" aria-label="What is allowed">
+              <option value="send">Sending messages</option>
+              <option value="delete">Deleting</option>
+              <option value="all">Everything</option>
+            </select>
+            <button type="button" id="trustAdd">Add</button>
+          </div>
+          <small id="trustText" role="status"></small>
+        </details>
         <details id="lessons" hidden>
           <summary>What Talking has learned</summary>
           <small
@@ -482,8 +506,13 @@
       <div class="row">
         <button id="deny">Cancel</button
         ><button
+          id="everything"
+          title="Paying and access are still asked about. You can take this back in Settings"
+          hidden
+        ></button
+        ><button
           id="always"
-          title="Messages will be sent without this question. You can bring it back in Settings"
+          title="Steps like this one will go here without a question. You can take this back in Settings"
           hidden
         >
           Always allow</button

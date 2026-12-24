@@ -176,6 +176,7 @@ function log(v: string, kind = "") {
     }[kind]!;
     card.querySelector("span")!.textContent = kind === "done" ? flat(v) : v;
   }
+  return row;
 }
 function fail(e: unknown) {
   if (panel.open) text("message", String(e));
@@ -586,7 +587,7 @@ for (const [k, v] of Object.entries({
   live: "Keep watching the working window",
   talk: "Conversation: talk without the wake word",
   pause: "Ask before paying, deleting and changing access",
-  ask_send: "Ask before sending messages",
+  ask_new: "Ask before sending messages where I have not allowed it",
   no_delete: "Forbid deleting files",
   no_edit: "Forbid editing files",
   no_send: "Forbid sending messages",
@@ -617,26 +618,76 @@ async function settings() {
   open("options", tr("Settings"));
   void preview();
   drawLessons(await call<Lesson[]>("lessons"));
+  text("trustText", "");
+  drawTrust(await call<Trusted[]>("trusted"));
 }
+/** Rows with a button that takes them away. */
+function entries<T extends { id: number; place: string }>(
+  id: string,
+  all: T[],
+  words: (v: T) => string,
+  drop: string,
+  gone: (v: T) => unknown,
+) {
+  el(id)
+    .querySelector("ul")!
+    .replaceChildren(
+      ...all.map((v) => {
+        const row = document.createElement("li"),
+          text = document.createElement("span"),
+          place = document.createElement("small"),
+          button = document.createElement("button");
+        place.textContent = v.place;
+        text.append(place, words(v));
+        button.type = "button";
+        button.textContent = tr(drop);
+        button.onclick = () => gone(v);
+        row.append(text, button);
+        return row;
+      }),
+    );
+}
+type Trusted = { id: number; place: string; what: string };
+const RIGHTS: Record<string, string> = {
+  send: "Sending messages",
+  delete: "Deleting",
+  all: "Everything except paying and access",
+};
+function drawTrust(all: Trusted[]) {
+  entries(
+    "trust",
+    all,
+    (v) => tr(RIGHTS[v.what] ?? v.what),
+    "Take away",
+    async (v) => drawTrust(await call<Trusted[]>("distrust", { id: v.id })),
+  );
+}
+on("trustAdd", async () => {
+  text("trustText", "");
+  try {
+    const place = field("trustPlace").value,
+      what = select("trustWhat").value;
+    drawTrust(await call<Trusted[]>("trust", { place, what }));
+    field("trustPlace").value = "";
+  } catch (e) {
+    text("trustText", String(e));
+  }
+});
+field("trustPlace").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  // Enter would save the settings and close them.
+  e.preventDefault();
+  btn("trustAdd").click();
+});
 type Lesson = { id: number; place: string; how: string };
 function drawLessons(all: Lesson[]) {
-  const box = el("lessons");
-  box.hidden = !all.length;
-  box.querySelector("ul")!.replaceChildren(
-    ...all.map((v) => {
-      const row = document.createElement("li"),
-        text = document.createElement("span"),
-        place = document.createElement("small"),
-        drop = document.createElement("button");
-      place.textContent = v.place;
-      text.append(place, v.how);
-      drop.type = "button";
-      drop.textContent = tr("Forget");
-      drop.onclick = async () =>
-        drawLessons(await call<Lesson[]>("forget", { id: v.id }));
-      row.append(text, drop);
-      return row;
-    }),
+  el("lessons").hidden = !all.length;
+  entries(
+    "lessons",
+    all,
+    (v) => v.how,
+    "Forget",
+    async (v) => drawLessons(await call<Lesson[]>("forget", { id: v.id })),
   );
 }
 type Look = { src: string[]; ms?: number[]; w: number };
@@ -1365,6 +1416,7 @@ on("allow", () => {
 });
 on("deny", () => reply(""));
 on("always", () => reply("always"));
+on("everything", () => reply("all"));
 on("speak", () => audio("answer"));
 /** The user types instead of speaking, so the microphone is not needed. */
 on(
@@ -1399,8 +1451,9 @@ type EventData = {
     choices: string[] | null;
     labels: string[] | null;
     title: string;
-    always: boolean;
+    offer: { place: string; site: boolean } | null;
   };
+  learned: { id: number; text: string };
   dismiss: string;
 };
 const ENDS: Record<string, Sound> = { error: "error", cancelled: "stop" };
@@ -1500,7 +1553,13 @@ async function init() {
         $("#question pre").textContent = data.message;
         field("answer").hidden = !data.choices;
         field("answer").value = "";
-        btn("always").hidden = !data.always;
+        btn("always").hidden = btn("everything").hidden = !data.offer;
+        text(
+          "everything",
+          data.offer?.site
+            ? tr("Everything on this site, always")
+            : tr("Everything in this program, always"),
+        );
         text("allow", data.choices ? tr("Answer") : tr("Allow"));
         el("choices").replaceChildren(
           ...(data.choices || []).map((v, i) => {
@@ -1517,6 +1576,23 @@ async function init() {
         if (!data.choices) btn("deny").focus();
         else if (el("aloud").hidden) field("answer").focus();
         else question.focus();
+        break;
+      }
+      case "learned": {
+        const row = log(data.text),
+          drop = document.createElement("button");
+        drop.textContent = tr("Forget");
+        drop.onclick = async () => {
+          drop.disabled = true;
+          try {
+            await call("forget", { id: data.id });
+            drop.textContent = tr("Forgotten");
+          } catch (e) {
+            fail(e);
+          }
+        };
+        row.classList.add("learned");
+        row.lastElementChild!.append(drop);
         break;
       }
       case "dismiss":

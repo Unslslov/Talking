@@ -269,6 +269,10 @@ fn consent(
     if mode == "ubuntu" && (op == "terminal" || op == "launch" && detail == "terminal") {
         rt.approve(&format!("Терминал Ubuntu · {detail}"))?
     }
+    // It will be refused anyway, so there is nothing to ask about.
+    if pc.is_some_and(|p| p.barred(a).is_err()) {
+        return Ok(());
+    }
     if let Some(name) = pc.filter(|_| pc::pointing(&op)).and_then(|p| p.under(a)) {
         a["under"] = json!(name)
     }
@@ -277,26 +281,43 @@ fn consent(
         .or_else(|| a["under"].as_str().map(str::to_owned));
     // The user may have turned the question off during this very task.
     let options = rt.lock().options.clone();
-    if let Some(reason) = policy::pause(&options, mode, a, state) {
+    let here = trust::here(mode, state, pc.and_then(|p| p.place()));
+    let trust = here.as_deref().map(trust::of).unwrap_or_default();
+    if let Some(reason) = policy::pause(&options, trust, mode, a, state) {
         let place = state["url"].as_str().unwrap_or(s(state, "title"));
-        let answer = rt.ask(
+        let what = match reason {
+            policy::SEND => "send",
+            policy::DELETE => "delete",
+            _ => "",
+        };
+        let offer = match &here {
+            Some(place) if !what.is_empty() => {
+                json!({"place":place,"what":what,"site":mode == "chrome"})
+            }
+            _ => V::Null,
+        };
+        let answer = rt.permit(
             &format!(
                 "{reason} · {place}\n{op} {}\n{detail}",
                 row.as_deref().unwrap_or_default()
             ),
-            None,
-            false,
+            offer.clone(),
         )?;
-        match answer.as_str() {
-            "yes" => (),
-            "always" if reason == policy::SEND => {
-                let mut values = rt.lock().options.clone();
-                values["ask_send"] = json!(false);
-                rt.apply(values)?;
-                rt.note("Сообщения теперь отправляются без вопроса. Вернуть его можно в настройках")
+        match (answer.as_str(), &here) {
+            ("yes", _) => (),
+            ("always" | "all", Some(place)) if offer.is_object() => {
+                let what = if answer == "all" { "all" } else { what };
+                trust::add(place, what)?;
+                rt.note(format!(
+                    "Больше не спрашиваю · {place}. Убрать это можно в настройках"
+                ))
             }
             _ => return Err(Denied.into()),
         }
+        a["confirmed"] = json!(true)
+    } else if trust.all
+        || policy::pause(&options, trust::Trust::default(), mode, a, state).is_some()
+    {
         a["confirmed"] = json!(true)
     }
     if mode == "chrome" && matches!(op.as_str(), "click" | "fill" | "enter" | "right") {

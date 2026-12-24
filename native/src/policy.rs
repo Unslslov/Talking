@@ -1,5 +1,6 @@
 use super::*;
 use regex::Regex;
+use trust::Trust;
 pub fn row<'a>(state: &'a V, a: &V) -> Option<&'a V> {
     let id = a["id"].as_u64()?;
     state["controls"].as_array()?.iter().find(|r| r[0] == id)
@@ -13,14 +14,15 @@ fn banned<'a>(options: &V, mode: &str) -> Vec<&'a str> {
         .filter(|k| options[format!("no_{k}")] == true && (mode != "chrome" || *k == "send"))
         .collect()
 }
-/// Starts the question about sending. Only this one can be turned off in place.
+/// These two may be allowed for good in one place, see trust.rs.
 pub const SEND: &str = "Отправка сообщения";
+pub const DELETE: &str = "Удаление";
 pub fn rules(p: &V, mode: &str) -> String {
     let mut out = String::new();
     if p["background"] == true && matches!(mode, "computer" | "window") {
         out.push_str(" Работай в фоне: у тебя своя виртуальная мышь и ввод, они не трогают мышь и фокус пользователя. focus и сочетания клавиш недоступны. ")
     }
-    if (p["pause"] == true || p["ask_send"] == true) && mode != "ubuntu" {
+    if (p["pause"] == true || p["ask_new"] == true) && mode != "ubuntu" {
         out.push_str(r#" Если шаг отправляет сообщение или публикует, добавь в него "effects":["send"], удаляет данные "effects":["delete"], оплачивает, заказывает или подписывает "effects":["pay"], меняет доступ, безопасность, вход в аккаунт или устанавливает программу "effects":["access"]. Talking сам спросит пользователя. "#)
     }
     let blocked = banned(p, mode);
@@ -192,8 +194,9 @@ fn detect(mode: &str, a: &V, state: &V) -> Vec<&'static str> {
     effects
 }
 /// Steps that wait for the user even when confirmations are off.
-pub fn pause(p: &V, mode: &str, a: &V, state: &V) -> Option<&'static str> {
-    let (risky, send) = (p["pause"] == true, p["ask_send"] == true);
+pub fn pause(p: &V, trust: Trust, mode: &str, a: &V, state: &V) -> Option<&'static str> {
+    let (risky, send) = (p["pause"] == true, p["ask_new"] == true && !trust.send);
+    // The machine of Ubuntu has no network and is reset after a task.
     if !risky && !send || mode == "ubuntu" {
         return None;
     }
@@ -205,8 +208,8 @@ pub fn pause(p: &V, mode: &str, a: &V, state: &V) -> Option<&'static str> {
         Some("Доступ или установка")
     } else if send && effects.contains(&"send") {
         Some(SEND)
-    } else if risk("delete") {
-        Some("Удаление")
+    } else if risk("delete") && !trust.delete {
+        Some(DELETE)
     } else {
         None
     }
@@ -250,6 +253,9 @@ pub fn allowed(p: &V, mode: &str, a: &V, state: &V) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn pause(p: &V, mode: &str, a: &V, state: &V) -> Option<&'static str> {
+        super::pause(p, Trust::default(), mode, a, state)
+    }
     #[test]
     fn pauses() {
         let p = defaults();
@@ -272,7 +278,7 @@ mod tests {
         let state =
             json!({"title":"Telegram","controls":[[5,"Button","Отправить"],[6,"Button","Купить"]]});
         let mut p = defaults();
-        p["ask_send"] = json!(false);
+        p["ask_new"] = json!(false);
         let ask = |p: &V, a: V| pause(p, "computer", &a, &state);
         assert_eq!(ask(&p, json!({"action":"click","id":5})), None);
         // The rest is still asked about, even in the same step.
@@ -288,13 +294,48 @@ mod tests {
         p["pause"] = json!(false);
         assert_eq!(ask(&p, json!({"action":"click","id":5})), Some(SEND));
         assert_eq!(ask(&p, json!({"action":"click","id":6})), None);
-        // Settings of earlier versions keep their meaning.
-        for old in [true, false] {
-            let mut v = defaults();
-            v.as_object_mut().unwrap().remove("ask_send");
-            v["pause"] = json!(old);
-            assert_eq!(validate(v).unwrap()["ask_send"], old);
-        }
+        // The old switch for all messages is dropped, and the question is back.
+        let mut v = defaults();
+        v.as_object_mut().unwrap().remove("ask_new");
+        v["ask_send"] = json!(false);
+        let v = validate(v).unwrap();
+        assert!(v["ask_new"] == true && v.get("ask_send").is_none());
+    }
+    #[test]
+    fn trusted_places() {
+        let p = defaults();
+        let state = json!({"url":"https://a.b/","title":"","controls":[[1,"BUTTON Отправить"],[2,"BUTTON Удалить"],[3,"BUTTON Оплатить"],[4,"BUTTON Установить"]]});
+        let ask = |t, id: u64, more: &str| {
+            super::pause(
+                &p,
+                t,
+                "chrome",
+                &json!({"action":"click","id":id,"effects":[more]}),
+                &state,
+            )
+        };
+        let send = Trust {
+            send: true,
+            ..Default::default()
+        };
+        assert_eq!(ask(send, 1, ""), None);
+        assert_eq!(ask(send, 1, "delete"), Some(DELETE));
+        assert_eq!(ask(send, 2, ""), Some(DELETE));
+        let delete = Trust {
+            delete: true,
+            ..Default::default()
+        };
+        assert_eq!((ask(delete, 2, ""), ask(delete, 1, "")), (None, Some(SEND)));
+        let all = Trust {
+            send: true,
+            delete: true,
+            all: true,
+        };
+        assert_eq!((ask(all, 1, ""), ask(all, 2, "")), (None, None));
+        // What cannot be taken back is always asked about.
+        assert_eq!(ask(all, 3, ""), Some("Оплата или заказ"));
+        assert_eq!(ask(all, 4, ""), Some("Доступ или установка"));
+        assert_eq!(ask(all, 1, "pay"), Some("Оплата или заказ"));
     }
     #[test]
     fn risks() {

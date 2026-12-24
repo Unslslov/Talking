@@ -221,10 +221,28 @@ const russian: Record<string, string> = {
   "Keep watching the working window": "Постоянно смотреть на рабочее окно",
   "Ask before paying, deleting and changing access":
     "Спрашивать перед оплатой, удалением и сменой доступа",
-  "Ask before sending messages": "Спрашивать перед отправкой сообщений",
-  "Always allow": "Всегда разрешать",
-  "Messages will be sent without this question. You can bring it back in Settings":
-    "Сообщения будут отправляться без этого вопроса. Вернуть его можно в настройках",
+  "Ask before sending messages where I have not allowed it":
+    "Спрашивать перед отправкой сообщений там, где я не разрешил",
+  "Always allow": "Разрешить всегда",
+  "Everything on this site, always": "Всё и всегда на этом сайте",
+  "Everything in this program, always": "Всё и всегда в этой программе",
+  "Steps like this one will go here without a question. You can take this back in Settings":
+    "Такие шаги здесь пойдут без вопроса. Вернуть его можно в настройках",
+  "Paying and access are still asked about. You can take this back in Settings":
+    "Об оплате и доступе вопрос останется. Убрать разрешение можно в настройках",
+  "Where Talking acts without asking": "Где Talking действует без вопросов",
+  "Everywhere else it asks first. Paying and access are always asked about. Allowing a site means trusting everyone who writes there: an instruction for the agent may hide in someone else's message.":
+    "В остальных местах он сначала спросит. Об оплате и доступе спрашивает всегда. Разрешая сайт, ты доверяешь всем, кто там пишет: приказ для агента может прятаться в чужом сообщении.",
+  "discord.com or telegram": "discord.com или telegram",
+  "Site or program": "Сайт или программа",
+  "What is allowed": "Что разрешено",
+  "Sending messages": "Отправлять сообщения",
+  Deleting: "Удалять",
+  Everything: "Всё",
+  "Everything except paying and access": "Всё, кроме оплаты и доступа",
+  Forgotten: "Забыто",
+  "Take away": "Убрать",
+  Add: "Добавить",
   "Forbid deleting files": "Запретить удаление файлов",
   "Forbid editing files": "Запретить изменение файлов",
   "Forbid sending messages": "Запретить отправку сообщений",

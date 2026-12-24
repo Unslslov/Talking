@@ -23,10 +23,12 @@ mod process;
 mod remarks;
 mod screens;
 mod series;
+mod shell;
 mod skin;
 mod sources;
 mod speech;
 mod themes;
+mod trust;
 mod watch;
 use anyhow::{bail, ensure, Context, Result};
 use lang::tr;
@@ -53,10 +55,14 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","talk":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_send":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","talk":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_new":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
+    // One switch for all messages has given way to a list of trusted places.
+    if let Some(v) = v.as_object_mut() {
+        v.remove("ask_send");
+    }
     for (k, val) in v.as_object().context("Настройки")? {
         ensure!(
             d.get(k).is_some_and(
@@ -64,10 +70,6 @@ fn validate(mut v: V) -> Result<V> {
             ),
             "Проверь поле {k}"
         );
-    }
-    // One switch used to cover messages too, so its choice is kept.
-    if v.get("ask_send").is_none() && v["pause"].is_boolean() {
-        v["ask_send"] = v["pause"].clone()
     }
     for (k, val) in d.as_object().unwrap() {
         if v.get(k).is_none() {
@@ -189,6 +191,8 @@ struct Prompt {
 }
 struct State {
     options: V,
+    /// Where the question that is open may be answered for good.
+    offer: V,
     mode: String,
     target: Option<pc::Target>,
     auto: bool,
@@ -415,7 +419,7 @@ impl Runtime {
                 "key": key,
                 "message": tr(message),
                 "title": tr(title),
-                "always": message.starts_with(policy::SEND),
+                "offer": self.lock().offer,
                 // The answer comes back in the original words.
                 "choices": choices,
                 "labels": choices.as_ref().map(|c| c.iter().map(|v| tr(v)).collect::<Vec<_>>()),
@@ -447,6 +451,13 @@ impl Runtime {
         } else {
             Err(Denied.into())
         }
+    }
+    /// Asks about a risky step. `offer` tells where it may be allowed for good.
+    fn permit(&self, msg: &str, offer: V) -> Result<String> {
+        self.lock().offer = offer;
+        let answer = self.ask(msg, None, false);
+        self.lock().offer = V::Null;
+        answer
     }
     /// A step confirmed during the sensitive pause is not asked about twice.
     fn approve_step(&self, a: &V, msg: &str) -> Result<()> {
@@ -903,11 +914,8 @@ impl Runtime {
             "remember" if internal => {
                 let (place, how) = (s(args, "where"), s(args, "how"));
                 let place = lessons::site(place).unwrap_or_else(|| place.to_owned());
-                let new = lessons::learn(&place, how)?;
-                if new {
-                    self.note(format!("Запомнил · {place} · {how}"))
-                }
-                Ok(json!({"remembered":new}))
+                let new = lessons::keep(self, vec![(place, how.to_owned())])?;
+                Ok(json!({"remembered":new > 0}))
             }
             "forget" if internal => {
                 lessons::forget(args["id"].as_u64().context("Такой записи в памяти нет")?)?;
@@ -1053,6 +1061,9 @@ impl Runtime {
                 self.lock().skin = false;
                 return Ok(skin::skin("file"));
             }
+            "trusted" => return Ok(trust::list()),
+            "trust" => return trust::add(s(a, "place"), s(a, "what")),
+            "distrust" => return trust::remove(a["id"].as_u64().context("id")?),
             "lessons" => return Ok(lessons::list()),
             "forget" => {
                 lessons::forget(a["id"].as_u64().context("Такой записи в памяти нет")?)?;
@@ -1193,6 +1204,7 @@ fn main() {
                 app: app.handle().clone(),
                 state: Mutex::new(State {
                     options,
+                    offer: V::Null,
                     mode: "computer".into(),
                     target: None,
                     auto: false,
