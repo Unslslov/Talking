@@ -58,6 +58,17 @@ const russian: Record<string, string> = {
   "Write it the way you say it, in English or Russian. Words of two or more syllables that do not come up in ordinary talk work best.":
     "Пиши так, как произносишь, на русском или английском. Лучше всего подходят слова из двух и более слогов, которых нет в обычной речи.",
   "Speech recognition": "Распознавание речи",
+  Look: "Оформление",
+  "New theme": "Новая тема",
+  "Install .zip": "Установить .zip",
+  "Open the folder": "Открыть папку",
+  "My theme": "Моя тема",
+  "Theme · {}": "Тема · {}",
+  "No file {}": "Нет файла {}",
+  "No value {}": "Нет значения {}",
+  "Press Save, then edit the files: every change is shown at once":
+    "Нажми «Сохранить» и правь файлы: каждое изменение видно сразу",
+  "The file must be up to 24 MB": "Файл должен быть до 24 МБ",
   "Automatic, whichever is faster": "Автоматически, что быстрее",
   Processor: "Процессор",
   "Video card": "Видеокарта",

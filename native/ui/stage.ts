@@ -1,4 +1,5 @@
 import { lens } from "./light";
+import { look, onLook } from "./theme";
 type Mood = "idle" | "listen" | "work" | "wait";
 const hero = document.querySelector<HTMLElement>(".hero")!;
 const sphere = document.getElementById("orb")!;
@@ -12,7 +13,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let mood: Mood = "idle",
   next = status.textContent!,
   active = next;
-let draw = lens(stage);
+let draw = lens(stage, look);
 const text = document.createElement("span");
 text.textContent = active;
 status.replaceChildren(text);
@@ -63,6 +64,7 @@ export function setWords(value: string) {
 export function setMood(value: Mood) {
   if (value !== mood) {
     mood = value;
+    document.documentElement.dataset.mood = value;
     schedule();
   }
 }
@@ -93,9 +95,10 @@ function measure() {
 function layoutText() {
   const style = getComputedStyle(status);
   const size = parseFloat(style.fontSize);
+  const spacing = (parseFloat(style.letterSpacing) || 0) / size;
   const font = (px: number) => {
     ink.font = style.fontWeight + " " + px + "px " + style.fontFamily;
-    ink.letterSpacing = -0.043 * px + "px";
+    ink.letterSpacing = spacing * px + "px";
   };
   font(size);
   const width = Math.min(1000, status.clientWidth * 0.96);
@@ -105,7 +108,7 @@ function layoutText() {
   );
   text.style.fontSize = px + "px";
   text.title = active;
-  if (calm.matches || !animating) return;
+  if (calm.matches || !animating || !look.vapor) return;
   // Sample the actual Onest glyphs. Every eddy ends at an opaque point in a letter.
   mask.width = Math.ceil(width + 4);
   mask.height = Math.ceil(px * 1.35);
@@ -138,13 +141,49 @@ function layoutText() {
 const glow = document.createElement("canvas");
 glow.width = glow.height = 48;
 const brush = glow.getContext("2d")!;
-const gradient = brush.createRadialGradient(24, 24, 0, 24, 24, 24);
-gradient.addColorStop(0, "#e4e6ff");
-gradient.addColorStop(0.21, "#a4aaff9c");
-gradient.addColorStop(0.53, "#927cff38");
-gradient.addColorStop(1, "#6859ff00");
-brush.fillStyle = gradient;
-brush.fillRect(0, 0, 48, 48);
+/** One droplet of the vapor that turns into letters. */
+function dye(colors: string[]) {
+  const gradient = brush.createRadialGradient(24, 24, 0, 24, 24, 24);
+  [0, 0.21, 0.53, 1].forEach((at, i) => gradient.addColorStop(at, colors[i]));
+  brush.clearRect(0, 0, 48, 48);
+  brush.fillStyle = gradient;
+  brush.fillRect(0, 0, 48, 48);
+}
+const DROPLET = ["#e4e6ff", "#a4aaff9c", "#927cff38", "#6859ff00"];
+dye(DROPLET);
+document.documentElement.dataset.mood = mood;
+onLook((wrong) => {
+  const [violet, , lilac, pearl] = look.colors.map((c) =>
+    c.map((v) => Math.round(v * 255)).join(" "),
+  );
+  const own = document.documentElement.dataset.theme !== "dark";
+  dye(
+    own
+      ? [
+          `rgb(${pearl})`,
+          `rgb(${lilac} / .61)`,
+          `rgb(${violet} / .22)`,
+          `rgb(${violet} / 0)`,
+        ]
+      : DROPLET,
+  );
+  // A picture is drawn by the page itself. A broken shader gives way to the usual one.
+  draw = look.picture
+    ? undefined
+    : (look.shader &&
+        lens(stage, look, look.shader, (e) =>
+          wrong.push(["orb.glsl: {}", e.split("\n")[0]]),
+        )) ||
+      lens(stage, look);
+  if (!draw) {
+    hero.classList.remove("shader");
+    const gl = stage.getContext("webgl2");
+    gl?.clearColor(0, 0, 0, 0);
+    gl?.clear(gl.COLOR_BUFFER_BIT);
+  }
+  dirty = true;
+  schedule();
+});
 function vapor(t: number) {
   ctx.globalCompositeOperation = "lighter";
   const source = my + radius * 0.82;
@@ -203,7 +242,7 @@ function frame(now: number) {
     ({ idle: 0.1, listen: 0.48, work: 1, wait: 0 }[mood] - energy) *
     (1 - Math.exp(-dt * 2.7));
   hearing += ((mood === "listen" ? 1 : 0) - hearing) * (1 - Math.exp(-dt * 3));
-  if (!reduced) phase += dt * (0.24 + 0.52 * energy);
+  if (!reduced) phase += dt * (0.24 + 0.52 * energy) * look.speed;
   if (reduced) {
     phase = 0.82;
     energy = { idle: 0.1, listen: 0.48, work: 1, wait: 0 }[mood];
@@ -253,7 +292,7 @@ function frame(now: number) {
             "%)"
           : "none";
     }
-    if (p > 0 && p < 1.1) {
+    if (p > 0 && p < 1.1 && look.vapor) {
       plume = Math.sin((Math.PI * p) / 1.1);
       vapor(p);
     }
@@ -292,7 +331,7 @@ stage.addEventListener("webglcontextlost", (e) => {
   hero.classList.remove("shader");
 });
 stage.addEventListener("webglcontextrestored", () => {
-  draw = lens(stage);
+  draw = look.picture ? undefined : lens(stage, look, look.shader);
   schedule();
 });
 const invalidate = () => {

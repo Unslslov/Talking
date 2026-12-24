@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-window="main">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -152,9 +152,16 @@
             <option value="ru">Русский</option>
           </select></label
         >
+        <label>Look<select name="theme" id="look"></select></label>
+        <div class="row themes">
+          <button type="button" id="newTheme">New theme</button
+          ><button type="button" id="addTheme">Install .zip</button
+          ><button type="button" id="openThemes">Open the folder</button>
+        </div>
+        <input id="themeFile" type="file" accept=".zip" hidden />
+        <small id="lookText" role="status"></small>
         <label>Wake word<input name="wake" maxlength="36" required /></label
         ><label>Stop phrase<input name="halt" maxlength="36" required /></label>
-        <input name="theme" type="hidden" />
         <input name="engine" type="hidden" />
         <input name="hex_model" type="hidden" />
         <input name="hex_language" type="hidden" />

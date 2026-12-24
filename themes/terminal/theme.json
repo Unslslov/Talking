@@ -1,0 +1,28 @@
+{
+  "name": "Terminal",
+  "author": "Talking",
+  "description": "Its own font, corners, icon and shader.",
+  "colors": {
+    "bg": "#030704",
+    "panel": "#07100a",
+    "fg": "#c9f7d3",
+    "accent": "#3dff7a",
+    "good": "#3dff7a",
+    "warn": "#ffd84d"
+  },
+  "style": {
+    "font": "Consolas, \"Cascadia Mono\", monospace",
+    "button-radius": 3,
+    "field-radius": 3,
+    "composer-radius": 4,
+    "card-radius": 4,
+    "panel-radius": 4,
+    "nav-radius": 5,
+    "dock-radius": 4,
+    "backdrop": "repeating-linear-gradient(0deg, #3dff7a08 0 1px, transparent 1px 4px)",
+    "caption": "linear-gradient(#c9f7d3, #c9f7d3)"
+  },
+  "orb": { "vapor": false },
+  "icons": { "mic": "mic.svg" },
+  "coins": [["#d8ffe2", "#3dbf66", "#0b3318"]]
+}

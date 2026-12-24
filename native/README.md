@@ -4,6 +4,8 @@ Run `Talking.cmd` in the project root. It builds the app on the first run. After
 
 The app starts in English, and [the language](../docs/guide.md#interface-language) can be changed in Settings. English messages of the Rust part are in `lang.txt`, and Russian labels of the interface are in `ui/lang.ts`. Add a translation there when you add a message.
 
+The look is set by values in `ui/tokens.css`. `ui/theme.ts` and `src/themes.rs` put [themes](../docs/themes.md) on top of it. Use a value instead of a colour when you add styles, so themes reach the new part too.
+
 ## Quick start
 
 - Ctrl + Enter runs a command. The first request creates a Harness session, unless Talking uses a direct connection. New session clears the context of the current dialogue in the app.

@@ -21,6 +21,7 @@ mod series;
 mod skin;
 mod sources;
 mod speech;
+mod themes;
 mod watch;
 use anyhow::{bail, ensure, Context, Result};
 use lang::tr;
@@ -64,6 +65,9 @@ fn validate(mut v: V) -> Result<V> {
             v[k] = val.clone()
         }
     }
+    if matches!(s(&v, "theme"), "auto" | "light") {
+        v["theme"] = d["theme"].clone()
+    }
     ensure!(
         MODELS.contains(&s(&v, "model")) || keys::custom(s(&v, "model")).is_some(),
         "Неизвестная модель"
@@ -72,10 +76,7 @@ fn validate(mut v: V) -> Result<V> {
         matches!(s(&v, "cursor"), "system" | "talking" | "file" | "off"),
         "Неизвестный вид курсора"
     );
-    ensure!(
-        matches!(s(&v, "theme"), "auto" | "light" | "dark"),
-        "Неизвестное оформление"
-    );
+    ensure!(themes::valid(s(&v, "theme")), "Неизвестное оформление");
     ensure!(lang::KNOWN.contains(&s(&v, "language")), "Неизвестный язык");
     ensure!(
         matches!(s(&v, "connection"), "auto" | "direct" | "harness"),
@@ -562,6 +563,11 @@ impl Runtime {
         d.usage = V::Null;
         d.chrome = id()
     }
+    /// Sends the current look to every window.
+    fn dress(&self) {
+        let id = s(&self.lock().options, "theme").to_owned();
+        let _ = self.app.emit("theme", themes::load(&id));
+    }
     fn apply(&self, values: V) -> Result<V> {
         let values = validate(values)?;
         let mut d = self.lock();
@@ -573,11 +579,15 @@ impl Runtime {
             Self::reset(&mut d)
         }
         lang::set(&values);
+        let dress = d.options["theme"] != values["theme"];
         d.options = values.clone();
         d.skin = false;
         d.ignore = Instant::now();
         drop(d);
         self.sync();
+        if dress {
+            self.dress()
+        }
         Ok(values)
     }
     fn cancel(&self) {
@@ -796,6 +806,17 @@ impl Runtime {
                 self.sync();
                 return Ok(json!({ "models": models }));
             }
+            "themes" => return Ok(themes::list()),
+            "theme" => return Ok(themes::load(s(a, "id"))),
+            "newTheme" => {
+                let id = themes::create(s(a, "name"))?;
+                themes::open(&id)?;
+                return Ok(json!({ "id": id }));
+            }
+            "installTheme" => {
+                return Ok(json!({"id": themes::install(s(a, "name"), s(a, "data"))?}))
+            }
+            "openThemes" => themes::open(s(a, "id"))?,
             "skin" => return Ok(skin::skin(s(a, "kind"))),
             "cursor" => {
                 skin::store(&skin::decode(s(a, "data"))?)?;
@@ -967,9 +988,15 @@ fn main() {
             })?;
             app.manage(Mutex::new(Some(ep)));
             // Pages call the backend as soon as they load, so the state comes first.
+            // The look is there before the first frame.
+            let rt = app.state::<Core>().inner().clone();
+            let look = themes::load(s(&rt.lock().options, "theme"));
             for config in app.config().app.windows.clone() {
-                tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                    .initialization_script(format!("window.__LOOK__={look}"))
+                    .build()?;
             }
+            themes::watch(rt);
             Ok(())
         })
         .on_window_event(|w, e| {

@@ -4,11 +4,16 @@ void main(){
   vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);
   gl_Position=vec4(p*2.-1.,0.,1.);
 }`;
-const fragment = `#version 300 es
+/** A shader of a theme gets the same beginning, so it needs only main(). */
+const head = `#version 300 es
 precision highp float;
 uniform vec2 size,center;
 uniform float radius,clock,opening,flow,listen,plume,headline;
+uniform vec3 violet,ice,lilac,pearl,core;
 out vec4 color;
+#line 1
+`;
+const fragment = `
 float sq(float v){return v*v;}
 float gauss(float v){return exp(-v*v);}
 mat2 rot(float a){float c=cos(a),s=sin(a); return mat2(c,s,-s,c);}
@@ -28,10 +33,6 @@ float fbm(vec2 p){
   }
   return n;
 }
-vec3 violet=vec3(.44,.25,1.);
-vec3 ice=vec3(.23,.72,1.);
-vec3 lilac=vec3(.85,.51,1.);
-vec3 pearl=vec3(.93,.90,1.);
 vec3 tint(float x){
  return mix(mix(violet,lilac,.45+.45*sin(x*2.5+clock*.4)),ice,.5+.47*sin(x+listen*.86));
 }
@@ -52,8 +53,8 @@ vec3 glass(vec2 p,float d){
  float u=q.y+.32*sin(3.1*x-t*.43)+.49*(f-.5)+.095*(g-.5);
  float v=q.y-.33*sin(x*2.75+t*.49+1.4)+.48*(g-.5);
  float h=.49+.46*sin(2.4*x+f*4.+t*.37);
- vec3 c=vec3(.027,.027,.104)+vec3(.085,.052,.23)*(.55+f*.7);
- c+=vec3(.12,.06,.36)*gauss((v+.12)*3.);
+ vec3 c=core+core*vec3(3.148148,1.925926,2.211538)*(.55+f*.7);
+ c+=core*vec3(4.444444,2.222222,3.461538)*gauss((v+.12)*3.);
  c+=tint(2.5+4.*v)*(.32+.20*flow)*gauss((u+.09)*3.1);
  c*=.64+.35*z;
  // Bands have a sharp leading edge and a longer translucent tail.
@@ -124,7 +125,14 @@ void main(){
  color=vec4(clamp(c,0.,1.),clamp(max(c.r,max(c.g,c.b))*1.5,0.,1.));
 }`;
 
-export function lens(canvas: HTMLCanvasElement) {
+let running: WebGLProgram | null = null;
+/** Compiles the orb. `fail` gets the reason why a shader does not work. */
+export function lens(
+  canvas: HTMLCanvasElement,
+  look: { colors: number[][]; core: number[] },
+  source = "",
+  fail: (why: string) => void = console.warn,
+) {
   const gl = canvas.getContext("webgl2", {
     alpha: true,
     antialias: false,
@@ -136,13 +144,16 @@ export function lens(canvas: HTMLCanvasElement) {
   const program = gl.createProgram()!;
   for (const [type, src] of [
     [gl.VERTEX_SHADER, vertex],
-    [gl.FRAGMENT_SHADER, fragment],
+    [
+      gl.FRAGMENT_SHADER,
+      source.includes("#version") ? source.trim() : head + (source || fragment),
+    ],
   ] as const) {
     const shader = gl.createShader(type)!;
     gl.shaderSource(shader, src);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      console.warn(gl.getShaderInfoLog(shader));
+      fail(gl.getShaderInfoLog(shader) || "shader");
       return;
     }
     gl.attachShader(program, shader);
@@ -150,9 +161,11 @@ export function lens(canvas: HTMLCanvasElement) {
   }
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.warn(gl.getProgramInfoLog(program));
+    fail(gl.getProgramInfoLog(program) || "shader");
     return;
   }
+  if (running && gl.isProgram(running)) gl.deleteProgram(running);
+  running = program;
   gl.useProgram(program);
   const loc = (name: string) => gl.getUniformLocation(program, name);
   const u = {
@@ -166,6 +179,10 @@ export function lens(canvas: HTMLCanvasElement) {
     plume: loc("plume"),
     headline: loc("headline"),
   };
+  ["violet", "ice", "lilac", "pearl"].forEach((name, i) =>
+    gl.uniform3fv(loc(name), look.colors[i]),
+  );
+  gl.uniform3fv(loc("core"), look.core);
   return (
     x: number,
     y: number,

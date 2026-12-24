@@ -1,0 +1,12 @@
+#status {
+  letter-spacing: 0;
+}
+html[data-window="main"] .composer textarea {
+  caret-shape: block;
+}
+html[data-mood="work"] .composer {
+  border-style: dashed;
+}
+.entry {
+  grid-template-columns: 66px minmax(0, 1fr);
+}

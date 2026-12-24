@@ -1,9 +1,10 @@
 import "@fontsource-variable/onest";
-import "./style.css";
+import "./app.css";
 // The language comes first: the stage reads the greeting from the page.
 import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
 import { setCaption, setMood, setWords } from "./stage";
+import { dressed, wear, type Theme, type Wrong } from "./theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coin, Wheel, type Face, type Model } from "./coins";
 import { invoke } from "@tauri-apps/api/core";
@@ -288,7 +289,6 @@ function render(next: State) {
   document.body.classList.toggle("busy", busy);
   text("dockText", paused ? tr("Listening to you") : tr("Working"));
   text("holdLabel", paused ? tr("Resume") : tr("Pause"));
-  document.documentElement.dataset.theme = String(settings.theme);
   btn("record").classList.toggle("live", !!mic);
   btn("record").disabled = busy && !mic;
   btn("record").ariaLabel = btn("record").title =
@@ -427,6 +427,91 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") btn("stop").click();
 });
 const form = $<HTMLFormElement>("#options");
+// ---- themes
+let worn: Theme = null,
+  tried: Theme = null;
+function problems(list: Wrong) {
+  const words = list
+    .slice(0, 4)
+    .map((v) => tr(...v))
+    .join(" · ");
+  if (dialog === "options") text("lookText", words);
+  else if (words) log(tr("Theme · {}", words), "error");
+}
+dressed((wrong, theme) => {
+  worn = theme;
+  problems(wrong);
+  if (state) void badge();
+});
+async function looks(id: string) {
+  type Item = { id: string; name: string; author: string | null };
+  const list = await call<Item[] | null>("themes");
+  select("look").replaceChildren(
+    new Option("Talking", "dark"),
+    ...(list ?? []).map(
+      (v) => new Option(v.name + (v.author ? " · " + v.author : ""), v.id),
+    ),
+  );
+  select("look").value = id;
+  if (!select("look").value) select("look").value = "dark";
+}
+/** Shows a theme before it is saved. Closing Settings brings the old one back. */
+async function tryOn(id: string) {
+  const theme = await call<Theme>("theme", { id });
+  if (dialog !== "options") return;
+  tried = theme;
+  problems(wear(theme));
+  void badge();
+}
+on("look", () => tryOn(select("look").value), "change");
+on("openThemes", () => call("openThemes", { id: select("look").value }));
+on("addTheme", () => field("themeFile").click());
+async function added(id: string) {
+  await looks(id);
+  await tryOn(id);
+}
+on(
+  "themeFile",
+  async () => {
+    const file = field("themeFile").files?.[0];
+    if (!file) return;
+    if (file.size > 24 << 20) throw Error(tr("The file must be up to 24 MB"));
+    const data = await encode(file, 24 << 20);
+    field("themeFile").value = "";
+    await added(
+      (await call<{ id: string }>("installTheme", { name: file.name, data }))
+        .id,
+    );
+  },
+  "change",
+);
+on("newTheme", async () => {
+  const { id } = await call<{ id: string }>("newTheme", {
+    name: tr("My theme"),
+  });
+  await added(id);
+  text(
+    "lookText",
+    tr("Press Save, then edit the files: every change is shown at once"),
+  );
+});
+panel.addEventListener("close", () => {
+  text("lookText", "");
+  if (document.documentElement.dataset.theme === (worn?.id ?? "dark")) return;
+  wear(worn);
+  void badge();
+});
+// A theme may hide everything, so there is always a way back.
+document.addEventListener(
+  "keydown",
+  (e) => {
+    if (!e.ctrlKey || !e.altKey || e.code !== "KeyT" || e.repeat) return;
+    e.preventDefault();
+    wear(null);
+    void call("save", { ...state.settings, theme: "dark" }).catch(fail);
+  },
+  true,
+);
 for (const [k, v] of Object.entries({
   background: "Own mouse: leave my mouse and focus alone",
   live: "Keep watching the working window",
@@ -446,7 +531,8 @@ for (const [k, v] of Object.entries({
   l.append(c);
   el("limits").append(l);
 }
-function settings() {
+async function settings() {
+  await looks(String(state.settings.theme));
   for (const [k, v] of Object.entries(state.settings)) {
     const node = form.elements.namedItem(k) as HTMLInputElement;
     if (typeof v === "boolean") node.checked = v;
@@ -729,8 +815,8 @@ async function setFace(data: string) {
     text("coinMessage", String(e));
   }
 }
-async function encode(file: File) {
-  if (file.size > 2_000_000) throw Error(tr("The file must be up to 2 MB"));
+async function encode(file: File, most = 2_000_000) {
+  if (file.size > most) throw Error(tr("The file must be up to 2 MB"));
   let data = "";
   for (const b of new Uint8Array(await file.arrayBuffer()))
     data += String.fromCharCode(b);
@@ -773,6 +859,7 @@ form.onsubmit = async (e) => {
         : node.value;
   try {
     await call("save", values);
+    if (values.theme !== (worn?.id ?? "dark")) worn = tried;
     panel.close();
     log(tr("Settings are saved"));
   } catch (e) {

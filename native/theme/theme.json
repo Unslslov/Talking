@@ -1,0 +1,18 @@
+{
+  "name": "My theme",
+  "author": "",
+  "description": "",
+  "colors": {
+    "bg": "#0d1117",
+    "fg": "#e6edf3",
+    "accent": "#58a6ff"
+  },
+  "style": {
+    "button-radius": 20,
+    "composer-radius": 25
+  },
+  "orb": {
+    "speed": 1,
+    "vapor": true
+  }
+}

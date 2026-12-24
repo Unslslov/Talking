@@ -1,6 +1,7 @@
 // A vertical loop of coins. The front one is the model being chosen.
 export type Model = { id: string; name: string; service?: string };
 export type Face = { src: string; own: boolean } | null;
+import { look } from "./theme";
 const METALS = [
   ["#ff8f7a", "#d23a2b", "#6d150f"],
   ["#d7a6ff", "#8a3ff0", "#3a1386"],
@@ -23,8 +24,9 @@ const letters = (name: string) =>
   (name.match(/[A-ZА-Я]/g) || [name[0] || "?"]).slice(0, 2).join("");
 export function coin(model: Model, face: Face) {
   const el = document.createElement("div"),
+    metals = look.coins?.length ? look.coins : METALS,
     [light, mid, dark] =
-      METALS[hash(model.id.replace(/^\w+:(.*\/)?/, "")) % METALS.length];
+      metals[hash(model.id.replace(/^\w+:(.*\/)?/, "")) % metals.length];
   el.className = "coin";
   el.style.setProperty("--light", light);
   el.style.setProperty("--mid", mid);

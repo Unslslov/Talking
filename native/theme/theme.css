@@ -1,0 +1,27 @@
+/* Any CSS goes here. It is applied last, so it wins over the standard look.
+   All values, windows and states: docs/themes.md in the repository.
+
+   html[data-window="main"]     the main window
+   html[data-window="overlay"]  answers and questions over the desktop
+   html[data-window="hints"]    drawings and the pointer over the screen
+   html[data-mood="idle|listen|work|wait"]  what the agent is doing
+
+   Files from this folder are used by name: url("img/back.webp").
+   Save a file, and Talking shows the change at once.
+   If something goes wrong, Ctrl + Alt + T brings the standard look back. */
+
+/*
+@font-face {
+  font-family: "Mine";
+  src: url("mine.woff2");
+}
+:root {
+  --font: "Mine", sans-serif;
+}
+html[data-window="main"] body {
+  background: url("img/back.webp") center / cover;
+}
+html[data-mood="work"] .composer {
+  border-color: var(--warn);
+}
+*/

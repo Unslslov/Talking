@@ -76,6 +76,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 - **Your focus stays put.** If a program jumps forward while Talking acts, the focus returns to your window.
 - **Changes on the go.** Correct a running task by voice or text. The model's reply is interrupted at once.
 - **Call it any time.** Say the wake word to pause the agent and give it new instructions.
+- **Your own look.** Themes change every part of the app, down to the orb and the drawings on the screen. [Make one](docs/themes.md) from a few text files, without building the app.
 
 **Speed**
 
@@ -128,6 +129,7 @@ The full list with versions and licenses is in [Dependencies](docs/dependencies.
 | [Dependencies](docs/dependencies.md) | What to install for the app and for every optional feature, versions and licenses |
 | [Chrome](docs/chrome.md) | Connecting the extension, tab groups, what the agent can see |
 | [Models](docs/models.md) | Direct connection and Harness, choosing a model, sessions and context |
+| [Themes](docs/themes.md) | Changing the look and making your own theme |
 | [Talking MCP](docs/mcp.md) | Controlling Talking from other AI clients |
 | [Phone microphone](docs/microphone.md) | Wi-Fi and ADB setup, building the Android app |
 | [Ubuntu desktop](docs/ubuntu.md) | Working in the virtual machine and how it is put together |

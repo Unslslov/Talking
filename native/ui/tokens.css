@@ -1,0 +1,111 @@
+/* Everything a theme can change with one value. docs/themes.md describes these
+   names, and a theme sets them under "colors" and "style". */
+:root {
+  /* The base: a theme may set only these, and the rest follows. */
+  --bg: #07070d;
+  --panel: #12121bf2;
+  --soft: #ffffff12;
+  --soft-2: #ffffff20;
+  --line: #ffffff1f;
+  --fg: #f4f4fb;
+  --muted: #a3a5bd;
+  --ink: #f4f4fb;
+  --ink-text: #0b0b12;
+  --accent: #a99bff;
+  --good: #6fe0ae;
+  --bad: #ff8f86;
+  --warn: #ffbd7a;
+  --scheme: dark;
+  --font: "Onest Variable", "Segoe UI", sans-serif;
+  --mono: Consolas, monospace;
+  /* Parts of the main window. */
+  --window: #090a12;
+  --backdrop:
+    radial-gradient(ellipse 66% 76% at 50% 34%, #24204670, transparent 71%),
+    radial-gradient(ellipse 58% 64% at 10% 12%, #171e3c44, transparent 76%),
+    radial-gradient(ellipse 50% 55% at 100% 80%, #1719323d, transparent 90%);
+  --top: linear-gradient(180deg, #0b0c16a8, transparent);
+  --top-fg: #c3c4d7;
+  --top-icon: #b6adf9;
+  --nav-line: #ffffff12;
+  --nav: #ffffff04;
+  --tab-fg: #f3f1ff;
+  --tab: linear-gradient(115deg, #9386ff31, #a499ff1a);
+  --tab-shadow: inset 0 0 0 1px #c5befb1a, inset 0 1px 0 #ffffff0f;
+  --tab-icon: #c3bcff;
+  --frame: #999bb4;
+  --close: #ce4257;
+  --close-fg: white;
+  --option: #191926;
+  --ink-hover: #fff;
+  --switch-off: #ffffff2e;
+  --knob: #fff;
+  --switch: #7a63ff;
+  --switch-warn: #e0701c;
+  --orb: radial-gradient(
+    ellipse 95% 82% at 36% 24%,
+    #13112b 10%,
+    #453d8d 40%,
+    #8176f3 60%,
+    #9ee3ff 72%,
+    #322675 85%,
+    #101324
+  );
+  --orb-shadow: inset 0 0 18px #ded8ff99, 0 0 80px #775aff52;
+  --caption: linear-gradient(108deg, #e1daff, #fafaff 50%, #d1e4ff);
+  --subtitle: #a4a4be;
+  --composer-line: #d4cbff33;
+  --composer: linear-gradient(130deg, #1b1b2bfa, #12131ffc 74%);
+  --composer-shadow: 0 16px 54px #05050c66, inset 0 1px #ffffff08;
+  --composer-focus: #ac9bffc9;
+  --composer-focus-shadow:
+    0 0 0 3px #a897ff14, 0 0 48px #7264ff1c, 0 16px 46px #05050c55;
+  --caret: #c8baff;
+  --record-fg: #e1dcff;
+  --record: #b9acff15;
+  --record-hover: #b9acff30;
+  --record-live: #aa9bff;
+  --record-live-fg: #18122c;
+  --send: linear-gradient(110deg, #f8f6ff, #dedaff);
+  --send-fg: #19182a;
+  --send-hover: white;
+  --chips: #cfd0e2;
+  --card: #101019d9;
+  --hint: #84869e;
+  --drawer: #0f0f18;
+  --drawer-shadow: 0 24px 80px #000a;
+  --scrollbar: #ffffff33;
+  --dock: #1a1a26;
+  --dock-fg: #fff;
+  --dock-line: #ffffff2b;
+  --dock-shadow: 0 10px 30px #0000003d;
+  --dock-hover: #383838;
+  --dock-muted: #cfcfcb;
+  --pulse: #9b8fff;
+  --pulse-paused: #ffb27a;
+  --dialog: #12121b;
+  --dialog-shadow: 0 24px 70px #0000003d;
+  --shade: #05050bb8;
+  /* Sizes of text in a question, on its buttons, and in answers over the desktop. */
+  --choice-size: 14px;
+  --question-size: 15px;
+  --answer-size: 16px;
+  /* Corners. */
+  --button-radius: 20px;
+  --field-radius: 12px;
+  --composer-radius: 25px;
+  --card-radius: 16px;
+  --panel-radius: 24px;
+  --nav-radius: 22px;
+  --dock-radius: 30px;
+  /* Drawing over the screen and the virtual pointer. */
+  --mark-violet: #7a68ff;
+  --mark-red: #ff4d4d;
+  --mark-green: #2fcf7a;
+  --mark-yellow: #ffc933;
+  --mark-label: #1a1a1a;
+  --mark-fg: #fff;
+  --pointer: #5a48f5;
+  --pointer-label: #1a1a1a;
+  --pointer-label-fg: #fff;
+}

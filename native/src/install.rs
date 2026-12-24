@@ -336,7 +336,7 @@ fn load(url: &str, size: u64, part: &Path, stop: &AtomicBool, show: &dyn Fn(u64)
     }
 }
 /// Writes next to the target first, so a broken file never looks finished.
-fn place(from: &mut impl Read, dir: &Path, path: &str) -> Result<()> {
+fn place(from: &mut (impl Read + ?Sized), dir: &Path, path: &str) -> Result<()> {
     let to = dir.join(plain(path));
     let new = to.with_extension("new");
     let mut out = File::create(&new).context("Нет доступа к папке модели")?;
@@ -367,7 +367,17 @@ fn untar(path: &Path, files: &[(&str, u64)], dir: &Path) -> Result<()> {
     }
 }
 fn unzip(path: &Path, files: &[(&str, u64)], dir: &Path) -> Result<()> {
-    let zip = fs::read(path)?;
+    each(
+        &fs::read(path)?,
+        &mut |name, body| match files.iter().find(|(f, _)| *f == name) {
+            Some((f, _)) => place(body, dir, f),
+            None => Ok(()),
+        },
+    )
+}
+type Taker<'a> = dyn FnMut(&str, &mut dyn Read) -> Result<()> + 'a;
+/// Gives every file of a zip archive to `take`.
+pub fn each(zip: &[u8], take: &mut Taker) -> Result<()> {
     let broken = "Архив повреждён";
     let number = |at: usize, len: usize| -> Result<usize> {
         let b = zip.get(at..at + len).context(broken)?;
@@ -386,12 +396,13 @@ fn unzip(path: &Path, files: &[(&str, u64)], dir: &Path) -> Result<()> {
         );
         let head = number(at + 42, 4)?;
         let title = zip.get(at + 46..at + 46 + name).context(broken)?;
-        if let Some((f, _)) = files.iter().find(|(f, _)| f.as_bytes() == title) {
+        let title = String::from_utf8_lossy(title);
+        if !title.ends_with('/') {
             let from = head + 30 + number(head + 26, 2)? + number(head + 28, 2)?;
             let mut data = zip.get(from..from + packed).context(broken)?;
             match method {
-                0 => place(&mut data, dir, f)?,
-                8 => place(&mut flate2::read::DeflateDecoder::new(data), dir, f)?,
+                0 => take(&title, &mut data)?,
+                8 => take(&title, &mut flate2::read::DeflateDecoder::new(data))?,
                 _ => bail!(broken),
             }
         }

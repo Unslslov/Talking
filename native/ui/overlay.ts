@@ -1,6 +1,7 @@
 import "@fontsource-variable/onest";
-import "./style.css";
+import "./app.css";
 import "./overlay.css";
+import { dressed } from "./theme";
 import { rich } from "./rich";
 import { setLanguage, tr } from "./lang";
 import { listen } from "@tauri-apps/api/event";
@@ -42,6 +43,7 @@ async function close(yes = false) {
     args: { text: yes ? "yes" : "", key },
   });
 }
+dressed(() => {});
 $(".close").onclick = () => close();
 $("#no").onclick = () => close();
 $("#yes").onclick = () => close(true);

@@ -1,0 +1,6 @@
+/* The order decides who wins. A theme beats the standard look whatever its
+   selectors are, and what is important in "guard" beats a theme. */
+@layer guard, base, theme;
+@import "./guard.css" layer(guard);
+@import "./tokens.css" layer(base);
+@import "./style.css" layer(base);

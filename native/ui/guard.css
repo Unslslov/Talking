@@ -1,0 +1,67 @@
+/* What a theme cannot change. The user must always see what is asked and what
+   the buttons really say. */
+[hidden] {
+  display: none !important;
+}
+html[data-window="hints"],
+html[data-window="hints"] body {
+  background: transparent !important;
+}
+#question,
+#question :is(h2, pre, #choices, .row, button),
+article,
+article :is(h3, #body, .row, button) {
+  visibility: visible !important;
+  opacity: 1 !important;
+  filter: none !important;
+  clip-path: none !important;
+  mask: none !important;
+  transform: none !important;
+  translate: none !important;
+  scale: none !important;
+  rotate: none !important;
+  order: 0 !important;
+  text-indent: 0 !important;
+}
+/* While a question is open, nothing can take it off the screen. */
+html,
+html[data-window="overlay"] body,
+#question[open],
+#question[open] :is(h2, pre, button):not([hidden]),
+article :is(h3, #body, button):not([hidden]) {
+  display: block !important;
+}
+body:has(#question[open]) {
+  display: grid !important;
+}
+article,
+#question[open] :is(.row, #choices):not([hidden]),
+article .row:not([hidden]) {
+  display: flex !important;
+}
+#question[open] {
+  position: fixed !important;
+  inset: 0 !important;
+  margin: auto !important;
+}
+#question::before,
+#question::after,
+#question *::before,
+#question *::after,
+article::before,
+article::after,
+article *::before,
+article *::after {
+  content: none !important;
+}
+/* The size may be changed, but the words stay readable. */
+#question pre {
+  font-size: max(12px, var(--question-size)) !important;
+}
+article #body {
+  font-size: max(12px, var(--answer-size)) !important;
+}
+#question button,
+article .row button {
+  font-size: max(12px, var(--choice-size)) !important;
+}

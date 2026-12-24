@@ -101,6 +101,8 @@ To just talk, pick any environment and ask "What is two plus two?". The answer i
 
 For keyboard shortcuts and programs that ignore background input, turn Own mouse off. Talking then brings the window forward and uses your shared mouse. It asks for permission once per task, even in No confirmations mode. If you refuse or do not answer within 90 seconds, it continues with its own mouse. Websites open in your own Chrome, and a task with several parts can move between Windows and Chrome. Window mode keeps the work inside a single window.
 
+**Look** changes the theme of the whole app. There are three more besides the standard look, and [you can make your own](themes.md). Ctrl + Alt + T in the main window brings the standard look back.
+
 Restrictions work independently, even in No confirmations mode. For example, with deletion forbidden you can still open RSCode and create an empty tab. Talking checks the type of action, the available element labels, keyboard shortcuts and the model's assessment of the consequences. If the consequences are not stated, it asks the model to clarify before acting. Less obvious actions may be misjudged. Restrictions do not replace Windows access rights. Keep confirmations on when working with important data.
 
 ## No confirmations

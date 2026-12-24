@@ -1,0 +1,19 @@
+{
+  "name": "Daylight",
+  "author": "Talking",
+  "description": "A light look.",
+  "colors": {
+    "bg": "#f6f5fb",
+    "panel": "#ffffff",
+    "fg": "#1b1a2b",
+    "muted": "#5e5d75",
+    "accent": "#5a48e0",
+    "good": "#177a4c",
+    "bad": "#b3261e",
+    "warn": "#9a5200"
+  },
+  "style": {
+    "scheme": "light",
+    "caption": "linear-gradient(108deg, #3b2fa8, #1b1a2b 50%, #2b4a9e)"
+  }
+}

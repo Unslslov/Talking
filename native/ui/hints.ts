@@ -1,5 +1,6 @@
 import "@fontsource-variable/onest";
 import "./hints.css";
+import { dressed } from "./theme";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 type Mark = {
@@ -163,7 +164,7 @@ function wear(skin: Skin) {
   clearInterval(frames);
   if (!skin) {
     face.innerHTML =
-      '<svg width="30" height="34" viewBox="0 0 30 34"><path d="M2 2v25l7-6 4 10 5-2-4-10h9z" fill="#5a48f5" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
+      '<svg width="30" height="34" viewBox="0 0 30 34"><path d="M2 2v25l7-6 4 10 5-2-4-10h9z" style="fill:var(--pointer)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
     return;
   }
   const img = new Image();
@@ -194,6 +195,7 @@ function rest() {
     void invoke("command", { op: "clearMarks", args: {} });
 }
 wear(null);
+dressed(() => {});
 void listen<Skin>("skin", ({ payload }) => wear(payload));
 void listen<{ x: number; y: number; op: string } | null>(
   "pointer",

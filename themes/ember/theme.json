@@ -1,0 +1,15 @@
+{
+  "name": "Ember",
+  "author": "Talking",
+  "description": "Only a few colours: everything else follows from them.",
+  "colors": {
+    "bg": "#120b09",
+    "fg": "#fbeee6",
+    "accent": "#ff8a4c"
+  },
+  "coins": [
+    ["#ffe3c7", "#e08a4a", "#4a2410"],
+    ["#ffd9d0", "#c9584a", "#451511"],
+    ["#fff0c9", "#d3a13b", "#46300c"]
+  ]
+}
