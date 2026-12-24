@@ -785,6 +785,11 @@ impl Computer {
             said: None,
         })
     }
+    /// The program whose window is being worked with.
+    pub fn place(&self) -> Option<String> {
+        let exe = process_name(self.current.as_ref()?.pid).ok()?;
+        Some(exe.rsplit(['\\', '/']).next()?.to_lowercase())
+    }
     /// Takes settings that have changed during the task.
     pub fn tune(&mut self, old: &V, new: &V) {
         if old["background"] != new["background"] {

@@ -294,6 +294,8 @@ Windows не открыла этот архив. Распакуй его и ук
 Кнопка перекрыта другим элементом. Сначала закрой то, что поверх неё. => The button is covered by another element. Close what is over it first.
 Обычное нажатие не подействовало, нажато по-настоящему.{} => The usual press did nothing, so it was a real one.{}
 Укажи, что искать => Say what to look for
+Запомнил · {} · {} => Remembered · {} · {}
+Такой записи в памяти нет => There is no such record in the memory
 Своего курсора ещё нет => There is no cursor of your own yet
 Установлен набор курсоров «{}», видов: {} => The set of cursors “{}” is on, pictures: {}
 Скажи ответ, я слушаю => Say your answer, I’m listening

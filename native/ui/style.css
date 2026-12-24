@@ -959,6 +959,30 @@ dialog:has(#viewer:not([hidden])) {
   font-size: 12px;
   text-align: center;
 }
+#lessons summary {
+  cursor: pointer;
+  padding: 10px 0;
+}
+#lessons ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+#lessons li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+#lessons li span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#lessons li small {
+  display: block;
+  margin: 0 0 2px;
+}
 /* A set of cursors shows all its pictures and takes a line of its own. */
 #options .row:has(> #cursorView.set) {
   flex-wrap: wrap;

@@ -43,6 +43,10 @@ const russian: Record<string, string> = {
   Stop: "Стоп",
   "Wake word": "Слово обращения",
   "Stop word": "Стоп-слово",
+  "What Talking has learned": "Чему научился Talking",
+  "Where things are on sites and in programs. Talking adds this itself and starts with it next time.":
+    "Где что находится на сайтах и в программах. Talking добавляет это сам и в следующий раз начинает с этого.",
+  Forget: "Забыть",
   "As soon as Talking hears or gets this word, it stops, whatever else is in the phrase.":
     "Talking остановится сразу, как услышит или получит это слово, что бы ещё ни было во фразе.",
   "Model connection": "Связь с моделью",

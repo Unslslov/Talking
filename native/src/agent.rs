@@ -690,6 +690,15 @@ fn control(rt: &Core, task: &str) -> Result<After> {
         let list = tools.as_array_mut().unwrap();
         list.push(json!({"name":name,"inputSchema":text}))
     }
+    // The memory of what works on sites and in programs.
+    for (name, keys) in [
+        ("list_lessons", ""),
+        ("remember", "where how"),
+        ("forget", "id"),
+    ] {
+        let list = tools.as_array_mut().unwrap();
+        list.push(json!({"name":name,"arguments":keys}))
+    }
     let mut result = rt.agent_status();
     let mut last = (V::Null, 0);
     let mut failed = 0;
@@ -931,6 +940,8 @@ fn work(
     first: Option<V>,
 ) -> Result<String> {
     let mut options = rt.lock().options.clone();
+    // Where the task has been and what it was reminded of there.
+    let (mut places, mut shown) = (vec![], vec![]);
     let mut pc: Option<pc::Computer> = None;
     let mut desktop = None;
     let mut history = VecDeque::new();
@@ -1035,6 +1046,21 @@ fn work(
         let mut state = state;
         if let Some((key, value)) = carry.take() {
             state[key] = value
+        }
+        let place = match mode.as_str() {
+            "chrome" => lessons::site(s(&state, "url")),
+            "ubuntu" => None,
+            _ => pc.as_ref().and_then(|p| p.place()),
+        };
+        if let Some(place) = place {
+            let known = lessons::about(&place, task);
+            shown.extend(known.iter().filter_map(|v| v[0].as_u64()));
+            if !known.is_empty() {
+                state["lessons"] = json!(known)
+            }
+            state["place"] = json!(place);
+            places.retain(|p| *p != place);
+            places.push(place)
         }
         let acted = began.elapsed() + spent;
         if state["error"].is_string() {
@@ -1223,6 +1249,7 @@ fn work(
                 acts = vec![json!({"action":"inspect"})];
                 continue;
             }
+            lessons::take(rt, &acts[0], &places, &shown);
             rt.note(format!("Задача завершена · шагов {step}"));
             return Ok(s(&acts[0], "text").into());
         }

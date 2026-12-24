@@ -12,6 +12,7 @@ mod install;
 mod keeper;
 mod keys;
 mod lang;
+mod lessons;
 mod models;
 mod overlay;
 mod pack;
@@ -898,6 +899,20 @@ impl Runtime {
             // Only for the agent inside: another program looks at files by itself.
             "files" if internal => files::look(self, s(args, "text")),
             "reveal" if internal => files::reveal(self, s(args, "text")),
+            "list_lessons" if internal => Ok(json!({"lessons":lessons::list()})),
+            "remember" if internal => {
+                let (place, how) = (s(args, "where"), s(args, "how"));
+                let place = lessons::site(place).unwrap_or_else(|| place.to_owned());
+                let new = lessons::learn(&place, how)?;
+                if new {
+                    self.note(format!("Запомнил · {place} · {how}"))
+                }
+                Ok(json!({"remembered":new}))
+            }
+            "forget" if internal => {
+                lessons::forget(args["id"].as_u64().context("Такой записи в памяти нет")?)?;
+                Ok(json!({"forgotten":true}))
+            }
             "list_themes" | "read_theme" | "wear_theme" | "save_theme" => {
                 themes::tool(self, name, args, internal)
             }
@@ -1037,6 +1052,11 @@ impl Runtime {
                 skin::store(&skin::Found::One(skin::decode(s(a, "data"))?))?;
                 self.lock().skin = false;
                 return Ok(skin::skin("file"));
+            }
+            "lessons" => return Ok(lessons::list()),
+            "forget" => {
+                lessons::forget(a["id"].as_u64().context("Такой записи в памяти нет")?)?;
+                return Ok(lessons::list());
             }
             "cursorSet" => {
                 pack::choose(s(a, "name"))?;

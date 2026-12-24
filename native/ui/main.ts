@@ -613,6 +613,28 @@ async function settings() {
   slide();
   open("options", tr("Settings"));
   void preview();
+  drawLessons(await call<Lesson[]>("lessons"));
+}
+type Lesson = { id: number; place: string; how: string };
+function drawLessons(all: Lesson[]) {
+  const box = el("lessons");
+  box.hidden = !all.length;
+  box.querySelector("ul")!.replaceChildren(
+    ...all.map((v) => {
+      const row = document.createElement("li"),
+        text = document.createElement("span"),
+        place = document.createElement("small"),
+        drop = document.createElement("button");
+      place.textContent = v.place;
+      text.append(place, v.how);
+      drop.type = "button";
+      drop.textContent = tr("Forget");
+      drop.onclick = async () =>
+        drawLessons(await call<Lesson[]>("forget", { id: v.id }));
+      row.append(text, drop);
+      return row;
+    }),
+  );
 }
 type Look = { src: string[]; ms?: number[]; w: number };
 type Skin =
