@@ -189,8 +189,12 @@ const russian: Record<string, string> = {
   "Own mouse: leave my mouse and focus alone":
     "Своя мышь: не трогать мою мышь и фокус",
   "Keep watching the working window": "Постоянно смотреть на рабочее окно",
-  "Pause before paying, sending and deleting":
-    "Пауза перед оплатой, отправкой и удалением",
+  "Ask before paying, deleting and changing access":
+    "Спрашивать перед оплатой, удалением и сменой доступа",
+  "Ask before sending messages": "Спрашивать перед отправкой сообщений",
+  "Always allow": "Всегда разрешать",
+  "Messages will be sent without this question. You can bring it back in Settings":
+    "Сообщения будут отправляться без этого вопроса. Вернуть его можно в настройках",
   "Forbid deleting files": "Запретить удаление файлов",
   "Forbid editing files": "Запретить изменение файлов",
   "Forbid sending messages": "Запретить отправку сообщений",

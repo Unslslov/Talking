@@ -73,7 +73,7 @@ The orb above the input field shows the assistant's state, with the current stat
   - The drawing stays after the task. Say or type "clear the drawing" or «убери» to remove it, which works without the model. A new drawing or a new task also removes it.
   - It disappears by itself when the window moves, is minimized or closed, or another window covers it.
   - It also works over a page open in your Chrome: "Show me where the search is on this site". Talking opens that window for viewing only and cannot click or type in it. The drawing disappears when you scroll or switch tabs. A video or a small animation on the page does not remove it. If screenshots are forbidden in Settings, scrolling is not noticed, but switching tabs is.
-- **Protection.** Talking asks before paying, sending, deleting, installing or changing access, even in No confirmations mode. It first checks the element's label, the keys, any card number in the text and the model's own assessment. Then it looks at the place: a "Continue" button is harmless in a player, but needs your consent on a payment page or in a delete dialog. These are rules, not a separate supervising model, so mistakes are possible. You can turn this pause off in Settings.
+- **Protection.** Talking asks before paying, sending, deleting, installing or changing access, even in No confirmations mode. It first checks the element's label, the keys, any card number in the text and the model's own assessment. Then it looks at the place: a "Continue" button is harmless in a player, but needs your consent on a payment page or in a delete dialog. These are rules, not a separate supervising model, so mistakes are possible. Settings have two switches: one for messages and one for everything else. The question about a message also has an **Always allow** button. After it messages, comments and forms are sent without asking, while payments, deletions and access are still confirmed.
 - **Finishing and asking.** Talking ends a task by itself when the work is done. After a failure it first retries or looks for another way. If six attempts in a row fail, an account sign-in is needed or information is missing, a "Your help is needed" window opens. Pick an option, type an answer or say "DeepSeek, …", and the task goes on. If a limit has run out, you can switch to another model right there. The task's questions and confirmations wait as long as you need: silence is not a refusal. The exception is the request to use your mouse, described in [Settings](#settings-and-background-work). Without asking, a task ends only when you stop it or refuse a confirmation.
 - **Stopping.** Press Esc twice in any window while a task is running. If you move the mouse during a series of direct input, Talking stops by itself.
 
@@ -107,7 +107,7 @@ Restrictions work independently, even in No confirmations mode. For example, wit
 
 ## No confirmations
 
-This separate switch removes Talking's approval requests for new tasks in every mode, including manual ones. The pause before sending and deleting remains unless you turn it off in Settings. The following are allowed automatically:
+This separate switch removes Talking's approval requests for new tasks in every mode, including manual ones. Questions before sending, paying and deleting remain unless you turn them off in Settings. The following are allowed automatically:
 
 - actions in Windows, starting apps and direct input
 - sending window titles, text and screenshots to the model

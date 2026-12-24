@@ -515,7 +515,8 @@ document.addEventListener(
 for (const [k, v] of Object.entries({
   background: "Own mouse: leave my mouse and focus alone",
   live: "Keep watching the working window",
-  pause: "Pause before paying, sending and deleting",
+  pause: "Ask before paying, deleting and changing access",
+  ask_send: "Ask before sending messages",
   no_delete: "Forbid deleting files",
   no_edit: "Forbid editing files",
   no_send: "Forbid sending messages",
@@ -1154,6 +1155,7 @@ on("allow", () => {
   field("answer").focus();
 });
 on("deny", () => reply(""));
+on("always", () => reply("always"));
 question.oncancel = (e) => {
   e.preventDefault();
   btn("deny").click();
@@ -1178,6 +1180,7 @@ type EventData = {
     choices: string[] | null;
     labels: string[] | null;
     title: string;
+    always: boolean;
   };
   dismiss: string;
 };
@@ -1265,6 +1268,7 @@ async function init() {
         $("#question pre").textContent = data.message;
         field("answer").hidden = !data.choices;
         field("answer").value = "";
+        btn("always").hidden = !data.always;
         text("allow", data.choices ? tr("Answer") : tr("Allow"));
         el("choices").replaceChildren(
           ...(data.choices || []).map((v, i) => {

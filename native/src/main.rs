@@ -48,7 +48,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_send":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -59,6 +59,10 @@ fn validate(mut v: V) -> Result<V> {
             ),
             "Проверь поле {k}"
         );
+    }
+    // One switch used to cover messages too, so its choice is kept.
+    if v.get("ask_send").is_none() && v["pause"].is_boolean() {
+        v["ask_send"] = v["pause"].clone()
     }
     for (k, val) in d.as_object().unwrap() {
         if v.get(k).is_none() {
@@ -331,6 +335,7 @@ impl Runtime {
                 "key": key,
                 "message": tr(message),
                 "title": tr(title),
+                "always": message.starts_with(policy::SEND),
                 // The answer comes back in the original words.
                 "choices": choices,
                 "labels": choices.as_ref().map(|c| c.iter().map(|v| tr(v)).collect::<Vec<_>>()),

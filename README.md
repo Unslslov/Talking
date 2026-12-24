@@ -87,7 +87,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 
 **Safety**
 
-- **A pause before risky steps.** Talking asks before paying, sending, deleting, installing or changing access. You can turn this pause off.
+- **A pause before risky steps.** Talking asks before paying, sending, deleting, installing or changing access. The question about messages can be turned off on its own, right where it appears.
 - **Restrictions.** Forbid deleting, editing, sending, starting programs or taking screenshots.
 - **Silence is not consent.** The agent's confirmations wait for your answer.
 - **Quick stop.** Press **Esc** twice, or **Ctrl + Alt + F12** to also turn off the microphone and bring confirmations back.

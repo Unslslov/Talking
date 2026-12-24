@@ -13,12 +13,14 @@ fn banned<'a>(options: &V, mode: &str) -> Vec<&'a str> {
         .filter(|k| options[format!("no_{k}")] == true && (mode != "chrome" || *k == "send"))
         .collect()
 }
+/// Starts the question about sending. Only this one can be turned off in place.
+pub const SEND: &str = "Отправка сообщения";
 pub fn rules(p: &V, mode: &str) -> String {
     let mut out = String::new();
     if p["background"] == true && matches!(mode, "computer" | "window") {
         out.push_str(" Работай в фоне: у тебя своя виртуальная мышь и ввод, они не трогают мышь и фокус пользователя. focus и сочетания клавиш недоступны. ")
     }
-    if p["pause"] == true && mode != "ubuntu" {
+    if (p["pause"] == true || p["ask_send"] == true) && mode != "ubuntu" {
         out.push_str(r#" Если шаг отправляет сообщение или публикует, добавь в него "effects":["send"], удаляет данные "effects":["delete"], оплачивает, заказывает или подписывает "effects":["pay"], меняет доступ, безопасность, вход в аккаунт или устанавливает программу "effects":["access"]. Talking сам спросит пользователя. "#)
     }
     let blocked = banned(p, mode);
@@ -191,17 +193,19 @@ fn detect(mode: &str, a: &V, state: &V) -> Vec<&'static str> {
 }
 /// Steps that wait for the user even when confirmations are off.
 pub fn pause(p: &V, mode: &str, a: &V, state: &V) -> Option<&'static str> {
-    if p["pause"] != true || mode == "ubuntu" {
+    let (risky, send) = (p["pause"] == true, p["ask_send"] == true);
+    if !risky && !send || mode == "ubuntu" {
         return None;
     }
     let effects = detect(mode, a, state);
-    if effects.contains(&"pay") {
+    let risk = |k: &str| risky && effects.contains(&k);
+    if risk("pay") {
         Some("Оплата или заказ")
-    } else if effects.contains(&"access") {
+    } else if risk("access") {
         Some("Доступ или установка")
-    } else if effects.contains(&"send") {
-        Some("Отправка сообщения")
-    } else if effects.contains(&"delete") {
+    } else if send && effects.contains(&"send") {
+        Some(SEND)
+    } else if risk("delete") {
         Some("Удаление")
     } else {
         None
@@ -261,6 +265,35 @@ mod tests {
         ] {
             assert_eq!(pause(&p, "computer", &a, &state), expected);
             assert_eq!(pause(&json!({"pause":false}), "computer", &a, &state), None);
+        }
+    }
+    #[test]
+    fn messages_without_questions() {
+        let state =
+            json!({"title":"Telegram","controls":[[5,"Button","Отправить"],[6,"Button","Купить"]]});
+        let mut p = defaults();
+        p["ask_send"] = json!(false);
+        let ask = |p: &V, a: V| pause(p, "computer", &a, &state);
+        assert_eq!(ask(&p, json!({"action":"click","id":5})), None);
+        // The rest is still asked about, even in the same step.
+        assert_eq!(
+            ask(&p, json!({"action":"click","id":6,"effects":["send"]})),
+            Some("Оплата или заказ")
+        );
+        assert_eq!(
+            ask(&p, json!({"action":"click","id":5,"effects":["delete"]})),
+            Some("Удаление")
+        );
+        p = defaults();
+        p["pause"] = json!(false);
+        assert_eq!(ask(&p, json!({"action":"click","id":5})), Some(SEND));
+        assert_eq!(ask(&p, json!({"action":"click","id":6})), None);
+        // Settings of earlier versions keep their meaning.
+        for old in [true, false] {
+            let mut v = defaults();
+            v.as_object_mut().unwrap().remove("ask_send");
+            v["pause"] = json!(old);
+            assert_eq!(validate(v).unwrap()["ask_send"], old);
         }
     }
     #[test]

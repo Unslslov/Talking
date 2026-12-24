@@ -34,24 +34,26 @@ document.documentElement.addEventListener("mouseleave", () => {
   over = false;
   run();
 });
-async function close(yes = false) {
+async function close(yes = false, always = false) {
   clearTimeout(timer);
   left = null;
   over = false;
   await invoke("command", {
     op: key === "open" ? (yes ? "open" : "hide") : key ? "reply" : "hide",
-    args: { text: yes ? "yes" : "", key },
+    args: { text: always ? "always" : yes ? "yes" : "", key },
   });
 }
 dressed(() => {});
 $(".close").onclick = () => close();
 $("#no").onclick = () => close();
 $("#yes").onclick = () => close(true);
+$("#always").onclick = () => close(true, true);
 void listen<{
   text: string;
   key: string;
   title: string;
   language: string;
+  always: boolean;
 }>("notice", ({ payload }) => {
   over = false;
   key = payload.key;
@@ -64,6 +66,7 @@ void listen<{
   // "open" only brings the main window forward, the answer is given there.
   const visit = key === "open";
   $("#no").hidden = visit;
+  $("#always").hidden = visit || !payload.always;
   $("#yes").textContent = visit ? tr("Answer") : tr("Allow");
   $(".row").hidden = !key;
   left = key ? null : clamp(6000 + 60 * payload.text.length, 8000, 60000);

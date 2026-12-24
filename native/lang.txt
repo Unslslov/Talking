@@ -255,6 +255,7 @@ Talking занят => Talking is busy
 Доступ или установка · {} => Access or installation · {}
 Отправка сообщения · {} => Sending a message · {}
 Удаление · {} => Deletion · {}
+Сообщения теперь отправляются без вопроса. Вернуть его можно в настройках => Messages are now sent without asking. You can bring the question back in Settings
 В отдельном окне указатель и клавиши доступны только в фоновом режиме => In Window mode the pointer and keys are available only with Own mouse on
 Сохранённые группы открываются отдельной командой => Saved groups are opened with a separate command
 Укажи массив effects => The effects array is needed

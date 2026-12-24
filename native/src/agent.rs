@@ -253,7 +253,6 @@ fn single(raw: &str, mode: &str, state: &V, options: &V) -> Result<V> {
 /// Asks for the user's consent where the step needs it.
 fn consent(
     rt: &Runtime,
-    options: &V,
     mode: &str,
     state: &V,
     pc: Option<&pc::Computer>,
@@ -270,7 +269,9 @@ fn consent(
     let row = policy::row(state, a)
         .map(V::to_string)
         .or_else(|| a["under"].as_str().map(str::to_owned));
-    if let Some(reason) = policy::pause(options, mode, a, state) {
+    // The user may have turned the question off during this very task.
+    let options = rt.lock().options.clone();
+    if let Some(reason) = policy::pause(&options, mode, a, state) {
         let place = state["url"].as_str().unwrap_or(s(state, "title"));
         let answer = rt.ask(
             &format!(
@@ -280,8 +281,15 @@ fn consent(
             None,
             false,
         )?;
-        if answer != "yes" {
-            return Err(Denied.into());
+        match answer.as_str() {
+            "yes" => (),
+            "always" if reason == policy::SEND => {
+                let mut values = rt.lock().options.clone();
+                values["ask_send"] = json!(false);
+                rt.apply(values)?;
+                rt.note("Сообщения теперь отправляются без вопроса. Вернуть его можно в настройках")
+            }
+            _ => return Err(Denied.into()),
         }
         a["confirmed"] = json!(true)
     }
@@ -992,7 +1000,7 @@ fn work(
                         }
                     };
                     let engine = pc.as_mut().unwrap();
-                    consent(rt, options, mode, &state, Some(engine), &mut a)?;
+                    consent(rt, mode, &state, Some(engine), &mut a)?;
                     let go = engine.advance(rt, &mut live.run, &a)?;
                     if go {
                         live.acts.push(a)
@@ -1127,7 +1135,7 @@ fn work(
             continue;
         }
         for a in &mut acts {
-            consent(rt, options, mode, &state, pc.as_ref(), a)?
+            consent(rt, mode, &state, pc.as_ref(), a)?
         }
     }
     bail!("Достигнут предел в 350 шагов")
