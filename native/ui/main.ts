@@ -619,7 +619,9 @@ async function settings() {
   before = { ...state.settings };
   await looks(String(state.settings.theme));
   for (const [k, v] of Object.entries(state.settings)) {
-    const node = form.elements.namedItem(k) as HTMLInputElement;
+    // Not every setting has a field here: Conversation has its own switch.
+    const node = form.elements.namedItem(k) as HTMLInputElement | null;
+    if (!node) continue;
     if (typeof v === "boolean") node.checked = v;
     else node.value = v;
   }
