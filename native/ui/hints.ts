@@ -142,7 +142,10 @@ function draw(animate = false) {
     }
   });
 }
-addEventListener("resize", () => draw());
+addEventListener("resize", () => {
+  draw();
+  settle();
+});
 void listen<Mark[] | null>("marks", ({ payload }) => {
   marks = payload ?? [];
   draw(!calm.matches);
@@ -158,6 +161,11 @@ type Skin = {
 } | null;
 const pointer = document.querySelector<HTMLElement>("#pointer")!,
   face = pointer.querySelector("span")!;
+/** Where the pointer is, in parts of the monitor. */
+let spot = [0, 0];
+function settle() {
+  pointer.style.transform = `translate(${spot[0] * innerWidth}px, ${spot[1] * innerHeight}px)`;
+}
 let frames = 0,
   idle = 0;
 function wear(skin: Skin) {
@@ -197,17 +205,19 @@ function rest() {
 wear(null);
 dressed(() => {});
 void listen<Skin>("skin", ({ payload }) => wear(payload));
-void listen<{ x: number; y: number; op: string } | null>(
+void listen<{ x: number; y: number; op: string; stay?: number } | null>(
   "pointer",
   ({ payload }) => {
     if (!payload) return hidePointer();
     pointer.hidden = false;
-    pointer.style.transform = `translate(${payload.x * innerWidth}px, ${payload.y * innerHeight}px)`;
-    pointer.classList.remove("press");
+    spot = [payload.x, payload.y];
+    settle();
+    pointer.classList.remove("press", "present");
     void pointer.offsetWidth;
-    if (!["hover", "scroll"].includes(payload.op))
+    if (payload.op === "present") pointer.classList.add("present");
+    else if (!["hover", "scroll"].includes(payload.op))
       pointer.classList.add("press");
     clearTimeout(idle);
-    idle = window.setTimeout(hidePointer, 60000);
+    idle = window.setTimeout(hidePointer, payload.stay ?? 60000);
   },
 );

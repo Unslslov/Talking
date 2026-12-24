@@ -124,7 +124,7 @@ async function main() {
     const tool = async (name, args = {}) =>
       (await rpc("tools/call", { name, arguments: args })).structuredContent;
     await rpc("initialize", { protocolVersion: "2025-11-25" });
-    assert.equal((await rpc("tools/list")).tools.length, 11);
+    assert.equal((await rpc("tools/list")).tools.length, 12);
     assert.equal((await tool("status")).auto, false);
     assert.ok((await tool("list_sources")).files["native/src/main.rs"]);
     await assert.rejects(tool("read_source", { path: "../private" }));

@@ -10,6 +10,8 @@ use windows::Win32::{
 pub struct Board {
     turn: u64,
     over: Option<(isize, RECT)>,
+    /// Until then the pointer stays where the user asked to show it.
+    guest: Option<Instant>,
 }
 /// What must not change below a drawing.
 struct Still {
@@ -234,11 +236,7 @@ impl Runtime {
     /// Moves the virtual pointer to the place where the next step happens. It is
     /// shown only if that place is really visible, not covered by another window.
     pub fn pointer(&self, h: HWND, p: POINT, op: &str) {
-        let (kind, ready) = {
-            let mut d = self.lock();
-            let ready = std::mem::replace(&mut d.skin, true);
-            (s(&d.options, "cursor").to_owned(), ready)
-        };
+        let kind = s(&self.lock().options, "cursor").to_owned();
         if kind == "off" {
             return;
         }
@@ -261,6 +259,9 @@ impl Runtime {
             self.clear_marks()
         }
         let Ok((win, m)) = self.cover(&r) else { return };
+        // Only now is the look really sent. A step in a covered place above
+        // must not count, or the pointer keeps the look it had before.
+        let ready = std::mem::replace(&mut self.lock().skin, true);
         if !ready {
             let _ = win.emit("skin", skin::skin(&kind));
         }
@@ -272,7 +273,43 @@ impl Runtime {
         // The picture arrives first, so the user sees where the click goes.
         thread::sleep(Duration::from_millis(170))
     }
+    /// Shows the pointer on a monitor because the user wants to see it. Nothing
+    /// is pressed there. It stays after the task for a while.
+    pub fn present(&self, a: &V) -> Result<String> {
+        const STAY: Duration = Duration::from_secs(12);
+        let list = screens::list();
+        let screen = match a["monitor"].as_u64() {
+            Some(n) => list.iter().find(|v| u64::from(v.number) == n),
+            None => list.iter().find(|v| v.main).or(list.first()),
+        };
+        let screen = screen.with_context(|| {
+            let all: Vec<_> = list.iter().map(|v| v.number.to_string()).collect();
+            format!("Такого монитора нет. Есть: {}", all.join(", "))
+        })?;
+        let part = |k: &str| a[k].as_f64().unwrap_or(50.).clamp(3., 97.) / 100.;
+        self.clear_marks();
+        let (win, _) = self.cover(&screen.rect)?;
+        let kind = {
+            let mut d = self.lock();
+            d.skin = true;
+            s(&d.options, "cursor").to_owned()
+        };
+        // A pointer that is turned off is still shown on request, as the usual arrow.
+        let kind = if kind == "off" { "talking" } else { &kind };
+        win.emit("skin", skin::skin(kind))?;
+        win.emit(
+            "pointer",
+            json!({"x":part("x"),"y":part("y"),"op":"present","stay":STAY.as_millis() as u64}),
+        )?;
+        self.board.lock().unwrap().guest = Some(Instant::now() + STAY);
+        Ok(screen.number.to_string())
+    }
+    pub fn presented(&self) -> bool {
+        let guest = self.board.lock().unwrap().guest;
+        guest.is_some_and(|t| t > Instant::now())
+    }
     pub fn clear_pointer(&self) {
+        self.board.lock().unwrap().guest = None;
         if let Some(win) = self.app.get_webview_window("hints") {
             let _ = win.emit("pointer", V::Null);
         }

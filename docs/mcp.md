@@ -11,6 +11,7 @@ Call `status` and check `connected`. The tools work only while the main app is r
 | `status` | Shows the mode, settings, models, microphone state and whether Talking is busy |
 | `update_settings` | Applies changes after you review them. Example: `{"changes":{"wake":"Комета"}}` |
 | `set_cursor` | Changes the look of the virtual mouse. Set `source` to `system`, `talking`, `off`, a direct https link, or the full path to a .cur, .ani, .png, .gif, .webp or .svg file up to 2 MB |
+| `show_cursor` | Shows the virtual mouse on a monitor for a few seconds. Example: `{"monitor":2}`. The numbers of monitors are in `status` |
 | `run_task` | Starts a task in the current environment and returns a `task_id`. Example: `{"text":"What is two plus two?"}` |
 | `task_result` | Returns the state and result for a `task_id`. The last 20 tasks are kept in memory |
 | `cancel_task` | Stops the current task |

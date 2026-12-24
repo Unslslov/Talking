@@ -17,6 +17,7 @@ mod pc;
 mod phone;
 mod policy;
 mod process;
+mod screens;
 mod series;
 mod skin;
 mod sources;
@@ -244,6 +245,7 @@ impl Runtime {
                     | "built"
             )
         });
+        v["monitors"] = screens::describe(&screens::list());
         v
     }
     fn sync(&self) {
@@ -655,7 +657,10 @@ impl Runtime {
                 agent::run(&rt, text, voice, mode, target, options)
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Ошибка рабочего потока")));
-            rt.clear_pointer();
+            // The user is still looking at a pointer shown on request.
+            if !rt.presented() {
+                rt.clear_pointer()
+            }
             let (state, msg) = match result {
                 _ if rt.stop.load(SeqCst) => ("cancelled", "Отменено".into()),
                 Ok(v) => ("done", v),
@@ -690,7 +695,9 @@ impl Runtime {
                 return Ok(if internal {
                     self.agent_status()
                 } else {
-                    self.status()
+                    let mut v = self.status();
+                    v["monitors"] = screens::describe(&screens::list());
+                    v
                 })
             }
             "task_result" => {
@@ -754,6 +761,7 @@ impl Runtime {
                 Ok(json!({"applied":true,"settings":self.apply(next)?}))
             }
             "set_cursor" => self.set_cursor(s(args, "source")),
+            "show_cursor" => Ok(json!({"shown_on": self.present(args)?})),
             "edit_source" | "restore_source" => {
                 ensure!(old["no_edit"] != true, "Изменение файлов запрещено");
                 sources::tool(self, name, args)

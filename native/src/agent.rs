@@ -648,6 +648,7 @@ fn control(rt: &Core, task: &str) -> Result<String> {
             "status"
                 | "update_settings"
                 | "set_cursor"
+                | "show_cursor"
                 | "list_sources"
                 | "read_source"
                 | "edit_source"
@@ -655,6 +656,7 @@ fn control(rt: &Core, task: &str) -> Result<String> {
         )
     });
     let mut result = rt.agent_status();
+    let mut last = (V::Null, 0);
     for _ in 0..350 {
         let prompt = format!(
             "{}{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
@@ -671,6 +673,14 @@ fn control(rt: &Core, task: &str) -> Result<String> {
             a["action"] == "call" && tools.as_array().unwrap().iter().any(|v| v["name"] == name),
             "Недоступный инструмент"
         );
+        // The same call again and again means that the model is lost.
+        let same = json!([name, a["arguments"]]);
+        last = if last.0 == same {
+            (same, last.1 + 1)
+        } else {
+            (same, 0)
+        };
+        ensure!(last.1 < 3, "Не получается: {}", name);
         rt.note(format!("Talking MCP · {name}"));
         check(&rt.stop)?;
         result = rt.tool(name, &a["arguments"], true)?;

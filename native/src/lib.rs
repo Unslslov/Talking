@@ -235,6 +235,11 @@ pub fn tools() -> V {
             "Change the look of Talking's virtual pointer. source is system, talking, off, a direct https link to a .cur .ani .png .gif .webp .svg file up to 2 MB, or a full Windows path to such a file",
             "source",
         ),
+        (
+            "show_cursor",
+            "Show Talking's virtual pointer to the user on a monitor for a few seconds. monitor is a number from status.monitors, x and y are percent of the screen, the middle by default",
+            "monitor x y",
+        ),
         ("list_sources", "List editable project sources", ""),
         (
             "read_source",
@@ -256,7 +261,7 @@ pub fn tools() -> V {
         let mut required = vec![];
         for k in fields.split_whitespace() {
             let t = match k {
-                "start" | "lines" => "integer",
+                "start" | "lines" | "monitor" | "x" | "y" => "integer",
                 "changes" => "object",
                 _ => "string",
             };

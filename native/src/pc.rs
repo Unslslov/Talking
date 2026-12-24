@@ -709,6 +709,8 @@ pub struct Computer {
     borrowed: bool,
     linked: Option<bool>,
     views: Views,
+    /// What the last step has achieved, if the window cannot show it.
+    said: Option<String>,
 }
 /// Browser windows that were opened only to look at. They stay so until the
 /// task ends, however the model selects them later.
@@ -722,7 +724,7 @@ impl Views {
         // These steps do not touch the current window.
         let free = matches!(
             op,
-            "inspect" | "screenshot" | "show" | "select" | "search" | "launch"
+            "inspect" | "screenshot" | "show" | "select" | "search" | "launch" | "pointer"
         );
         ensure!(
             free || !window.is_some_and(|h| self.0.contains(&h)),
@@ -780,6 +782,7 @@ impl Computer {
             borrowed: false,
             linked: None,
             views: Views::default(),
+            said: None,
         })
     }
     fn spot(&self, h: HWND, a: &V, x: &str, y: &str) -> Result<POINT> {
@@ -1167,6 +1170,9 @@ impl Computer {
                 }
             }
         }
+        if let Some(v) = self.said.take() {
+            state["note"] = json!(v)
+        }
         if halted {
             state["note"] = json!(format!(
                 "Пользователь прервал серию. Выполнено шагов: {done}"
@@ -1216,6 +1222,12 @@ impl Computer {
         match op {
             "inspect" => (),
             "show" => self.show(rt, a)?,
+            "pointer" => {
+                self.said = Some(format!(
+                    "Курсор Talking виден на мониторе {}",
+                    rt.present(a)?
+                ))
+            }
             "select" => {
                 let t = self
                     .targets
@@ -1395,6 +1407,7 @@ impl Computer {
                 .targets
                 .iter()
                 .position(|t| self.current.as_ref().is_some_and(|x| t.h == x.h)));
+            state["monitors"] = screens::describe(&screens::list());
             state["apps"] = json!(self
                 .apps
                 .iter()
