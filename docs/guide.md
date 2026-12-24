@@ -82,7 +82,7 @@ The orb above the input field shows the assistant's state, with the current stat
 
 Turn Listen on and say "DeepSeek, what is two plus two". You can also say the wake word alone, wait for the status to show that Talking is listening and begin the command within 8 seconds. After a pause of up to a second, the phrase is recognized and runs in the selected mode. You do not need to press Run. When the task is over, Talking waits for the wake word again, even if its window is minimized.
 
-During a task, the stop phrase interrupts it. The wake word alone pauses the agent. Words right after the wake word, including "DeepSeek, stop", become a refinement.
+During a task, the stop phrase interrupts it. The wake word alone pauses the agent. Other words right after the wake word become a refinement. "DeepSeek, stop" pauses the task, and a second "stop" ends it. A stop is understood in an agitated phrase too, such as "stop, no, stop it", but "stop the music" is a request.
 
 While Listen is on, the microphone is active. WebRTC VAD detects speech, and GigaAM recognizes every phrase locally, including conversations nearby. The sound stays in memory and is not saved. Ordinary phrases without the wake word are not shown, added to the journal or sent to the model. The wake word must come first. After the wake word alone, the next phrase is treated as a command. Talking does not verify who is speaking, so other people or speakers may activate it. Turn Listen off to use F8 dictation.
 
@@ -90,7 +90,7 @@ While Listen is on, the microphone is active. WebRTC VAD detects speech, and Gig
 
 Turn on **Conversation** next to Listen to talk without the wake word. It opens at once, and every phrase continues it: a new request, a question, an answer to Talking or a change to the running task. You can speak while Talking works. Its answers appear on the screen.
 
-The microphone hears everything around, so the model decides what was meant for Talking and leaves the rest unanswered. After two minutes without a word to Talking, or three phrases in a row that were not for it, the conversation closes, and the wake word opens it again. "Thanks" or "That's all" closes it too. "Wait" pauses a running task, and your stop phrase ends it.
+The microphone hears everything around, so the model decides what was meant for Talking and leaves the rest unanswered. After two minutes without a word to Talking, or three phrases in a row that were not for it, the conversation closes, and the wake word opens it again. "Thanks" or "That's all" closes it too. "Wait" or "stop" pauses a running task, a second "stop" or your stop phrase ends it. "Yes" and "okay" do not disturb the agent. To "What are you doing?" Talking answers at once with the current stage, the step and the time.
 
 While a conversation is open, the text of what is heard nearby goes to the selected model. Turn it off when others are talking around you. The sound itself never leaves your computer.
 

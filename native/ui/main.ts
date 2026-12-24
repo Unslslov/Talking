@@ -157,12 +157,15 @@ function log(v: string, kind = "") {
   list.append(row);
   while (list.childElementCount > 400) list.firstElementChild?.remove();
   list.scrollTop = list.scrollHeight;
-  if (["task", "done", "error", "cancelled"].includes(kind)) {
+  // The card keeps the task itself, not what is added to it.
+  const added = kind === "task" && /^(Change|Уточнение) · /.test(v);
+  if (["task", "say", "done", "error", "cancelled"].includes(kind) && !added) {
     const card = btn("latest");
     card.hidden = false;
     card.className = kind;
     card.querySelector("b")!.textContent = {
       task: tr("Task"),
+      say: tr("Reply"),
       done: tr("Done"),
       error: tr("Failed"),
       cancelled: tr("Stopped"),
@@ -1345,6 +1348,7 @@ type EventData = {
   state: State;
   task: string;
   log: string;
+  say: string;
   result: { state: string; text: string };
   listening: string | null;
   hearing: string;
@@ -1388,6 +1392,9 @@ async function init() {
         break;
       case "log":
         log(data);
+        break;
+      case "say":
+        log(data, "say");
         break;
       case "now":
         doing = data;

@@ -687,7 +687,13 @@ fn control(rt: &Core, task: &str) -> Result<After> {
     let mut result = rt.agent_status();
     let mut last = (V::Null, 0);
     let mut failed = 0;
-    for _ in 0..350 {
+    let mut task = task.to_owned();
+    for step in 1..=350 {
+        rt.idle()?;
+        for note in rt.heed() {
+            task += &format!("\nУточнение пользователя, оно важнее прежнего: {note}")
+        }
+        rt.lock().step = step;
         let prompt = format!(
             "{}{}{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
             lang::speech(),
@@ -695,7 +701,12 @@ fn control(rt: &Core, task: &str) -> Result<After> {
             include_str!("../prompts/self.txt"),
             json!(task)
         );
-        let a = turn(rt, &prompt, None, None)?;
+        let a = match turn(rt, &prompt, None, None) {
+            Err(e) if e.is::<Cut>() => continue,
+            r => r?,
+        };
+        rt.now(s(&a, "now"));
+        rt.tell(s(&a, "say"));
         if a["action"] == "done" {
             return Ok(After::Said(s(&a, "text").into()));
         }
@@ -718,6 +729,7 @@ fn control(rt: &Core, task: &str) -> Result<After> {
         rt.note(format!("Talking MCP · {name}"));
         check(&rt.stop)?;
         // A wrong path or value is a reason to correct it, not to give up.
+        rt.lock().patient = false;
         result = match rt.tool(name, &a["arguments"], true) {
             Err(e) if ends(rt, &e) || failed >= 5 => return Err(e),
             Err(e) => {
@@ -782,7 +794,9 @@ pub fn run(
     if let Some(early) = early {
         task += &early.note()
     }
+    let mut turns = 0;
     let intent = loop {
+        turns += 1;
         rt.note(format!(
             "Определяю тип запроса · {}",
             s(&rt.lock().options, "model")
@@ -794,12 +808,15 @@ pub fn run(
                 continue;
             }
         };
-        let notes = std::mem::take(&mut rt.lock().notes);
+        let notes = rt.heed();
         if notes.is_empty() {
             break intent;
         }
         // The request changed while its type was being decided.
-        task += &format!("\nУточнение пользователя: {}", notes.join("\n"))
+        task += &format!("\nУточнение пользователя: {}", notes.join("\n"));
+        if turns > 2 {
+            break intent;
+        }
     };
     if intent["action"] == "ignore" {
         return Err(Stray.into());
@@ -865,7 +882,7 @@ fn rescue(rt: &Runtime, task: &mut String, e: anyhow::Error) -> Result<()> {
     }
     if e.is::<Cut>() {
         rt.idle()?;
-        let notes = std::mem::take(&mut rt.lock().notes);
+        let notes = rt.heed();
         if !notes.is_empty() {
             *task += &format!("\nУточнение пользователя: {}", notes.join("\n"))
         }
@@ -1010,6 +1027,12 @@ fn work(
         };
         check(&rt.stop)?;
         drop(guard);
+        {
+            // The step is made, so the user's words may interrupt again.
+            let mut d = rt.lock();
+            d.patient = false;
+            d.step = step
+        }
         let mut state = state;
         if let Some((key, value)) = carry.take() {
             state[key] = value
@@ -1053,7 +1076,7 @@ fn work(
         let mut attempt = 0;
         let thought = Instant::now();
         while next.is_none() {
-            for note in std::mem::take(&mut rt.lock().notes) {
+            for note in rt.heed() {
                 *task += &format!("\nУточнение пользователя, оно важнее прежнего: {note}")
             }
             let prompt = format!("{intro}{hint} Задача: {task}\nШаг {step}/350\nПоследние действия: {}\nСостояние: {state}",json!(history));
@@ -1073,6 +1096,7 @@ fn work(
                 };
                 if live.is_none() {
                     rt.now(s(head, "now"));
+                    rt.tell(s(head, "say"));
                     match pc.as_ref().unwrap().begin(true) {
                         Ok(run) => {
                             live = Some(Live {
@@ -1147,7 +1171,8 @@ fn work(
                 return Err(answer.unwrap_err());
             }
             if let Ok(v) = &answer {
-                rt.now(s(v, "now"))
+                rt.now(s(v, "now"));
+                rt.tell(s(v, "say"))
             }
             let result = answer.and_then(|v| {
                 let mut list = steps(&v, mode)?;

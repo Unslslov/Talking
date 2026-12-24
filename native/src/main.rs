@@ -207,6 +207,14 @@ struct State {
     open: Option<Instant>,
     /// The running task was given by voice, so its questions are answered by voice.
     aloud: bool,
+    /// Something was said to the agent by name, so it must not wait.
+    urgent: bool,
+    /// The agent already thinks over the user's words.
+    patient: bool,
+    /// The stage of the running task, its step and its beginning.
+    doing: String,
+    step: u32,
+    begun: Instant,
     /// What the window found wrong with the theme it has just put on.
     worn: Option<V>,
     /// Phrases in a row that were not meant for Talking.
@@ -496,7 +504,7 @@ impl Runtime {
             }
             d.paused = true
         }
-        self.note("Остановился и жду. Скажи, что сделать, или «продолжай»");
+        self.note("Остановился и жду. Скажи, что сделать, «продолжай» или «стоп», чтобы закончить");
         let away = self
             .app
             .get_webview_window("main")
@@ -504,7 +512,7 @@ impl Runtime {
         if away {
             let _ = self.notice(
                 "Слушаю",
-                "Остановился. Скажи, что сделать, или «продолжай».",
+                "Остановился. Скажи, что сделать, «продолжай» или «стоп», чтобы закончить.",
                 "",
             );
         }
@@ -521,9 +529,21 @@ impl Runtime {
         self.sync()
     }
     /// Whether the current answer or series should be dropped.
+    /// Whether new words have to interrupt the agent. While it already thinks
+    /// over some, the next ones wait for one step, or nothing would ever be done.
+    fn overruled(d: &State) -> bool {
+        !d.notes.is_empty() && (d.urgent || !d.patient)
+    }
+    /// Takes what the user has added.
+    fn heed(&self) -> Vec<String> {
+        let mut d = self.lock();
+        d.urgent = false;
+        d.patient |= !d.notes.is_empty();
+        std::mem::take(&mut d.notes)
+    }
     fn called(&self) -> bool {
         let d = self.lock();
-        d.paused || !d.notes.is_empty()
+        d.paused || Self::overruled(&d)
     }
     /// Waits as long as the user needs. A stop ends the wait.
     fn idle(&self) -> Result<()> {
@@ -554,11 +574,43 @@ impl Runtime {
             .take(46)
             .collect::<String>();
         if !text.is_empty() {
+            self.lock().doing.clone_from(&text);
             self.emit("now", json!(text))
         }
     }
+    /// Says something to the user while the task goes on.
+    fn tell(&self, text: &str) {
+        let text: String = text.trim().chars().take(600).collect();
+        if text.is_empty() {
+            return;
+        }
+        self.emit("say", json!(tr(&text)));
+        let main = self.app.get_webview_window("main");
+        if main.is_some_and(|w| !w.is_focused().unwrap_or(true)) {
+            let _ = self.notice("", &text, "");
+        }
+    }
+    /// What the agent is doing, without asking the model.
+    fn report(&self) {
+        let (doing, step, time, paused) = {
+            let d = self.lock();
+            let time = d.begun.elapsed().as_secs();
+            (d.doing.clone(), d.step, time, d.paused)
+        };
+        let doing = if doing.is_empty() {
+            tr("Думаю над задачей")
+        } else {
+            doing
+        };
+        let time = format!("{}:{:02}", time / 60, time % 60);
+        self.tell(&if paused {
+            format!("Стою на паузе. До неё: {doing}. Шаг {step}, прошло {time}.")
+        } else {
+            format!("{doing}. Шаг {step}, прошло {time}.")
+        });
+    }
     fn steered(&self) -> bool {
-        !self.lock().notes.is_empty()
+        Self::overruled(&self.lock())
     }
     /// A `loose` remark came without the wake word and may not concern the task.
     fn steer(&self, text: &str, loose: bool) -> Result<()> {
@@ -576,6 +628,7 @@ impl Runtime {
             let mut d = self.lock();
             ensure!(d.busy, "Задача уже завершена");
             ensure!(d.notes.len() < 10, "Слишком много уточнений подряд");
+            d.urgent |= !loose;
             d.notes.push(if loose {
                 format!("(сказано без обращения; если это не тебе, не учитывай) {text}")
             } else {
@@ -727,6 +780,11 @@ impl Runtime {
         d.busy = true;
         d.notes.clear();
         d.paused = false;
+        d.urgent = false;
+        d.patient = false;
+        d.doing.clear();
+        d.step = 0;
+        d.begun = Instant::now();
         d.stray = stray;
         d.aloud = voice;
         self.stop.store(false, SeqCst);
@@ -1151,6 +1209,11 @@ fn main() {
                     stray: false,
                     aloud: false,
                     worn: None,
+                    urgent: false,
+                    patient: false,
+                    doing: String::new(),
+                    step: 0,
+                    begun: Instant::now(),
                     ignore: Instant::now(),
                     download: None,
                     notes: vec![],
