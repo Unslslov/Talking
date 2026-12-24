@@ -163,6 +163,27 @@ async function interact({action,id,text,stamp}) {
   }
   const e=cache.items[id]
   if (!Number.isInteger(id) || !e?.isConnected || !visible(e) || lasting(e)!==cache.keys[id]) return {stale:true}
+  if (action==='right' || action==='hover') {
+    if (!reached(e)) e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    const [x,y]=middle(e), inner=reached(e), spot=inner && e.contains(inner) ? inner : e
+    const button=action==='right'?2:0
+    const at={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,view:window,button,detail:0}
+    const finger={...at,pointerId:1,isPrimary:true,pointerType:'mouse'}
+    spot.dispatchEvent(new PointerEvent('pointerenter',{...finger,bubbles:false}))
+    spot.dispatchEvent(new MouseEvent('mouseenter',{...at,bubbles:false}))
+    spot.dispatchEvent(new PointerEvent('pointerover',finger))
+    spot.dispatchEvent(new MouseEvent('mouseover',at))
+    spot.dispatchEvent(new PointerEvent('pointermove',finger))
+    spot.dispatchEvent(new MouseEvent('mousemove',at))
+    if (action==='hover') return {}
+    spot.dispatchEvent(new PointerEvent('pointerdown',{...finger,buttons:2}))
+    const free=spot.dispatchEvent(new MouseEvent('mousedown',{...at,buttons:2}))
+    if (free) (spot.closest('a[href],button,input,textarea,select,[tabindex],[contenteditable]')||e).focus?.({preventScroll:true})
+    spot.dispatchEvent(new PointerEvent('pointerup',finger))
+    spot.dispatchEvent(new MouseEvent('mouseup',at))
+    spot.dispatchEvent(new MouseEvent('contextmenu',{...at,buttons:0}))
+    return {}
+  }
   if (action==='click') {
     const a=e.closest('a[href]')
     if (a && !a.hasAttribute('download') && a.target && a.target!=='_self') return {link:a.href}
@@ -489,7 +510,7 @@ async function run(q) {
     // All steps use the elements of one view. The first surprise stops the series.
     let n=0
     for (const step of q.steps) {
-      if (!['click','fill','enter'].includes(step.action)) throw Error('Недоступная команда Chrome.')
+      if (!['click','fill','enter','right','hover'].includes(step.action)) throw Error('Недоступная команда Chrome.')
       const result=await inject(current,{action:step.action,id:step.id,text:step.text,stamp:version})
       if (result.stale) {
         status=`Страница изменилась. Выполнено шагов ${n} из ${q.steps.length}. Выбери элемент заново.`
@@ -506,7 +527,7 @@ async function run(q) {
       if (n<q.steps.length) await sleep(60)
     }
   } else if (q.action!=='inspect') {
-    if (!['click','fill','enter','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
+    if (!['click','fill','enter','right','hover','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
     const result=await inject(current,{...q,stamp:version})
     images=result.images;play=!!result.play;note=result.note||''
     if (result.link) await follow(result.link)
