@@ -20,7 +20,7 @@ function web(address) {
 }
 
 // This function runs in the isolated extension world of a single tab.
-function interact({action,id,text,stamp}) {
+async function interact({action,id,text,stamp}) {
   // The user's own input in the page goes first. Looking at it changes nothing.
   if (!globalThis.__talkingHand) {
     const hand=globalThis.__talkingHand={at:0}
@@ -80,8 +80,49 @@ function interact({action,id,text,stamp}) {
     if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(label(e))) return {play:true}
   } else if (action==='fill') {
     if (e.readOnly || typeof text!=='string') return {error:'Поле недоступно.'}
-    if (e.isContentEditable) e.textContent=text
-    else {
+    if (e.isContentEditable) {
+      // Editors such as Lexical and ProseMirror keep the text themselves and undo
+      // changes made behind their back, so it goes in the way typing and pasting do.
+      const pause=n=>new Promise(resolve=>setTimeout(resolve,n))
+      const plain=s=>s.replace(/[\s\u200b\ufeff]+/g,'')
+      const typed=async()=>{
+        for (let i=0;i<8;i++) {await pause(40);if (plain(e.innerText)===plain(text)) return true}
+        return false
+      }
+      const all=async()=>{
+        e.focus({preventScroll:true})
+        getSelection().selectAllChildren(e)
+        // The editor learns about the selection a moment later.
+        await pause(30)
+      }
+      const before=plain(e.innerText)
+      const ways=[
+        ()=>{
+          const data=new DataTransfer()
+          data.setData('text/plain',text)
+          return !e.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}))
+        },
+        ()=>document.execCommand(text?'insertText':'delete',false,text),
+        ()=>!e.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertText',data:text,bubbles:true,cancelable:true})),
+        ()=>{
+          e.textContent=text
+          e.dispatchEvent(new Event('input',{bubbles:true}))
+          return true
+        }
+      ]
+      // There is nothing to paste when the field is only cleared.
+      if (!text) ways.shift()
+      for (const way of ways) {
+        await all()
+        // Nobody has taken it, so the next way is tried at once.
+        if (!way()) continue
+        // The text is a part of the name here, and Enter may follow at once.
+        if (await typed()) {cache.names[id]=label(e);return {}}
+        // Something else has appeared: trying again could write it twice.
+        if (plain(e.innerText)!==before) return {note:'В поле теперь не тот текст, который вводился. Проверь его.'}
+      }
+      return {error:'Поле не приняло текст.'}
+    } else {
       const setter=Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value')?.set
       if (!setter) return {error:'Нет доступного поля ввода.'}
       setter.call(e,text)
@@ -236,7 +277,7 @@ async function run(q) {
   if (q.session!==session) {
     reset();session=q.session
   }
-  let status='', images, others, found, play=false
+  let status='', note='', images, others, found, play=false
   if (q.action==='open') {
     const url=web(q.text)
     if (q.new) await create(url)
@@ -264,6 +305,7 @@ async function run(q) {
       }
       n++
       play=!!result.play
+      note=result.note||note
       if (result.link) {
         await follow(result.link)
         if (n<q.steps.length) status=`Открыта новая вкладка. Выполнено шагов ${n} из ${q.steps.length}.`
@@ -274,7 +316,7 @@ async function run(q) {
   } else if (q.action!=='inspect') {
     if (!['click','fill','enter','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
     const result=await inject(current,{...q,stamp:version})
-    images=result.images;play=!!result.play
+    images=result.images;play=!!result.play;note=result.note||''
     if (result.link) await follow(result.link)
     if (result.stale) status='Страница изменилась, действие не выполнено. Выбери элемент заново.'
   }
@@ -287,6 +329,7 @@ async function run(q) {
     await sleep(80)
   }
   if (play && !status) status=await started(id)
+  if (note && !status) status=note
   const tab=await check(id)
   version=crypto.randomUUID()
   const view=await inject(id,{action:'inspect',stamp:version})

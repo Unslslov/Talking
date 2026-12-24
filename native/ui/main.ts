@@ -314,7 +314,11 @@ function render(next: State) {
     "integrations",
     "editWake",
   ])
-    btn(id).disabled = busy || (!!mic && ["reset", "micSetup"].includes(id));
+    // Only the source of the sound needs the microphone to be off.
+    btn(id).disabled =
+      busy ||
+      (id === "micSetup" && !!mic) ||
+      (id === "reset" && mic === "record");
   field("auto").disabled = busy;
   field("voice").disabled = mic === "record" || (busy && !mic);
   text(
