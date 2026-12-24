@@ -24,7 +24,7 @@ For a phone, [build TalkingMic.apk](../docs/microphone.md#wi-fi-microphone-witho
 
 Close the app and run `native\build.cmd`. You need Rust for MSVC, Visual Studio Build Tools with C++, the Windows SDK, Node.js and npm. Running the app needs WebView2 and the project files. Keep both EXE files in `native\target\release`. If the handler path changes, register Chrome again.
 
-Speech recognition is in `src/speech.rs`: GigaAM v4 through ONNX Runtime, which is loaded from `%LOCALAPPDATA%\Talking\speech` when the microphone is turned on. `src/install.rs` holds the addresses and checksums of [the downloaded files](../docs/guide.md#speech-recognition). WSL and Harness are not needed if an OpenCode key is saved in Connections. Harness needs Ubuntu on WSL2, a configured `dsh`, `account.yml` and the provider's credentials. `acp.sh` starts `dsh` in read-only mode. The virtual machine uses `runner.sh`, `desktop/vm.py`, `desktop/guest.py` and a QEMU setup installed in WSL.
+Speech recognition is in `src/speech.rs`: GigaAM v4 through ONNX Runtime, which is loaded from `%LOCALAPPDATA%\Talking\speech` when the microphone is turned on. `src/install.rs` holds the addresses and checksums of [the downloaded files](../docs/guide.md#speech-recognition). `src/hex.rs` is the other way: it starts `hex.exe service --embedded` and talks to its local API. WSL and Harness are not needed if an OpenCode key is saved in Connections. Harness needs Ubuntu on WSL2, a configured `dsh`, `account.yml` and the provider's credentials. `acp.sh` starts `dsh` in read-only mode. The virtual machine uses `runner.sh`, `desktop/vm.py`, `desktop/guest.py` and a QEMU setup installed in WSL.
 
 ## Checks
 

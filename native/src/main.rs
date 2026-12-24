@@ -6,6 +6,7 @@ mod direct;
 mod draw;
 mod hand;
 mod health;
+mod hex;
 mod install;
 mod keeper;
 mod keys;
@@ -46,7 +47,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","compute":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -83,6 +84,12 @@ fn validate(mut v: V) -> Result<V> {
     ensure!(
         matches!(s(&v, "compute"), "auto" | "cpu" | "gpu"),
         "Неизвестное устройство распознавания"
+    );
+    ensure!(
+        matches!(s(&v, "engine"), "built" | "hex")
+            && hex::known(s(&v, "hex_model"))
+            && hex::known(s(&v, "hex_language")),
+        "Неизвестный способ распознавания"
     );
     for (k, error) in [
         ("wake", "Укажи слово обращения до 36 символов"),
@@ -210,7 +217,7 @@ impl Runtime {
     fn status(&self) -> V {
         let (keys, straight) = (keys::state(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
@@ -225,6 +232,7 @@ impl Runtime {
                     | "usage"
                     | "keys"
                     | "speechSource"
+                    | "built"
             )
         });
         v
@@ -798,6 +806,23 @@ impl Runtime {
             "modelImage" => return Ok(models::image(s(a, "model"))),
             "setModelImage" => return models::store(s(a, "model"), s(a, "data")),
             "installSpeech" => install::toggle(self, s(a, "source"))?,
+            "hexModels" => return hex::models(),
+            "hexUse" => {
+                let (model, language) = (s(a, "model").to_owned(), s(a, "language").to_owned());
+                ensure!(
+                    !model.is_empty() && hex::known(&model) && hex::known(&language),
+                    "Выбери модель"
+                );
+                let rt = self.clone();
+                install::start(self, move |stop, show| {
+                    hex::prepare(&model, &language, stop, show)?;
+                    let mut options = rt.lock().options.clone();
+                    options["engine"] = json!("hex");
+                    options["hex_model"] = json!(model);
+                    options["hex_language"] = json!(language);
+                    rt.apply(options).map(drop)
+                })?
+            }
             "dropSpeech" => install::restore(self)?,
             "health" => return Ok(health::report(self)),
             "chrome" => return pc::chrome(json!({"action":"ping"})),

@@ -31,9 +31,19 @@ If the download is blocked on your network, get these two files in another way, 
 - [gigaam-v4-rnnt-stream-int8.tar](https://huggingface.co/Tdhdcd/gigaam-v4-rnnt-stream-int8-onnx/blob/main/gigaam-v4-rnnt-stream-int8.tar), the model
 - [onnxruntime_directml-1.24.4-cp312-cp312-win_amd64.whl](https://pypi.org/project/onnxruntime-directml/1.24.4/#files), the ONNX Runtime library
 
-To use another model, for example a newer GigaAM, enter it under **Another model** and press Use. This can be a link to a `.tar` archive, a link to a Hugging Face repository, or a folder or archive on your disk. It must contain `frontend.onnx`, `step.onnx`, `decoder.onnx` and `joint.onnx`, made by the streaming ONNX export of GigaAM for an RNN-T model, and `pieces.txt` with one word piece per line. Models of other families, such as Whisper, do not fit. Talking tries the new model first and keeps the current one if it does not work. It cannot check who made the files, so take models only from sources you trust. **Return to GigaAM v4** brings the standard model back.
+To use another model, for example a newer GigaAM, enter it under **Another model** and press Use. This can be a link to a `.tar` archive, a link to a Hugging Face repository, or a folder or archive on your disk. It must contain `frontend.onnx`, `step.onnx`, `decoder.onnx` and `joint.onnx`, made by the streaming ONNX export of GigaAM for an RNN-T model, and `pieces.txt` with one word piece per line. Models of other families, such as Whisper, work [through Hex](#hex). Talking tries the new model first and keeps the current one if it does not work. It cannot check who made the files, so take models only from sources you trust. **Return to GigaAM v4** brings the standard model back.
 
-Under **Speech recognition** in Settings, choose where the model runs. **Automatic** tries the processor and the video card once and keeps the faster one. For short phrases that is often the processor. A video card needs DirectX 12. If it fails, recognition moves to the processor. To repeat the comparison, delete `device.txt` in the folder of the model. The memory is freed 10 minutes after the last use, once the microphone is off.
+Under **Speech recognition** in Settings, choose where the built-in model runs. **Automatic** tries the processor and the video card once and keeps the faster one. For short phrases that is often the processor. A video card needs DirectX 12. If it fails, recognition moves to the processor. To repeat the comparison, delete `device.txt` in the folder of the model. The memory is freed 10 minutes after the last use, once the microphone is off.
+
+### Hex
+
+[Hex](https://github.com/anomalyco/hex) is a separate free program that runs Whisper, Parakeet, Nemotron and other models, which is useful for other languages. To use it:
+
+1. Install [Hex for Windows](https://github.com/anomalyco/hex/releases), or put `hex.exe` in a `bin` folder in the project root.
+2. In Connections, choose **Hex** under Recognition.
+3. Select a model and the language of your speech, and press Use. Hex downloads the model, and Talking switches to it when it is ready.
+
+Talking starts Hex in the background by itself, and everything stays on your computer. Hex reads only whole phrases, so there is no text while you speak: the agent pauses at its name and commands start after a pause of about 0.3 seconds plus the time of recognition. Built-in phrases such as "Continue" and "First" are known in English and Russian only. To go back, choose **Built in** under Recognition.
 
 ## Basics
 

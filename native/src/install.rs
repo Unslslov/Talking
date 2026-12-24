@@ -110,6 +110,20 @@ static STOP: Mutex<Option<Flag>> = Mutex::new(None);
 /// Starts the download, or stops the one that is going on. An empty source
 /// means the standard model.
 pub fn toggle(rt: &Core, source: &str) -> Result<()> {
+    let source = source.trim().trim_matches('"').to_owned();
+    start(rt, move |stop, show| {
+        if source.is_empty() {
+            run(&folder(), &ARCHIVES, stop, show)
+        } else {
+            replace(&source, stop, show)
+        }
+    })
+}
+/// One long job at a time. A second call stops the first job.
+pub fn start(
+    rt: &Core,
+    job: impl FnOnce(&AtomicBool, &dyn Fn(u64)) -> Result<()> + Send + 'static,
+) -> Result<()> {
     let mut running = STOP.lock().unwrap();
     if let Some(stop) = running.take() {
         stop.store(true, SeqCst);
@@ -120,15 +134,10 @@ pub fn toggle(rt: &Core, source: &str) -> Result<()> {
     *running = Some(stop.clone());
     drop(running);
     let rt = rt.clone();
-    let source = source.trim().trim_matches('"').to_owned();
     thread::spawn(move || {
         let show = |part: u64| rt.emit("install", json!({"part":part}));
         show(0);
-        let result = if source.is_empty() {
-            run(&folder(), &ARCHIVES, &stop, &show)
-        } else {
-            replace(&source, &stop, &show)
-        };
+        let result = job(&stop, &show);
         let mut running = STOP.lock().unwrap();
         if running.as_ref().is_some_and(|v| Arc::ptr_eq(v, &stop)) {
             *running = None

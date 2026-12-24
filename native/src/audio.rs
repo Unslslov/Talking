@@ -456,7 +456,7 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
         None
     };
     let start = Instant::now();
-    let device = s(&rt.lock().options, "compute").to_owned();
+    let device = speech::device(&rt.lock().options);
     load(rt, device.clone());
     let mut phrases = Phrases::new();
     let mut input = Resampler::new(speech::RATE);
@@ -574,7 +574,7 @@ fn load(rt: &Core, device: String) {
             return;
         }
         rt.emit("listening", json!(tr("Загружаю модель речи…")));
-        let result = speech::engine(&device);
+        let result = speech::warm(&device);
         rt.emit("listening", V::Null);
         // A failure is reported by the first recognition.
         if result.is_ok() && device == "gpu" && speech::gpu() == Some(false) {
@@ -799,7 +799,7 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
     );
     ensure!(matches!(mode, "record" | "voice"), "Режим записи");
     ensure!(
-        install::ready(),
+        speech::ready(&d.options),
         "Для голоса нужна модель речи. Скачай её в разделе «Подключения»"
     );
     d.mic = mode.into();

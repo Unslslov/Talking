@@ -77,6 +77,19 @@ const russian: Record<string, string> = {
   "In use: {}": "Используется: {}",
   "Enter a link or a folder": "Укажи ссылку или папку",
   "The standard model is back": "Стандартная модель снова используется",
+  Recognition: "Распознавание",
+  "Built in, GigaAM": "Встроенное, GigaAM",
+  "Hex, Whisper and other models": "Hex, Whisper и другие модели",
+  "Hex is a separate free program. Its models may know more languages, but the text appears only after a pause, not while you speak.":
+    "Hex — отдельная бесплатная программа. Её модели могут знать больше языков, но текст появляется только после паузы, а не по ходу речи.",
+  "Hex was not found. Install it from this page and check again.":
+    "Hex не найден. Установи его с этой страницы и проверь ещё раз.",
+  "Speech language": "Язык речи",
+  Detect: "Определять",
+  "Check again": "Проверить ещё раз",
+  downloaded: "скачано",
+  "Choose a model of Hex and press Use":
+    "Выбери модель Hex и нажми «Использовать»",
   "Voice is ready": "Голос готов к работе",
   "Voice needs these files. Press Download":
     "Для голоса нужны эти файлы. Нажми «Скачать»",

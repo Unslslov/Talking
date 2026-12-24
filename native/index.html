@@ -155,6 +155,9 @@
         <label>Wake word<input name="wake" maxlength="36" required /></label
         ><label>Stop phrase<input name="halt" maxlength="36" required /></label>
         <input name="theme" type="hidden" />
+        <input name="engine" type="hidden" />
+        <input name="hex_model" type="hidden" />
+        <input name="hex_language" type="hidden" />
 
         <label
           >Speech recognition<select name="compute">
@@ -229,30 +232,58 @@
         <small id="keyText" role="status"></small>
         <hr />
         <h3>Voice</h3>
-        <p id="speechNote">
-          Speech is recognized on your computer by GigaAM v4. Its files take
-          about 280 MB.
-        </p>
-        <div class="row">
-          <button id="speech">Download</button
-          ><progress id="speechPart" max="100" value="0" hidden></progress>
-        </div>
         <label
-          >Another model<input
-            id="speechFrom"
-            placeholder="Link to a .tar or a repository, or a folder on the disk"
-            autocomplete="off"
-        /></label>
-        <div class="row">
-          <button id="speechUse">Use</button
-          ><button id="speechBack" hidden>Return to GigaAM v4</button>
-        </div>
-        <small
-          >Fits newer GigaAM models exported to ONNX for streaming. Talking
-          tries the model first and keeps the current one if it does not
-          work.</small
+          >Recognition<select id="engine">
+            <option value="built">Built in, GigaAM</option>
+            <option value="hex">Hex, Whisper and other models</option>
+          </select></label
         >
-        <small id="speechOwn"></small>
+        <div id="builtBox">
+          <p id="speechNote">
+            Speech is recognized on your computer by GigaAM v4. Its files take
+            about 280 MB.
+          </p>
+          <div class="row">
+            <button id="speech">Download</button
+            ><progress id="speechPart" max="100" value="0" hidden></progress>
+          </div>
+          <label
+            >Another model<input
+              id="speechFrom"
+              placeholder="Link to a .tar or a repository, or a folder on the disk"
+              autocomplete="off"
+          /></label>
+          <div class="row">
+            <button id="speechUse">Use</button
+            ><button id="speechBack" hidden>Return to GigaAM v4</button>
+          </div>
+          <small
+            >Fits newer GigaAM models exported to ONNX for streaming. Talking
+            tries the model first and keeps the current one if it does not
+            work.</small
+          >
+          <small id="speechOwn"></small>
+        </div>
+        <div id="hexBox" hidden>
+          <p>
+            Hex is a separate free program. Its models may know more languages,
+            but the text appears only after a pause, not while you speak.
+          </p>
+          <div id="hexMissing" hidden>
+            <p>Hex was not found. Install it from this page and check again.</p>
+            <code>https://github.com/anomalyco/hex/releases</code>
+          </div>
+          <div id="hexFound" hidden>
+            <label>Model<select id="hexModel"></select></label>
+            <label>Speech language<select id="hexLanguage"></select></label>
+          </div>
+          <div class="row">
+            <button id="hexUse">Use</button
+            ><button id="hexCheck">Check again</button
+            ><progress id="hexPart" max="100" value="0" hidden></progress>
+          </div>
+          <small id="hexNow"></small>
+        </div>
         <small id="speechText" role="status"></small>
         <hr />
         <h3>Components</h3>

@@ -109,7 +109,7 @@ Ctrl + Alt + F12    Stop everything and turn the microphone off
 
 | To use | You need |
 | --- | --- |
-| Voice | About 280 MB of files: open **Connections** and press **Download** under Voice. See [Speech recognition](docs/guide.md#speech-recognition) |
+| Voice | About 280 MB of files: open **Connections** and press **Download** under Voice. [Whisper and other models](docs/guide.md#hex) work through Hex |
 | Chrome | The unpacked extension from `chrome_extension`. See [Chrome setup](docs/chrome.md) |
 | A phone as the microphone | Talking Mic over Wi-Fi, or ADB. See [Phone microphone](docs/microphone.md) |
 | Ubuntu desktop | WSL2, KVM, QEMU and your own guest image. See [Ubuntu](docs/ubuntu.md) |

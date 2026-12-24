@@ -57,7 +57,7 @@ enum Event {
     Fail(u16, String),
 }
 #[allow(deprecated)]
-fn agent() -> &'static ureq::Agent {
+pub fn agent() -> &'static ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT.get_or_init(|| {
         let tls = TlsConfig::builder()
@@ -116,7 +116,11 @@ pub fn download(url: &str, from: u64) -> Result<ureq::http::Response<ureq::Body>
 }
 /// Adds the key in the form that the service expects. A redirect is not
 /// followed, so the key never leaves the address it was given for.
-fn sign<T>(request: ureq::RequestBuilder<T>, url: &str, to: &Access) -> ureq::RequestBuilder<T> {
+pub fn sign<T>(
+    request: ureq::RequestBuilder<T>,
+    url: &str,
+    to: &Access,
+) -> ureq::RequestBuilder<T> {
     let near = keys::near(url);
     let config = request
         .config()

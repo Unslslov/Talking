@@ -27,13 +27,18 @@ pub fn report(rt: &Runtime) -> V {
         .parent()
         .is_some_and(|p| p.join("TalkingMic/server.pem").is_file());
     let adb = root().join("bin/scrcpy-win64-v5.0.1/adb.exe").is_file();
+    let (voice, through) = {
+        let d = rt.lock();
+        (speech::ready(&d.options), s(&d.options, "engine") == "hex")
+    };
     let row = |name: &str, ok: bool, text: &str| json!({"name":tr(name),"ok":ok,"text":tr(text)});
     json!({"model":key || harness || rt.straight(),"rows":[
         row("Прямое подключение", key, if key {"Ключ сохранён. WSL и Harness не нужны"} else {"Сохрани ключ выше, и WSL с Harness не понадобятся"}),
         row("Harness в WSL", harness, "Другой способ связи с моделью. Не нужен, если есть ключ"),
         row("Chrome", chrome, "Работа с сайтами. Нужны расширение и регистрация"),
-        row("Распознавание речи", install::ready(), match speech::gpu() {
-            _ if !install::ready() => "Голосовые команды. Скачай модель речи выше",
+        row("Распознавание речи", voice, match speech::gpu() {
+            _ if !voice => "Голосовые команды. Скачай модель речи выше",
+            _ if through => "Голосовые команды. Работает через Hex",
             Some(true) => "Голосовые команды. Работает на видеокарте",
             Some(false) => "Голосовые команды. Работает на процессоре",
             None => "Голосовые команды. Модель речи установлена",

@@ -68,6 +68,9 @@ const call = <T = unknown>(op: string, args: unknown = {}) =>
   invoke<T>("command", { op, args });
 type Target = { h: number; pid: number; name: string; monitor: string };
 type Options = {
+  engine: string;
+  hex_model: string;
+  hex_language: string;
   model: string;
   wake: string;
   halt: string;
@@ -89,6 +92,7 @@ type State = {
   keys: { own: string; services: Service[] };
   direct: boolean;
   speech: boolean;
+  built: boolean;
   speechSource: string;
   bridge: string;
   extension: string;
@@ -247,7 +251,10 @@ function render(next: State) {
   state = next;
   const { settings, mode, busy, mic, auto, usage } = state;
   setLanguage(settings.language);
-  if (dialog === "connections") speechState();
+  if (dialog === "connections") {
+    speechState();
+    hexState();
+  }
   text("area", tr(modes[mode][0]));
   text("subtitle", tr(modes[mode][1]));
   text("word", settings.wake);
@@ -365,8 +372,12 @@ async function audio(mode: string) {
   if (mode !== "off" && !state.speech) {
     connections();
     render(state);
-    text("speechText", tr("Voice needs these files. Press Download"));
-    btn("speech").focus();
+    if (state.settings.engine === "hex")
+      text("speechText", tr("Choose a model of Hex and press Use"));
+    else {
+      text("speechText", tr("Voice needs these files. Press Download"));
+      btn("speech").focus();
+    }
     return;
   }
   ready = 0;
@@ -820,11 +831,11 @@ function speechState() {
     bar = $<HTMLProgressElement>("#speechPart");
   bar.hidden = loading < 0;
   bar.value = Math.max(0, loading);
-  b.disabled = state.speech;
+  b.disabled = state.built;
   b.textContent =
     loading >= 0
       ? tr("Stop · {}%", loading)
-      : state.speech
+      : state.built
         ? tr("Downloaded")
         : tr("Download");
   btn("speechUse").disabled = loading >= 0;
@@ -835,6 +846,102 @@ function speechState() {
     state.speechSource ? tr("In use: {}", state.speechSource) : "",
   );
 }
+// ---- Hex, the second way to recognize speech
+type HexModel = {
+  id: string;
+  name: string;
+  installed: boolean;
+  bytes: number | null;
+  languages: string[];
+  auto: boolean;
+};
+let hexModels: HexModel[] = [];
+/** Whisper knows almost any language and does not list them. */
+const LANGUAGES =
+  "ru en uk be kk uz tr de fr es it pt pl cs nl sv fi el ro bg sr he ar fa hi zh ja ko vi th id".split(
+    " ",
+  );
+function hexState() {
+  const hex = select("engine").value === "hex",
+    now = state.settings;
+  el("builtBox").hidden = hex;
+  el("hexBox").hidden = !hex;
+  const active = now.engine === "hex";
+  const name = hexModels.find((m) => m.id === now.hex_model)?.name;
+  text("hexNow", active ? tr("In use: {}", name ?? now.hex_model) : "");
+  const bar = $<HTMLProgressElement>("#hexPart");
+  bar.hidden = loading < 0;
+  bar.value = Math.max(0, loading);
+  btn("hexUse").hidden = !hexModels.length;
+  btn("hexUse").textContent =
+    loading >= 0 ? tr("Stop · {}%", loading) : tr("Use");
+  btn("hexCheck").disabled = loading >= 0;
+}
+function hexLanguages() {
+  const m = hexModels.find((v) => v.id === select("hexModel").value);
+  if (!m) return;
+  const names = new Intl.DisplayNames(language(), { type: "language" }),
+    list = m.languages.includes("*") ? LANGUAGES : m.languages,
+    first = ["ru", "en"].filter((v) => list.includes(v)),
+    rest = list.filter((v) => !first.includes(v) && v !== "auto"),
+    items = [...first, ...rest].map((v) => new Option(names.of(v) ?? v, v));
+  if (m.auto) items.unshift(new Option(tr("Detect"), "auto"));
+  select("hexLanguage").replaceChildren(...items);
+  const wanted = [state.settings.hex_language, "auto", language(), "en"];
+  const found = wanted.find((v) => items.some((o) => o.value === v));
+  if (found) select("hexLanguage").value = found;
+}
+async function hexLoad() {
+  text("speechText", tr("Checking…"));
+  btn("hexCheck").disabled = true;
+  try {
+    const v = await call<{ found: boolean; models: HexModel[] }>("hexModels");
+    hexModels = v.models;
+    el("hexMissing").hidden = v.found;
+    el("hexFound").hidden = !v.found;
+    select("hexModel").replaceChildren(
+      ...v.models.map((m) => {
+        const size = m.bytes ? Math.round(m.bytes / 1e6) + " MB" : "";
+        return new Option(
+          [m.name, m.installed ? tr("downloaded") : size]
+            .filter(Boolean)
+            .join(" · "),
+          m.id,
+        );
+      }),
+    );
+    const wanted = [state.settings.hex_model, "whisper_large_v3_turbo"];
+    const found = wanted.find((id) => v.models.some((m) => m.id === id));
+    if (found) select("hexModel").value = found;
+    hexLanguages();
+    text("speechText", "");
+  } catch (e) {
+    text("speechText", String(e));
+  } finally {
+    hexState();
+  }
+}
+on(
+  "engine",
+  async () => {
+    text("speechText", "");
+    hexState();
+    if (select("engine").value === "hex") return hexLoad();
+    // Hex starts working only after its model is ready, this one at once.
+    if (state.settings.engine === "hex")
+      await call("save", { ...state.settings, engine: "built" });
+  },
+  "change",
+);
+on("hexModel", hexLanguages, "change");
+on("hexCheck", hexLoad);
+on("hexUse", () => {
+  text("speechText", "");
+  return call("hexUse", {
+    model: select("hexModel").value,
+    language: select("hexLanguage").value,
+  }).catch((e) => text("speechText", String(e)));
+});
 on("speechUse", async () => {
   const source = field("speechFrom").value.trim();
   text("speechText", source ? "" : tr("Enter a link or a folder"));
@@ -856,7 +963,10 @@ function connections() {
   config();
   keyState();
   speechState();
+  select("engine").value = state.settings.engine;
+  hexState();
   text("speechText", "");
+  if (state.settings.engine === "hex") void hexLoad();
   text("keyText", "");
   open("connections", tr("Connections"));
 }
@@ -1025,6 +1135,7 @@ async function init() {
       case "install":
         loading = data.done ? -1 : (data.part ?? 0);
         speechState();
+        hexState();
         if (data.done) {
           const v = data.ok ? tr("Voice is ready") : data.text!;
           if (dialog === "connections") text("speechText", v);

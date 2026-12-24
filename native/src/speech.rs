@@ -381,7 +381,37 @@ fn join<'a>(pieces: impl Iterator<Item = &'a str>) -> String {
 type Shared = Arc<Mutex<Engine>>;
 static LOADED: Mutex<Option<(String, Shared)>> = Mutex::new(None);
 static USED: Mutex<Option<Instant>> = Mutex::new(None);
+/// How speech is recognized: the device for the built-in engine, or Hex.
+pub fn device(options: &V) -> String {
+    if s(options, "engine") == "hex" {
+        return format!(
+            "hex:{}:{}",
+            s(options, "hex_model"),
+            s(options, "hex_language")
+        );
+    }
+    s(options, "compute").into()
+}
+pub fn ready(options: &V) -> bool {
+    match s(options, "engine") {
+        "hex" => !s(options, "hex_model").is_empty() && hex::exe().is_some(),
+        _ => install::ready(),
+    }
+}
+/// Loads the model ahead of the first phrase.
+pub fn warm(device: &str) -> Result<()> {
+    if let Some((model, language)) = hex::parse(device) {
+        unload();
+        *USED.lock().unwrap() = Some(Instant::now());
+        return hex::prepare(model, language, &AtomicBool::new(false), &|_| ());
+    }
+    hex::stop();
+    engine(device).map(drop)
+}
 pub fn loaded(device: &str) -> bool {
+    if hex::parse(device).is_some() {
+        return hex::running();
+    }
     LOADED
         .try_lock()
         .is_ok_and(|v| v.as_ref().is_some_and(|(of, _)| of == device))
@@ -394,6 +424,10 @@ pub fn gpu() -> Option<bool> {
 }
 /// Text of a finished phrase.
 pub fn read(device: &str, pcm: &[i16]) -> Result<String> {
+    if let Some((model, language)) = hex::parse(device) {
+        *USED.lock().unwrap() = Some(Instant::now());
+        return hex::read(model, language, pcm);
+    }
     let engine = engine(device)?;
     let mut e = engine.lock().unwrap_or_else(|e| e.into_inner());
     match e.read(pcm) {
@@ -468,6 +502,7 @@ pub fn rest() {
     if used {
         return;
     }
+    hex::stop();
     if let Ok(mut v) = LOADED.try_lock() {
         *v = None
     }
@@ -482,6 +517,10 @@ impl Live {
         let (tx, rx) = mpsc::channel::<Vec<i16>>();
         let text = Arc::new(Mutex::new(String::new()));
         let shared = text.clone();
+        // Hex answers only whole phrases.
+        if hex::parse(device).is_some() {
+            return Self { tx: None, text };
+        }
         let device = device.to_owned();
         thread::spawn(move || {
             let Ok(engine) = engine(&device) else {
