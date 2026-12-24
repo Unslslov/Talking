@@ -55,6 +55,29 @@ pub fn chrome_step(rt: &Runtime, q: V) -> Result<V> {
         }
     }
 }
+/// Makes sure that Chrome runs the version of the extension from the project.
+/// Since 1.4.0 it reloads itself, an older one needs the user.
+pub fn refresh(rt: &Runtime) -> Result<()> {
+    let text = fs::read_to_string(root().join("chrome_extension/manifest.json"))?;
+    let wanted = serde_json::from_str::<V>(&text)?["version"].clone();
+    let version = || chrome_step(rt, json!({"action":"ping"})).map(|v| v["version"].clone());
+    let current = version()?;
+    if current == wanted {
+        return Ok(());
+    }
+    if current.is_string() {
+        rt.note("Обновляю расширение Chrome");
+        let _ = chrome_step(rt, json!({"action":"reload"}));
+        for _ in 0..12 {
+            check(&rt.stop)?;
+            thread::sleep(Duration::from_millis(500));
+            if version().is_ok_and(|v| v == wanted) {
+                return Ok(());
+            }
+        }
+    }
+    bail!("Расширение Talking в Chrome устарело. Открой chrome://extensions и нажми круглую стрелку на карточке Talking")
+}
 pub fn saved_label(name: &str) -> Option<(String, bool)> {
     static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     let m=RE.get_or_init(||Regex::new(r#"(?i)^(?:группа(?: вкладок)?|(?:tab )?group)\s+[«"“](.+?)[»"”]\s*[:,].*?(закрытая|закрыта|открытая|открыта|closed|open)\s*$"#).unwrap()).captures(name.trim())?;

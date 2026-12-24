@@ -344,6 +344,8 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
                         | "switch"
                         | "inspect"
                         | "open"
+                        | "find"
+                        | "go"
                         | "click"
                         | "fill"
                         | "enter"
@@ -375,7 +377,7 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
     }
     Ok(())
 }
-/// Reports a failed page action to the model. If the user has taken the tab,
+/// Reports a failed page action to the model. If the user has closed the tab,
 /// or Chrome does not answer at all, the task still ends.
 fn chrome_step(rt: &Runtime, sid: &str, q: V) -> Result<V> {
     let error = match pc::chrome_step(rt, q) {
@@ -384,7 +386,7 @@ fn chrome_step(rt: &Runtime, sid: &str, q: V) -> Result<V> {
     };
     check(&rt.stop)?;
     let text = format!("{error:#}");
-    if text.contains("управлен") || text.contains("останов") {
+    if text.contains("Вкладка закрыта") {
         return Err(error);
     }
     for pause in [0, 2, 5] {
@@ -409,12 +411,28 @@ fn opening(intent: &V, mode: &str) -> Option<V> {
     let fits = match mode {
         "computer" => next["action"] == "search" && text.chars().count() <= 60,
         "chrome" => {
-            next["action"] == "open"
-                && (text.starts_with("https://") || text.starts_with("http://"))
+            next["action"] == "find" && text.chars().count() <= 100
+                || next["action"] == "open"
+                    && (text.starts_with("https://") || text.starts_with("http://"))
         }
         _ => false,
     };
     (fits && !text.is_empty()).then(|| json!({"action":next["action"],"text":text}))
+}
+/// "Turn on the song" is done only when something plays. Finding it is not enough.
+fn silent(task: &str, state: &V) -> bool {
+    static RE: std::sync::OnceLock<[Regex; 2]> = std::sync::OnceLock::new();
+    let [verb, what] = RE.get_or_init(|| {
+        [
+            r"(?i)\b(?:включи|включить|включай|поставь|запусти|воспроизведи|сыграй|врубай|вруби|play|put on)\b",
+            r"(?i)\b(?:песн|трек|музык|альбом|плейлист|видео|клип|подкаст|радио|song|track|music|album|playlist|video|podcast|radio)|spotify|спотифай|youtube|ютуб",
+        ]
+        .map(|p| Regex::new(p).unwrap())
+    });
+    let place = Regex::new(r"(?i)spotify|youtube|music\.|soundcloud|deezer|zvuk").unwrap();
+    verb.is_match(task)
+        && (what.is_match(task) || state["media"].is_object() || place.is_match(s(state, "url")))
+        && state["media"]["playing"] != true
 }
 fn local_question(task: &str) -> Option<V> {
     let excel = Regex::new(r"(?i)\b(?:excel|[эе]кс[еэ]л(?:ь|е|я|ем)?)\b").unwrap();
@@ -662,7 +680,7 @@ fn control(rt: &Core, task: &str) -> Result<String> {
 fn connect(rt: &Runtime, mode: &str) -> Result<()> {
     rt.approve(match mode{
         "computer"=>"Передать модели названия программ и заголовки окон всех мониторов?",
-        "chrome"=>"Разрешить доступ к фоновым вкладкам Talking в личном Chrome? На страницах могут быть рабочие данные.",
+        "chrome"=>"Разрешить доступ к вкладкам личного Chrome, в том числе уже открытым? На страницах могут быть рабочие данные.",
         "window"=>"Передать модели текст выбранного окна?",
         _=>return Ok(())
     })
@@ -836,8 +854,12 @@ fn work(
     let mut faults = 0;
     let mut carry = None;
     let mut fresh = true;
+    let mut reminded = false;
     let mut live: Option<Live> = None;
     let sid = rt.lock().chrome.clone();
+    if mode == "chrome" {
+        pc::refresh(rt)?
+    }
     for step in 1..=350 {
         check(&rt.stop)?;
         rt.idle()?;
@@ -864,7 +886,7 @@ fn work(
                 let q = if acts.len() > 1 {
                     json!({"session":sid,"action":"batch","steps":acts})
                 } else {
-                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text")})
+                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true})
                 };
                 (
                     chrome_step(rt, &sid, q)?,
@@ -1056,6 +1078,10 @@ fn work(
                 for a in &list {
                     policy::allowed(options, mode, a, &state)?
                 }
+                if mode == "chrome" && !reminded && list[0]["action"] == "done" && silent(task, &state) {
+                    reminded = true;
+                    bail!("Пользователь просил включить, а звука нет. Нажми воспроизведение у нужного результата. Если это не про звук или его нельзя включить, скажи об этом честно")
+                }
                 Ok(list)
             });
             match result {
@@ -1128,6 +1154,9 @@ fn work(
                 "Переключение недоступно"
             );
             connect(rt, other)?;
+            if other == "chrome" {
+                pc::refresh(rt)?
+            }
             *mode = other.into();
             pc = None;
             fresh = true;
@@ -1173,6 +1202,21 @@ mod tests {
             assert!(steps(&bad, "computer").is_err())
         }
         assert!(steps(&a, "ubuntu").is_err());
+    }
+    /// A song that was only found is not turned on.
+    #[test]
+    fn songs() {
+        let page =
+            |media: V| json!({"url":"https://open.spotify.com/search","title":"","media":media});
+        let on = || page(json!({"playing":true}));
+        let off = || page(json!({"playing":false}));
+        assert!(silent("Включи овердоз тёмный принц", &off()));
+        assert!(silent("включи песню овердоз", &page(V::Null)));
+        assert!(silent("Play some music", &off()));
+        assert!(!silent("Включи овердоз тёмный принц", &on()));
+        assert!(!silent("Найди песню овердоз", &off()));
+        let site = json!({"url":"http://127.0.0.1:3080/","title":""});
+        assert!(!silent("Включи тёмную тему", &site));
     }
     /// Every step of a running series is checked on its own.
     #[test]

@@ -9,15 +9,19 @@ Talking uses your open Google Chrome profile with its existing sign-ins. You nee
 3. In Chrome's extensions menu, open Talking, connect all sites and approve the general HTTP and HTTPS permission. You can disconnect it in the same place. Do not enable the extension in several profiles at once.
 4. Press Check in Connections. In My Computer mode say "Open example.com and read the heading". You do not need to switch environments for websites.
 
-Talking opens inactive tabs in your regular Chrome window. Selecting such a tab by hand passes control to you. After a new session the agent loses access to the tabs it opened earlier, but the tabs stay open. Chrome's internal pages, local files and pages the browser protects from extensions are not available. Some sites need a real user click, contain nested frames or stop working in the background.
+Talking first looks for a tab that is already open: it takes your tab of the same site, or finds one by its title. Only when there is none does it open a new tab, in the background. It never brings a tab forward. In your player, chat or panel it works right there. A page you are reading is left alone, and another page of that site opens in a new tab. If a page holds text you have not finished, Talking does not leave it.
+
+You can look at a tab while Talking works in it. When you type or click there yourself, it waits until you stop. To end the task, press Esc twice. If you close the tab, Talking asks what to do next. After a new session it forgets the tabs of the previous one, and they stay open. Chrome's internal pages, local files and pages the browser protects from extensions are not available. Some sites need a real user click, contain nested frames or stop working in the background.
+
+Talking sees whether a page is playing something, so "Play the song…" ends only when it can be heard. Chrome does not let sound into a tab nobody has clicked yet. If Talking says so, click anywhere in that tab. To allow it for good, press the icon to the left of the address, then **Site settings**, and set **Sound** to **Allow**.
 
 To point something out on a page you have open, Talking does not use the extension. It looks at the Chrome window itself, for viewing only, and [draws over it](guide.md#how-talking-carries-out-commands). The text and image of that window go to the selected model.
 
-The extension has a broad permission for websites, but its code handles only its own background tabs. The titles of Talking's tabs, their addresses without query parameters, visible text and page elements are sent to the selected model. Harness may keep them in its history. Do not open pages with secrets through the agent, and keep confirmations on for mail and work services. If the extension is unavailable, the check fails. Talking does not switch to another profile.
+The extension has a broad permission for websites, but its code handles only the tabs a task needs. Their titles, addresses without query parameters, visible text and page elements are sent to the selected model. When Talking looks for a tab, the model also gets the titles and addresses of the tabs that match. If it asks for the whole list, that is up to 20 of your open tabs. Private windows are never included. Harness may keep them in its history. Do not open pages with secrets through the agent, and keep confirmations on for mail and work services. If the extension is unavailable, the check fails. Talking does not switch to another profile.
 
 ## Chrome tab groups
 
-To update the extension to 1.3.0, open `chrome://extensions` and press the round arrow on the Talking card. If Chrome asks for access to tab groups, approve it. Then check the connection in Connections.
+To update the extension to 1.4.0, open `chrome://extensions` and press the round arrow on the Talking card. If Chrome asks for access to tab groups, approve it. Then check the connection in Connections. Later versions update themselves when a task needs Chrome.
 
 In My Computer mode say "Open the Work tab group", "Collapse the Work tab group" or "Which tab groups are open in Chrome?". The extension matches the full name, ignoring case. A group that contains the active tab is not collapsed, so your current view stays as it is. If several groups share a name, Talking does not guess.
 

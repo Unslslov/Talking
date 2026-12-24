@@ -40,7 +40,7 @@ The cycle repeats until the model returns `done`, the task is stopped or the ste
 | PowerShell and CMD | No separate action. The model's instructions forbid typing shell commands into Windows windows, but nothing technically blocks it |
 | Bash | Only inside the temporary virtual Ubuntu, up to 25 seconds per command |
 | Internet | Through the extension in your Chrome. The virtual Ubuntu has no outbound access |
-| Controlling the browser | Content of its own background tabs. A page you have open can be viewed and drawn on, but not controlled. Tab groups can be listed, expanded and collapsed |
+| Controlling the browser | Your open tabs that a task needs, and its own background tabs. Tabs are not brought forward. Tab groups can be listed, expanded and collapsed |
 | Talking source code | Files from `list_sources`, one fragment at a time after review |
 | Task length | Up to 350 steps |
 | Harness tools | Terminal, files, web, skills and subagents are disabled in `account.yml`. Harness runs in read-only mode |

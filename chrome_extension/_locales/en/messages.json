@@ -3,7 +3,7 @@
     "message": "Talking · My Chrome"
   },
   "description": {
-    "message": "Controls Talking's own background tabs in this Chrome profile"
+    "message": "Lets Talking work with the tabs of this Chrome profile"
   },
   "title": {
     "message": "Talking · Website access"
@@ -12,7 +12,7 @@
     "message": "Checking the connection…"
   },
   "about": {
-    "message": "Access to all HTTP and HTTPS sites in this profile. Talking sends the model the text of pages in its background tabs. To take a tab over, select it."
+    "message": "Access to all HTTP and HTTPS sites in this profile. Talking sends the model the text of the tabs a task needs. It uses an open tab first and opens a new one in the background when there is none."
   },
   "disable": {
     "message": "Turn access off"

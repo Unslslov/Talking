@@ -65,7 +65,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 **Control**
 
 - **Windows programs.** Finds and starts apps, presses buttons, fills in fields, scrolls, drags and types.
-- **Your own Chrome.** Works in background tabs of your profile, with your existing sign-ins.
+- **Your own Chrome.** Works in the tab you already have open, or opens one in the background, with your existing sign-ins.
 - **Ubuntu desktop.** Runs a separate virtual machine that resets after every task.
 - **Drawing on the screen.** Ask where something is, and Talking points it out with boxes, arrows, lines and labels, over programs and over open pages in Chrome. It does not click anything.
 - **Short answers.** The result comes first, in a sentence or two, with lists and links where they help.

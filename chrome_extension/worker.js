@@ -1,14 +1,16 @@
 const origins = ['https://*/*','http://*/*']
 const sleep = n => new Promise(resolve=>setTimeout(resolve,n))
 let port, session, current, version, busy=false
-const owned = new Set()
-function forget(id) {
-  owned.delete(id)
-  if (id===current) { current=undefined; version=undefined }
+// Tabs opened by Talking, the user's tabs taken into the task, and those that
+// were only offered to the model by their titles.
+const owned = new Set(), lent = new Set(), offered = new Set()
+function reset() {
+  owned.clear();lent.clear();offered.clear();current=undefined;version=undefined
 }
-chrome.tabs.onActivated.addListener(({tabId})=>forget(tabId))
+function forget(id) {
+  for (const list of [owned,lent,offered]) list.delete(id)
+}
 chrome.tabs.onRemoved.addListener(forget)
-chrome.tabs.onDetached.addListener(forget)
 
 function web(address) {
   const u=new URL(address)
@@ -17,9 +19,28 @@ function web(address) {
   return u
 }
 
-// This function runs in the isolated extension world of a single owned tab.
+// This function runs in the isolated extension world of a single tab.
 function interact({action,id,text,stamp}) {
-  if (!document.hidden && document.hasFocus()) return {error:'Вкладка активна. Управление остановлено.'}
+  // The user's own input in the page goes first. Looking at it changes nothing.
+  if (!globalThis.__talkingHand) {
+    const hand=globalThis.__talkingHand={at:0}
+    for (const type of ['keydown','pointerdown','wheel'])
+      addEventListener(type,e=>{if (e.isTrusted) hand.at=Date.now()},{capture:true,passive:true})
+  }
+  const media=()=>{
+    // Silent videos are decoration.
+    const all=[...document.querySelectorAll('video,audio')].filter(e=>!e.muted && (e.currentSrc||e.srcObject))
+    const info=navigator.mediaSession, now=info?.metadata, state=info?.playbackState
+    const known=all.length>0 || state==='playing' || state==='paused'
+    return {known,present:known||!!now,playing:all.some(e=>!e.paused && !e.ended)||state==='playing',
+      title:now?[now.title,now.artist].filter(Boolean).join(' — ').slice(0,160):'',
+      touched:navigator.userActivation?.hasBeenActive!==false}
+  }
+  if (action==='media') return media()
+  if (action==='draft') return {draft:[...document.querySelectorAll('textarea,input,[contenteditable=true]')].some(e=>
+    e.isContentEditable ? e.textContent.trim() : /^(textarea|text|email|url|tel|number)$/.test(e.type) && e.value!==e.defaultValue && e.value.trim())}
+  if (action!=='inspect' && action!=='images' && document.hasFocus() && Date.now()-globalThis.__talkingHand.at<2500)
+    return {busy:true}
   const cache=globalThis.__talkingView
   const label=e=>[e.tagName,e.getAttribute('aria-label'),e.getAttribute('placeholder'),e.title,
     e.innerText?.trim().slice(0,120)].filter(Boolean).join(' ').slice(0,180)
@@ -32,7 +53,7 @@ function interact({action,id,text,stamp}) {
     const items=[...new Set([...top,...list])].slice(0,130)
     const names=items.map(label)
     globalThis.__talkingView={stamp,items,names,href:location.href}
-    return {title:document.title.slice(0,180),body:(document.body?.innerText||'').slice(0,8500),
+    return {media:media(),title:document.title.slice(0,180),body:(document.body?.innerText||'').slice(0,8500),
       controls:names.map((name,i)=>[i,name])}
   }
   if (!cache || stamp!==cache.stamp || cache.href!==location.href) return {stale:true}
@@ -55,6 +76,8 @@ function interact({action,id,text,stamp}) {
     if (a && a.target && a.target!=='_self') return {link:a.href}
     if (a && (!/^https?:/.test(a.protocol) || a.hasAttribute('download'))) return {error:'Ссылка недоступна.'}
     e.click()
+    // Pause and playlists are not about starting.
+    if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(label(e))) return {play:true}
   } else if (action==='fill') {
     if (e.readOnly || typeof text!=='string') return {error:'Поле недоступно.'}
     if (e.isContentEditable) e.textContent=text
@@ -73,20 +96,102 @@ function interact({action,id,text,stamp}) {
   return {}
 }
 async function check(id) {
-  if (!owned.has(id)) throw Error('Вкладка закрыта или перешла под твоё управление.')
-  const tab=await chrome.tabs.get(id)
-  if (tab.active || tab.incognito || !owned.has(id)) {forget(id);throw Error('Работа с активной вкладкой остановлена.')}
+  if (!owned.has(id) && !lent.has(id)) throw Error('Вкладка закрыта.')
+  const tab=await chrome.tabs.get(id).catch(()=>null)
+  if (!tab || tab.incognito) {forget(id);throw Error('Вкладка закрыта.')}
   return tab
 }
 async function inject(id,params) {
-  const tab=await check(id)
-  web(tab.url)
-  const [res]=await chrome.scripting.executeScript({target:{tabId:id},func:interact,args:[params]})
-  if (!res?.result) throw Error('Страница не ответила.')
-  if (res.result.error) throw Error(res.result.error)
-  return res.result
+  for (let i=0;;i++) {
+    const tab=await check(id)
+    web(tab.url)
+    const [res]=await chrome.scripting.executeScript({target:{tabId:id},func:interact,args:[params]})
+    if (!res?.result) throw Error('Страница не ответила.')
+    if (res.result.error) throw Error(res.result.error)
+    if (!res.result.busy) return res.result
+    // The user is typing or clicking right here.
+    if (i>=40) throw Error('Пользователь сейчас сам работает в этой вкладке.')
+    await sleep(300)
+  }
 }
-// No tab contents are read and no personal tabs become owned by Talking.
+const host=u=>u.host.replace(/^www\./,'')
+const place=u=>host(u)+u.pathname.replace(/\/$/,'')+u.search
+/** Open web pages of the user, the most useful first. Private windows are left out. */
+async function pages() {
+  const list=[]
+  for (const tab of await chrome.tabs.query({})) {
+    if (tab.incognito || !/^https?:/.test(tab.url||'')) continue
+    list.push({tab,url:new URL(tab.url)})
+  }
+  return list.sort((a,b)=>!!b.tab.audible-!!a.tab.audible || (b.tab.lastAccessed||0)-(a.tab.lastAccessed||0))
+}
+/** Takes a tab into the task. Nothing in it changes and it is not brought forward. */
+async function take(tab) {
+  if (!owned.has(tab.id)) lent.add(tab.id)
+  current=tab.id
+  // Chrome unloads tabs that have not been used for long.
+  if (tab.discarded) {await chrome.tabs.reload(tab.id);await sleep(200)}
+}
+function offer(list) {
+  return list.slice(0,20).map(({tab,url})=>{
+    offered.add(tab.id)
+    return [tab.id,(tab.title||'').slice(0,100),(url.host+url.pathname).slice(0,120)]
+  })
+}
+async function create(url) {
+  const win=await chrome.windows.getLastFocused({windowTypes:['normal']})
+  if (win.incognito) throw Error('Выбери обычное окно Chrome.')
+  const tab=await chrome.tabs.create({windowId:win.id,url:url.href,active:false})
+  owned.add(tab.id);current=tab.id
+}
+const SEARCH=/^(google|yandex|ya|bing|duckduckgo)\.[a-z.]+$/
+/** An open tab of the same site is used first, a new one only when there is none. */
+async function visit(url) {
+  const list=(await pages()).filter(p=>host(p.url)===host(url))
+  const same=list.find(p=>place(p.url)===place(url))
+  const root=url.pathname==='/' && !url.search
+  const fits=same || (SEARCH.test(host(url)) ? null : list[0])
+  if (!fits) {await create(url);return {}}
+  await take(fits.tab)
+  const others=offer(list.filter(p=>p!==fits))
+  if (same || root) return {status:'Взята уже открытая вкладка пользователя.',others}
+  return {status:`Взята уже открытая вкладка этого сайта, адрес ${url.href} не открывался. Работай в ней. go откроет этот адрес прямо здесь, open с new=true в новой вкладке.`,others}
+}
+async function find(text) {
+  const words=(text||'').normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}.:]+/u).filter(Boolean)
+  const rated=(await pages()).map(p=>{
+    let address=p.url.href
+    try {address=decodeURI(address)} catch {}
+    const line=((p.tab.title||'')+' '+address).normalize('NFC').toLowerCase()
+    return {...p,hits:words.filter(w=>line.includes(w)).length}
+  })
+  const best=Math.max(0,...rated.map(p=>p.hits))
+  const list=rated.filter(p=>p.hits===best && (best || !words.length))
+  if (!list.length) return {status:'Среди открытых вкладок такой нет.'}
+  // One full match leaves nothing to choose from.
+  if (list.length===1 && words.length && best===words.length) {
+    await take(list[0].tab)
+    return {status:'Взята уже открытая вкладка пользователя.'}
+  }
+  return {status:'Выбери вкладку через tab с id из found.',found:offer(list)}
+}
+/** Whether something can be heard. The page knows better than the mark on its
+    tab, which stays for a couple of seconds after the sound ends. */
+async function heard(id) {
+  const m=await inject(id,{action:'media'}), tab=await check(id)
+  return {...m,playing:m.known?m.playing:!!tab.audible}
+}
+async function started(id) {
+  for (let i=0;i<20;i++) {
+    const m=await heard(id)
+    if (m.playing) return ''
+    if (i===19) return m.touched
+      ? 'Нажато, но воспроизведение не началось.'
+      : 'Нажато, но Chrome не пускает звук во вкладку, по которой человек ещё не кликал. Повторный клик не поможет. Попроси пользователя кликнуть по ней или один раз разрешить звук: значок слева от адреса, Настройки сайтов, Звук, Разрешать.'
+    await sleep(200)
+  }
+}
+// The content of tabs is not read here.
 function groupName(s) {
   return (s||'').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase()
 }
@@ -123,21 +228,29 @@ async function follow(link) {
   owned.add(created.id);current=created.id
 }
 async function run(q) {
-  if (q.action==='ping') return {connected:true,groups:!!chrome.tabGroups}
+  if (q.action==='ping') return {connected:true,groups:!!chrome.tabGroups,version:chrome.runtime.getManifest().version}
+  // Chrome reads the files of an unpacked extension again.
+  if (q.action==='reload') {setTimeout(()=>chrome.runtime.reload(),300);return {}}
   if (['groups','group_status','group_expand','group_collapse'].includes(q.action))
     return await groupCommand(q)
   if (q.session!==session) {
-    owned.clear(); current=undefined;version=undefined;session=q.session
+    reset();session=q.session
   }
-  let status='', images
+  let status='', images, others, found, play=false
   if (q.action==='open') {
+    const url=web(q.text)
+    if (q.new) await create(url)
+    else ({status='',others}=await visit(url))
+  } else if (q.action==='find') {
+    ({status,found}=await find(q.text))
+  } else if (q.action==='go') {
     const url=web(q.text).href
-    const win=await chrome.windows.getLastFocused({windowTypes:['normal']})
-    if (win.incognito) throw Error('Выбери обычное окно Chrome.')
-    const tab=await chrome.tabs.create({windowId:win.id,url,active:false})
-    if (tab.active) throw Error('Chrome активировал вкладку, управление остановлено.')
-    owned.add(tab.id);current=tab.id
+    await check(current)
+    if (lent.has(current) && (await inject(current,{action:'draft'})).draft)
+      throw Error('Во вкладке пользователя есть недописанный текст. Открой адрес через open с new=true.')
+    await chrome.tabs.update(current,{url})
   } else if (q.action==='tab') {
+    if (offered.has(q.id)) await take(await chrome.tabs.get(q.id).catch(()=>{throw Error('Вкладка закрыта.')}))
     await check(q.id);current=q.id
   } else if (q.action==='batch') {
     // All steps use the elements of one view. The first surprise stops the series.
@@ -150,6 +263,7 @@ async function run(q) {
         break
       }
       n++
+      play=!!result.play
       if (result.link) {
         await follow(result.link)
         if (n<q.steps.length) status=`Открыта новая вкладка. Выполнено шагов ${n} из ${q.steps.length}.`
@@ -160,27 +274,30 @@ async function run(q) {
   } else if (q.action!=='inspect') {
     if (!['click','fill','enter','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
     const result=await inject(current,{...q,stamp:version})
-    images=result.images
+    images=result.images;play=!!result.play
     if (result.link) await follow(result.link)
     if (result.stale) status='Страница изменилась, действие не выполнено. Выбери элемент заново.'
   }
   const id=current
-  if (id===undefined) return {url:'about:blank',controls:[],tabs:[...owned].map(n=>[n,'Фоновая вкладка'])}
+  if (id===undefined) return {url:'about:blank',controls:[],tabs:[],status,found}
   if (q.action!=='inspect') await sleep(250)
   for (let i=0;i<150;i++) {
     const tab=await check(id)
     if (tab.status==='complete') break
     await sleep(80)
   }
+  if (play && !status) status=await started(id)
   const tab=await check(id)
   version=crypto.randomUUID()
   const view=await inject(id,{action:'inspect',stamp:version})
-  await check(id)
+  const sound=view.media
+  view.media=sound.present||tab.audible
+    ? {playing:sound.known?sound.playing:!!tab.audible,title:sound.title||undefined} : undefined
   const tabs=[]
-  for (const n of owned) {
+  for (const n of [...owned,...lent]) {
     try {const t=await check(n);tabs.push([n,t.title?.slice(0,100)])} catch {forget(n)}
   }
-  return {...view,images,status,url:web(tab.url).origin+web(tab.url).pathname,tabs}
+  return {...view,images,status,found,same_site:others?.length?others:undefined,mine:owned.has(id),url:web(tab.url).origin+web(tab.url).pathname,tabs}
 }
 async function connect() {
   if (port || !await chrome.permissions.contains({origins}) || port) return
@@ -188,7 +305,7 @@ async function connect() {
   port=p
   p.onDisconnect.addListener(()=>{
     void chrome.runtime.lastError
-    if (port===p) {port=null;owned.clear();current=undefined}
+    if (port===p) {port=null;reset()}
   })
   p.onMessage.addListener(async ({id,request})=>{
     if (busy) {p.postMessage({id,result:{error:'Вкладка занята.'}});return}
@@ -205,7 +322,7 @@ chrome.runtime.onMessage.addListener((msg,from,send)=>{
   return true
 })
 chrome.permissions.onAdded.addListener(connect)
-chrome.permissions.onRemoved.addListener(()=>{port?.disconnect();port=null;owned.clear();current=undefined})
+chrome.permissions.onRemoved.addListener(()=>{port?.disconnect();port=null;reset()})
 chrome.runtime.onStartup.addListener(connect)
 chrome.runtime.onInstalled.addListener(connect)
 connect()

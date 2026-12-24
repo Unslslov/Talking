@@ -25,7 +25,6 @@ Harness в WSL не запустился. Можно обойтись без н�
 Недоступный инструмент => This tool is not available
 Достигнут предел шагов => The step limit is reached
 Передать модели названия программ и заголовки окон всех мониторов? => Send the model the names of programs and window titles from all monitors?
-Разрешить доступ к фоновым вкладкам Talking в личном Chrome? На страницах могут быть рабочие данные. => Allow access to Talking's background tabs in your Chrome? The pages may contain work data.
 Передать модели текст выбранного окна? => Send the model the text of the selected window?
 Выбери окно => Select a window
 Определяю тип запроса · {} => Checking the type of request · {}
@@ -76,6 +75,9 @@ Harness в WSL не запустился. Можно обойтись без н�
 Собери talking-bridge.exe => Build talking-bridge.exe
 Обработчик зарегистрирован. Перезагрузи расширение Talking. => The handler is registered. Reload the Talking extension.
 Проверь расширение Talking в Chrome и регистрацию обработчика => Check the Talking extension in Chrome and the handler registration
+Разрешить доступ к вкладкам личного Chrome, в том числе уже открытым? На страницах могут быть рабочие данные. => Allow access to the tabs of your Chrome, including those already open? The pages may contain work data.
+Обновляю расширение Chrome => Updating the Chrome extension
+Расширение Talking в Chrome устарело. Открой chrome://extensions и нажми круглую стрелку на карточке Talking => The Talking extension in Chrome is outdated. Open chrome://extensions and press the round arrow on the Talking card
 Связь с Chrome прервана => The connection to Chrome was lost
 Уточни название группы Chrome => Give the exact name of the Chrome group
 Группы Chrome · показать список {} => Chrome groups · list {}
@@ -284,18 +286,17 @@ Windows не открыла этот курсор => Windows could not open this
 Файл изменился => The file has changed
 Окно не отдаёт изображение => The window does not provide an image
 # Messages of the Chrome extension
+Вкладка закрыта. => The tab is closed.
+Пользователь сейчас сам работает в этой вкладке. => The user is working in this tab right now.
+Во вкладке пользователя есть недописанный текст. Открой адрес через open с new=true. => The user's tab holds unfinished text. Open the address with open and new=true.
 Для этой страницы автоматизация недоступна. => This page cannot be automated.
-Вкладка активна. Управление остановлено. => The tab is active, so control has stopped.
 Ссылка недоступна. => This link is not available.
 Поле недоступно. => The field is not available.
 Нет доступного поля ввода. => There is no available input field.
 Неизвестное действие => Unknown action
-Вкладка закрыта или перешла под твоё управление. => The tab was closed or passed to your control.
-Работа с активной вкладкой остановлена. => Work with the active tab has stopped.
 Страница не ответила. => The page did not answer.
 Укажи название группы. => Give the name of the group.
 Выбери обычное окно Chrome. => Use a regular Chrome window.
-Chrome активировал вкладку, управление остановлено. => Chrome activated the tab, so control has stopped.
 Недоступная команда Chrome. => This Chrome command is not available.
 Страница изменилась. Выполнено шагов {} из {}. Выбери элемент заново. => The page has changed. Steps done: {} of {}. Choose the element again.
 Открыта новая вкладка. Выполнено шагов {} из {}. => A new tab was opened. Steps done: {} of {}.
