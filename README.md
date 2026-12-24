@@ -88,7 +88,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 
 **Safety**
 
-- **A pause before risky steps.** Talking asks before paying, sending, deleting, installing or changing access. You can allow messages, deleting or everything on one site or in one program, right in the question or in Settings. Paying and access are always asked about. A task that goes from the browser to your files asks once. Commands run in a [terminal of their own](docs/how-it-works.md#the-agent-terminal), as a separate Windows user without internet that cannot delete your files.
+- **A pause before risky steps.** Talking asks before paying, sending, deleting, installing or changing access. You can allow messages, deleting or everything on one site or in one program, right in the question or in Settings. Paying and access are always asked about. A task that goes from the browser to your files asks once. Commands run in a [terminal of their own](docs/how-it-works.md#the-agent-terminal), as a separate Windows user without internet that deletes files only if you allow it.
 - **Restrictions.** Forbid deleting, editing, sending, starting programs or taking screenshots.
 - **Silence is not consent.** The agent's confirmations wait for your answer.
 - **Quick stop.** Press **Esc** twice, or **Ctrl + Alt + F12** to also turn off the microphone and bring confirmations back.

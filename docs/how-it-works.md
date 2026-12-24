@@ -62,10 +62,10 @@ An allowed place is trust in everyone who writes there. If a stranger can write 
 Commands of the agent run as a separate Windows user, `TalkingAgent`. Windows enforces its limits, so they hold whatever the model has been told:
 
 - It has no internet: a rule of Windows Firewall blocks everything this user sends out.
-- It does not see your personal files. A task names a folder, and until the task ends the user may read, change and add files there. It cannot delete or rename them. Drives as a whole, Windows, program folders, `AppData` and folders with keys such as `.ssh` are never given.
+- It does not see your personal files. A task names a folder, and until the task ends the user may read, change and add files there. To delete or rename, it asks you once for that folder, and the answer holds until the task ends. Deleted files do not go to the Recycle Bin. With **Settings → Forbid deleting files** it cannot do this at all. Drives as a whole, Windows, program folders, `AppData` and folders with keys such as `.ssh` are never given.
 - It cannot see your windows or the clipboard, and everything it has started ends with the command.
 
-Changing includes emptying: a file can be overwritten, and Talking does not keep copies. Use a folder under version control for work that matters. `git commit` does not work there, because Git renames its files. Programs installed only for your user are not available either. Files outside your profile that every user of the computer may read stay readable.
+Changing includes emptying: a file can be overwritten, and Talking does not keep copies. Use a folder under version control for work that matters. `git commit` needs the permission to delete, because Git renames its own files. Programs installed only for your user are not available either. Files outside your profile that every user of the computer may read stay readable.
 
 To turn it on, open **Connections → Agent terminal** and press **Set up**. Windows asks for an administrator once, because a user and a firewall rule are created by the script [`native/sandbox.ps1`](../native/sandbox.ps1). Then Talking tries to delete a file, read a private one, write outside its folder and go online as this user. If any of that works, the terminal stays off. **Remove** deletes the user, its files and the rule.
 

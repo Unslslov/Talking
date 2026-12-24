@@ -148,8 +148,8 @@ const russian: Record<string, string> = {
     "Обязательна только связь с моделью. Остальное ставь, если нужно.",
   "Check components": "Проверить компоненты",
   "Agent terminal": "Терминал агента",
-  "Commands run as a separate Windows user, TalkingAgent. It has no internet, cannot open your personal folders except the one a task needs, and cannot delete your files there. Windows will ask for an administrator once. Then Talking tests all of this and turns the terminal on only if the test passes.":
-    "Команды идут от отдельного пользователя Windows, TalkingAgent. У него нет интернета, твои личные папки ему закрыты, кроме той, что нужна задаче, и удалить в ней твои файлы он не может. Windows один раз попросит согласие администратора. Потом Talking сам всё это проверит и включит терминал, только если проверка пройдена.",
+  "Commands run as a separate Windows user, TalkingAgent. It has no internet, cannot open your personal folders except the one a task needs, and deletes or renames files there only if you allow it. Windows will ask for an administrator once. Then Talking tests all of this and turns the terminal on only if the test passes.":
+    "Команды идут от отдельного пользователя Windows, TalkingAgent. У него нет интернета, твои личные папки ему закрыты, кроме той, что нужна задаче, а удалять и переименовывать в ней файлы он может только с твоего разрешения. Windows один раз попросит согласие администратора. Потом Talking сам всё это проверит и включит терминал, только если проверка пройдена.",
   "Set up": "Настроить",
   "Set up again": "Настроить заново",
   "Setting up and testing. Allow it in the Windows window…":

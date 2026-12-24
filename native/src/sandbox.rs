@@ -1,9 +1,10 @@
 //! The agent's own terminal. Commands never run as the user of this computer. They
 //! run as a separate user of Windows, TalkingAgent, that has no network, sees only
-//! the folder it was given and cannot delete the user's files there. Windows itself
+//! the folder it was given and deletes nothing there without a permission. Windows itself
 //! enforces this, so it holds even if a page has talked the agent into something.
 use super::*;
 use base64::Engine;
+use serde::{Deserialize, Serialize};
 use std::{io::Read, io::Write, os::windows::io::FromRawHandle, path::Path};
 use windows::{
     core::{HSTRING, PWSTR},
@@ -17,7 +18,7 @@ use windows::{
 const USER: &str = "TalkingAgent";
 const STAGE: &str = "TalkingAgent";
 /// Folders that are open for the terminal until the task ends.
-static OPEN: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+static OPEN: Mutex<Vec<(PathBuf, Level)>> = Mutex::new(vec![]);
 fn base() -> PathBuf {
     PathBuf::from(std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into()))
         .join("Talking")
@@ -122,8 +123,8 @@ impl Sid {
         }
     }
 }
-/// Reading and running, and with `write` also changing and adding. The rights to
-/// delete and to rename are refused by name, whoever else may have them.
+/// Reading and running, changing and adding, deleting and renaming. Until the user
+/// allows the last ones, they are refused by name, whoever else may have them.
 const LOOK: u32 = 0x1200A9;
 const CHANGE: u32 = 0x120116;
 const DROP: u32 = 0x10000 | 0x40;
@@ -195,28 +196,38 @@ fn access(folder: &Path, sid: &Sid, entries: &[EXPLICIT_ACCESS_W]) -> Result<()>
         set
     }
 }
-fn admit(folder: &Path, sid: &Sid, write: bool) -> Result<()> {
-    access(folder, sid, &admission(sid, write))
+/// What the terminal may do in a folder. Each level includes the previous ones.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Serialize, Deserialize)]
+enum Level {
+    Look,
+    Change,
+    Drop,
 }
-fn admission(sid: &Sid, write: bool) -> [EXPLICIT_ACCESS_W; 2] {
-    let rights = if write { LOOK | CHANGE } else { LOOK };
-    [
-        sid.entry(DENY_ACCESS, DROP, true),
-        sid.entry(GRANT_ACCESS, rights, true),
-    ]
+fn admit(folder: &Path, sid: &Sid, level: Level) -> Result<()> {
+    access(folder, sid, &admission(sid, level))
 }
-fn note(open: &[PathBuf]) -> Result<()> {
+fn admission(sid: &Sid, level: Level) -> Vec<EXPLICIT_ACCESS_W> {
+    let grant = |rights| sid.entry(GRANT_ACCESS, rights, true);
+    let deny = sid.entry(DENY_ACCESS, DROP, true);
+    match level {
+        Level::Look => vec![deny, grant(LOOK)],
+        Level::Change => vec![deny, grant(LOOK | CHANGE)],
+        Level::Drop => vec![grant(LOOK | CHANGE | DROP)],
+    }
+}
+fn note(open: &[(PathBuf, Level)]) -> Result<()> {
     save(&journal(), &serde_json::to_vec(open)?)
 }
-fn open(folder: &Path, write: bool) -> Result<()> {
+fn open(folder: &Path, level: Level) -> Result<()> {
     let mut list = OPEN.lock().unwrap_or_else(|e| e.into_inner());
-    if list.iter().any(|p| p == folder) {
+    if list.iter().any(|(p, l)| p == folder && *l == level) {
         return Ok(());
     }
     // Written down first: if Talking is closed now, the next start will clean up.
-    list.push(folder.to_owned());
+    list.retain(|(p, _)| p != folder);
+    list.push((folder.to_owned(), level));
     note(&list)?;
-    admit(folder, &Sid::agent()?, write)
+    admit(folder, &Sid::agent()?, level)
         .with_context(|| format!("Не удалось открыть папку терминалу: {}", folder.display()))
 }
 /// Takes the folders of the finished task back.
@@ -226,7 +237,7 @@ pub fn close() {
         return;
     }
     if let Ok(sid) = Sid::agent() {
-        list.retain(|p| p.exists() && access(p, &sid, &[]).is_err())
+        list.retain(|(p, _)| p.exists() && access(p, &sid, &[]).is_err())
     }
     let _ = note(&list);
 }
@@ -237,6 +248,46 @@ pub fn sweep() {
         *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = left;
         close()
     }
+}
+/// What this command may do. Deleting is forbidden by the setting or allowed by
+/// the user, once for a folder in a task. The words of the command do not matter:
+/// without the permission Windows refuses, whatever is written there.
+fn level(rt: &Runtime, folder: &Path, command: &str, drop: bool) -> Result<Level> {
+    let options = rt.lock().options.clone();
+    if options["no_edit"] == true {
+        return Ok(Level::Look);
+    }
+    let known = {
+        let d = rt.lock();
+        let known = d.drops.iter().find(|(p, _)| p == folder);
+        known.map(|(_, yes)| *yes)
+    };
+    if options["no_delete"] == true {
+        ensure!(!drop, "Удаление и переименование запрещены в настройках");
+        return Ok(Level::Change);
+    }
+    let yes = match known {
+        Some(yes) => yes,
+        None if !drop => false,
+        None => {
+            let yes = options["pause"] != true
+                || rt.ask(
+                    &format!(
+                        "Разрешить терминалу агента удалять и переименовывать файлы в этой папке до конца задачи? Удалённое не попадёт в корзину\n{}\n{command}",
+                        folder.display()
+                    ),
+                    None,
+                    false,
+                )? == "yes";
+            rt.lock().drops.push((folder.to_owned(), yes));
+            yes
+        }
+    };
+    ensure!(
+        yes || !drop,
+        "Пользователь не разрешил удалять и переименовывать файлы в этой папке"
+    );
+    Ok(if yes { Level::Drop } else { Level::Change })
 }
 fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
@@ -514,7 +565,8 @@ pub fn step(rt: &Runtime, a: &V) -> Result<V> {
         folder.display()
     ))?;
     if !inside(&folder, &work()) {
-        open(&folder, rt.lock().options["no_edit"] != true)?
+        let level = level(rt, &folder, command, a["delete"] == true)?;
+        open(&folder, level)?
     }
     let first: String = command
         .lines()
@@ -651,7 +703,7 @@ fn examine(password: &str) -> Result<()> {
         // as in folders in the root of a drive.
         let all = Sid::of_all()?;
         access(&place, &all, &[all.entry(GRANT_ACCESS, 0x1301BF, true)])?;
-        admit(&place, &sid, true)?;
+        admit(&place, &sid, Level::Change)?;
         let never = AtomicBool::new(false);
         let (text, _) = execute(password, &script, &work(), &never, 60)?;
         let line = text.lines().rev().find(|l| l.starts_with('{'));
@@ -706,8 +758,9 @@ mod tests {
             one[k] = V::Null;
             assert!(verdict(&one).is_err())
         }
-        // Neither deleting nor changing rights is ever given.
-        assert_eq!((LOOK | CHANGE) & (DROP | 0x40000 | 0x80000), 0);
+        // Changing the rights themselves is never given.
+        assert_eq!((LOOK | CHANGE | DROP) & (0x40000 | 0x80000), 0);
+        assert_eq!((LOOK | CHANGE) & DROP, 0);
     }
     unsafe fn entries(list: *mut ACL, sid: &Sid) -> Vec<(u8, u32)> {
         let mut out = vec![];
@@ -729,15 +782,20 @@ mod tests {
         let common = all.entry(GRANT_ACCESS, 0x1301BF, true);
         unsafe {
             let first = renew(std::ptr::null_mut(), &all, &[common])?;
-            let with = renew(first, &agent, &admission(&agent, true))?;
+            let with = renew(first, &agent, &admission(&agent, Level::Change))?;
             assert_eq!(entries(with, &agent), [(1, DROP), (0, LOOK | CHANGE)]);
             // The refusal stands before every permission.
             let mut top = std::ptr::null_mut();
             GetAce(with, 0, &mut top)?;
             assert_eq!((*top.cast::<ACCESS_ALLOWED_ACE>()).Header.AceType, 1);
             // The same again adds nothing, and only for reading takes the rest away.
-            let less = renew(with, &agent, &admission(&agent, false))?;
+            let less = renew(with, &agent, &admission(&agent, Level::Look))?;
             assert_eq!(entries(less, &agent), [(1, DROP), (0, LOOK)]);
+            // The permission to delete leaves no refusal behind.
+            let more = renew(less, &agent, &admission(&agent, Level::Drop))?;
+            assert_eq!(entries(more, &agent), [(0, LOOK | CHANGE | DROP)]);
+            let less = renew(more, &agent, &admission(&agent, Level::Change))?;
+            assert_eq!(entries(less, &agent), [(1, DROP), (0, LOOK | CHANGE)]);
             forget(less, &agent)?;
             assert!(entries(less, &agent).is_empty());
             assert_eq!(entries(less, &all), [(0, 0x1301BF)]);

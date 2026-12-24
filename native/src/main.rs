@@ -215,6 +215,8 @@ struct State {
     web: bool,
     /// The user's answer about leaving Chrome for this computer in this task.
     crossed: Option<bool>,
+    /// Where the agent's terminal was allowed or refused to delete in this task.
+    drops: Vec<(PathBuf, bool)>,
     /// The microphone listens for the wake word. A conversation is in the options.
     named: bool,
     /// The running task was given by voice, so its questions are answered by voice.
@@ -791,6 +793,7 @@ impl Runtime {
         d.urgent = false;
         d.web = false;
         d.crossed = None;
+        d.drops.clear();
         d.task.clone_from(&text);
         d.trail = V::Null;
         d.doing.clear();
@@ -1248,6 +1251,7 @@ fn main() {
                     named: false,
                     web: false,
                     crossed: None,
+                    drops: vec![],
                     stray: false,
                     aloud: false,
                     worn: None,
