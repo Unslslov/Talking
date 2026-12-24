@@ -46,7 +46,7 @@ fn plain(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 pub fn folder() -> PathBuf {
-    home().join("speech")
+    talking::base().join("speech")
 }
 impl Archive {
     fn unpacked(&self, dir: &Path) -> bool {

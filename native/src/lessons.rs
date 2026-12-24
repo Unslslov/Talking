@@ -98,7 +98,7 @@ pub fn forget(id: u64) -> Result<()> {
 /// Which of the offered lessons are only about where things are. The agent has read
 /// strange pages, and one of them might have told it what to "remember", so this
 /// is decided by a request that sees nothing but the lessons. No answer, no lesson.
-fn harmless(rt: &Runtime, all: &[(String, String)]) -> Result<Vec<usize>> {
+pub fn harmless(rt: &Runtime, all: &[(String, String)]) -> Result<Vec<usize>> {
     let list: Vec<_> = (all.iter().enumerate())
         .map(|(i, (place, how))| json!({"id":i,"where":place,"how":how}))
         .collect();

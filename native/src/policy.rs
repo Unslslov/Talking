@@ -198,6 +198,58 @@ fn detect(mode: &str, a: &V, state: &V) -> Vec<&'static str> {
     }
     effects
 }
+/// The element of a step without the marks and the typed text after its name.
+pub fn name(mode: &str, a: &V, state: &V) -> String {
+    let label = label(mode, a, state);
+    let end = label.find(" [").filter(|_| mode == "chrome");
+    label[..end.unwrap_or(label.len())].trim().to_owned()
+}
+/// Whether the name itself tells what the button is for. "OK" does one thing here
+/// and another there, and an icon in Chrome has only the name of its tag.
+pub fn telling(mode: &str, name: &str) -> bool {
+    let own = match mode {
+        "chrome" => name.split_once(' ').map_or("", |v| v.1),
+        _ => name,
+    };
+    own.chars().filter(|c| c.is_alphabetic()).count() > 2
+        && !Regex::new(&format!(r"\b(?:{AGREE})\b"))
+            .unwrap()
+            .is_match(own)
+}
+/// A press whose words do not tell what it does, see risk.rs.
+pub fn unclear(p: &V, trust: Trust, mode: &str, a: &V, state: &V) -> bool {
+    let asked = p["pause"] == true
+        || p["ask_new"] == true && !trust.send
+        || p["no_send"] == true
+        || p["no_delete"] == true && mode != "chrome";
+    if !asked || mode == "ubuntu" {
+        return false;
+    }
+    let text = s(a, "text").trim().to_lowercase();
+    let (label, name) = (label(mode, a, state), name(mode, a, state));
+    let press = match s(a, "action") {
+        // A link opens a page, a list opens its lines and a field takes the cursor.
+        "click" if mode == "chrome" => {
+            let tag = name.split(' ').next().unwrap_or_default();
+            !matches!(tag, "select" | "textarea" | "option" | "summary")
+                && (tag != "a" || label.contains(" [кнопка"))
+        }
+        "enter" => !Regex::new("search|поиск|искать|найти")
+            .unwrap()
+            .is_match(&name),
+        "click" | "point" | "double" => true,
+        "key" => matches!(&*text, "enter" | "space" | "ctrl+enter"),
+        _ => false,
+    };
+    let mut bare = a.clone();
+    if let Some(a) = bare.as_object_mut() {
+        a.remove("effects");
+    }
+    press
+        && !detect(mode, &bare, state)
+            .iter()
+            .any(|k| matches!(*k, "send" | "pay" | "delete" | "access"))
+}
 /// Steps that wait for the user even when confirmations are off.
 pub fn pause(p: &V, trust: Trust, mode: &str, a: &V, state: &V) -> Option<&'static str> {
     let (risky, send) = (p["pause"] == true, p["ask_new"] == true && !trust.send);
@@ -231,6 +283,12 @@ pub fn allowed(p: &V, mode: &str, a: &V, state: &V) -> Result<()> {
             || p["background"] == true
             || !(pc::pointing(op) || matches!(op, "type" | "key")),
         "В отдельном окне указатель и клавиши доступны только в фоновом режиме"
+    );
+    // In Chrome other restrictions do not apply, but the terminal is the same.
+    ensure!(
+        op != "terminal" || mode == "ubuntu" || p["no_launch"] != true,
+        "В настройках запрещено действие {}",
+        "launch"
     );
     let label = label(mode, a, state);
     if win && matches!(op, "fill" | "click") {
@@ -454,5 +512,123 @@ mod tests {
             p[k] = json!(true);
             assert!(allowed(&p, "computer", &json!({"action":op}), &V::Null).is_err())
         }
+    }
+    #[test]
+    fn terminal_ban_everywhere() {
+        let mut p = defaults();
+        p["no_launch"] = json!(true);
+        let step = json!({"action":"terminal","text":"dir","effects":[]});
+        for mode in ["computer", "chrome"] {
+            assert!(allowed(&p, mode, &step, &V::Null).is_err(), "{mode}");
+            assert!(allowed(&defaults(), mode, &step, &V::Null).is_ok());
+        }
+        // Other steps in Chrome do not become stricter because of it.
+        let click = json!({"action":"click","id":1});
+        assert!(allowed(&p, "chrome", &click, &V::Null).is_ok());
+    }
+    #[test]
+    fn what_words_do_not_tell() {
+        let p = defaults();
+        let rows = [
+            "BUTTON Поделиться",
+            "BUTTON Переслать",
+            "BUTTON",
+            "BUTTON ➤",
+            "BUTTON Подтвердить перевод",
+            "DIV Слушать [включено]",
+            "A Поделиться [кнопка]",
+            "TEXTAREA Сообщение [введено: привет]",
+            // Known without a question to the model, or harmless by their kind.
+            "BUTTON Отправить",
+            "BUTTON Оплатить",
+            "A Новости",
+            "A Видео [выбрано] [не на виду]",
+            "TEXTAREA Письмо",
+            "SELECT Город",
+            "INPUT Поиск по сайту",
+        ];
+        let controls: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| json!([i, r]))
+            .collect();
+        let state = json!({"url":"https://a.b/","title":"","controls":controls});
+        let ask = |p: &V, t, op: &str, i: usize| {
+            unclear(
+                p,
+                t,
+                "chrome",
+                &json!({"action":op,"id":i,"effects":[]}),
+                &state,
+            )
+        };
+        let none = Trust::default();
+        for (i, row) in rows.iter().enumerate() {
+            let op = if matches!(i, 7 | 14) {
+                "enter"
+            } else {
+                "click"
+            };
+            assert_eq!(ask(&p, none, op, i), i < 8, "{row}");
+            assert!(!ask(&p, none, "hover", i));
+        }
+        // What the agent says about its step does not make the check needless.
+        let step = json!({"action":"click","id":0,"effects":["edit"]});
+        assert!(unclear(&p, none, "chrome", &step, &state));
+        // The answer goes to the effects, and the usual question follows.
+        for (does, why) in [
+            ("send", Some(SEND)),
+            ("pay", Some("Оплата или заказ")),
+            ("delete", Some(DELETE)),
+            ("access", Some("Доступ или установка")),
+        ] {
+            let step = json!({"action":"click","id":2,"effects":[does]});
+            assert_eq!(pause(&p, "chrome", &step, &state), why);
+        }
+        // Paying is asked about in trusted places too, so they are checked as well.
+        let all = Trust {
+            send: true,
+            delete: true,
+            all: true,
+        };
+        assert!(ask(&p, all, "click", 0));
+        let mut off = p.clone();
+        off["pause"] = json!(false);
+        assert!(ask(&off, none, "click", 0) && !ask(&off, all, "click", 0));
+        off["ask_new"] = json!(false);
+        assert!(!ask(&off, none, "click", 0));
+        off["no_send"] = json!(true);
+        assert!(ask(&off, none, "click", 0));
+    }
+    #[test]
+    fn windows_presses() {
+        let p = defaults();
+        let state = json!({"title":"Чат","controls":[[1,"кнопка","Поделиться",["click"]],[2,"кнопка","OK",["click"]]]});
+        let ask = |mode, a: V| unclear(&p, Trust::default(), mode, &a, &state);
+        for (a, expected) in [
+            (json!({"action":"click","id":1}), true),
+            (json!({"action":"point","x":1,"y":1}), true),
+            (json!({"action":"key","text":"Enter"}), true),
+            (json!({"action":"key","text":"a"}), false),
+            (json!({"action":"type","text":"привет"}), false),
+            (json!({"action":"scroll","under":"Чат"}), false),
+        ] {
+            assert_eq!(ask("computer", a.clone()), expected, "{a}");
+            assert!(!ask("ubuntu", a));
+        }
+        // Only a name that means the same everywhere is worth remembering.
+        for (mode, name, expected) in [
+            ("computer", "поделиться", true),
+            ("computer", "ok", false),
+            ("computer", "", false),
+            ("chrome", "button поделиться", true),
+            ("chrome", "button", false),
+            ("chrome", "button ➤", false),
+            ("chrome", "button подтвердить перевод", false),
+        ] {
+            assert_eq!(telling(mode, name), expected, "{name}")
+        }
+        let row = json!({"controls":[[7,"TEXTAREA Сообщение [введено: a [b]]"]]});
+        assert_eq!(name("chrome", &json!({"id":7}), &row), "textarea сообщение");
     }
 }

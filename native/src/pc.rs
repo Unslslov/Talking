@@ -913,16 +913,45 @@ impl Computer {
             Aim::One(from)
         })
     }
-    /// The name of the element under the target of a pointer step.
-    pub fn under(&self, a: &V) -> Option<String> {
+    /// The element under the target of a pointer step.
+    fn hit(&self, a: &V) -> Option<&Control> {
         let h = self.current.as_ref()?.valid().ok()?;
         let (Aim::One(p) | Aim::Two(_, p)) = self.aim(h, a).ok()?;
         self.items
             .values()
-            .filter_map(|c| Some((area(&c.e).ok()?, &c.name)))
-            .filter(|(r, name)| holds(r, p) && !name.is_empty())
+            .filter_map(|c| Some((area(&c.e).ok()?, c)))
+            .filter(|(r, c)| holds(r, p) && !c.name.is_empty())
             .min_by_key(|(r, _)| i64::from(r.right - r.left) * i64::from(r.bottom - r.top))
-            .map(|(_, name)| name.clone())
+            .map(|(_, c)| c)
+    }
+    pub fn under(&self, a: &V) -> Option<String> {
+        self.hit(a).map(|c| c.name.clone())
+    }
+    /// A press here only opens, selects or puts the cursor somewhere.
+    pub fn passive(&self, a: &V) -> bool {
+        let found = match s(a, "action") {
+            "click" => choose(a).ok().and_then(|id| self.items.get(&id)),
+            op if pointing(op) => self.hit(a),
+            _ => None,
+        };
+        found.is_some_and(|c| {
+            c.e.get_control_type().is_ok_and(|v| {
+                matches!(
+                    v,
+                    ControlType::ComboBox
+                        | ControlType::DataItem
+                        | ControlType::Edit
+                        | ControlType::Header
+                        | ControlType::HeaderItem
+                        | ControlType::Hyperlink
+                        | ControlType::ListItem
+                        | ControlType::ScrollBar
+                        | ControlType::Slider
+                        | ControlType::TabItem
+                        | ControlType::TreeItem
+                )
+            })
+        })
     }
     /// Acts through window messages. The user's mouse and focus are not touched.
     fn virtual_step(&mut self, rt: &Runtime, h: HWND, a: &V) -> Result<()> {

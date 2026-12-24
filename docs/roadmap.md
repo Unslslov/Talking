@@ -11,5 +11,5 @@ The goal is a counterpart to Skydive for Windows. Talking does not build its own
 | Working ahead | Recognition while you speak, a pause at the agent's name, opening programs mid-phrase, a request to the model at a short pause | Carrying out more kinds of steps mid-phrase |
 | Corrections on the go | By voice and text, the model's reply is interrupted at once | Editing a single step of a series |
 | Hints | Boxes, circles, arrows, lines, texts and paths over programs and Chrome pages | Step-by-step guidance |
-| Protection | Rules based on the action and the place, a pause before risky steps | A separate supervising model |
+| Protection | Rules based on the action and the place, a separate check of unclear buttons, a pause before risky steps | A check of the whole plan of a task |
 | Installation | Optional components, an in-app check | A ready-made installer, the extension in the Chrome Web Store |

@@ -23,8 +23,17 @@ pub fn root() -> PathBuf {
         .unwrap()
         .to_owned()
 }
-pub fn home() -> PathBuf {
+static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+/// Where the installed app keeps its files.
+pub fn base() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).join("Talking")
+}
+pub fn home() -> PathBuf {
+    HOME.get().cloned().unwrap_or_else(base)
+}
+/// Another folder for this process. Only the first call counts.
+pub fn rehome(path: PathBuf) {
+    let _ = HOME.set(path);
 }
 pub fn save(path: &Path, data: &[u8]) -> Result<()> {
     let dir = path.parent().unwrap();

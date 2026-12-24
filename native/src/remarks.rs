@@ -118,7 +118,7 @@ fn judge(rt: &Runtime, batch: &[Remark]) -> Result<V> {
         lang::speech(),
         json!(said)
     );
-    aside(rt, &prompt)
+    agent::parse(&aside(rt, &prompt)?.to_string())
 }
 /// A question to the model apart from the agent. It knows nothing of the pages the
 /// agent has read, so what is written there has no power over the answer.
@@ -139,7 +139,7 @@ pub fn aside(rt: &Runtime, prompt: &str) -> Result<V> {
         }
         reply?
     };
-    agent::parse(s(&reply, "answer"))
+    agent::object(s(&reply, "answer"))
 }
 fn open(rt: &Runtime, side: &mut Option<acp::Client>, model: &str) -> Result<()> {
     if !side.as_mut().is_some_and(|c| {

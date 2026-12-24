@@ -5,6 +5,8 @@ mod audio;
 mod direct;
 mod draw;
 mod files;
+#[cfg(test)]
+mod flow;
 mod hand;
 mod health;
 mod hex;
@@ -21,6 +23,7 @@ mod phone;
 mod policy;
 mod process;
 mod remarks;
+mod risk;
 mod sandbox;
 mod screens;
 mod series;
@@ -45,9 +48,17 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use talking::{home, id, root, save};
+#[cfg(not(test))]
+use talking::home;
+use talking::{id, root, save};
 use tauri::{AppHandle, Emitter, Manager};
 
+/// Tests never touch the settings and the memory of the installed app.
+#[cfg(test)]
+fn home() -> PathBuf {
+    talking::rehome(std::env::temp_dir().join("talking-test"));
+    talking::home()
+}
 type Core = Arc<Runtime>;
 type Flag = Arc<AtomicBool>;
 const MODELS: [&str; 3] = [
@@ -131,6 +142,33 @@ fn validate(mut v: V) -> Result<V> {
         "Слово обращения и фраза остановки должны отличаться"
     );
     Ok(v)
+}
+/// Settings as they are on the disk. The file may come from a newer version or be
+/// damaged, and neither is a reason not to start: what cannot be used gives way
+/// to the usual value. The second part tells whether something was left out.
+fn recall(raw: &[u8]) -> (V, bool) {
+    let Ok(V::Object(saved)) = serde_json::from_slice(raw) else {
+        return (defaults(), true);
+    };
+    if let Ok(v) = validate(V::Object(saved.clone())) {
+        return (v, false);
+    }
+    // One by one, so that a single wrong value does not cost the others.
+    let mut v = defaults();
+    let mut rest: Vec<_> = saved.into_iter().collect();
+    // The wake word may fit only after the phrase that stops has changed.
+    for _ in 0..2 {
+        rest.retain(|(k, value)| {
+            let mut next = v.clone();
+            next[k] = value.clone();
+            match validate(next) {
+                Ok(next) => v = next,
+                Err(_) => return true,
+            }
+            false
+        })
+    }
+    (v, true)
 }
 fn s<'a>(v: &'a V, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
@@ -1199,6 +1237,60 @@ async fn command(
     .await
     .map_err(|e| e.to_string())?
 }
+/// The state of an app that has just started.
+fn fresh(app: AppHandle, options: V) -> Core {
+    Arc::new(Runtime {
+        app,
+        state: Mutex::new(State {
+            options,
+            offer: V::Null,
+            mode: "computer".into(),
+            target: None,
+            auto: false,
+            busy: false,
+            session: V::Null,
+            usage: V::Null,
+            chrome: id(),
+            jobs: VecDeque::new(),
+            ask: None,
+            mic: "".into(),
+            source: "pc".into(),
+            named: false,
+            web: false,
+            crossed: None,
+            drops: vec![],
+            stray: false,
+            aloud: false,
+            worn: None,
+            urgent: false,
+            remarks: vec![],
+            judging: false,
+            stopped: None,
+            task: String::new(),
+            trail: V::Null,
+            doing: String::new(),
+            step: 0,
+            begun: Instant::now(),
+            ignore: Instant::now(),
+            download: None,
+            notes: vec![],
+            paused: false,
+            talk: vec![],
+            blind: String::new(),
+            skin: false,
+            mouse: "",
+        }),
+        link: Mutex::new(None),
+        side: Mutex::new(None),
+        typed: Mutex::new(None),
+        stop: Flag::default(),
+        listen_stop: Flag::default(),
+        early: Mutex::default(),
+        ahead: Mutex::default(),
+        finish: AtomicBool::new(false),
+        board: Mutex::default(),
+    })
+}
 fn main() {
     if let Some(h) = std::env::args()
         .nth(1)
@@ -1223,66 +1315,20 @@ fn main() {
         }))
         .setup(|app| {
             let p = home().join("settings.json");
-            let mut options = if p.exists() {
-                validate(serde_json::from_slice(&fs::read(p)?)?)?
+            let (mut options, partly) = if p.exists() {
+                recall(&fs::read(&p).unwrap_or_default())
             } else {
-                defaults()
+                (defaults(), false)
             };
+            if partly {
+                // The next change would write over what was not understood.
+                let _ = fs::copy(&p, p.with_extension("old.json"));
+            }
             // The microphone is off after a start, and the switch must not lie.
             options["talk"] = json!(false);
             lang::set(&options);
             thread::spawn(sandbox::sweep);
-            let rt = Arc::new(Runtime {
-                app: app.handle().clone(),
-                state: Mutex::new(State {
-                    options,
-                    offer: V::Null,
-                    mode: "computer".into(),
-                    target: None,
-                    auto: false,
-                    busy: false,
-                    session: V::Null,
-                    usage: V::Null,
-                    chrome: id(),
-                    jobs: VecDeque::new(),
-                    ask: None,
-                    mic: "".into(),
-                    source: "pc".into(),
-                    named: false,
-                    web: false,
-                    crossed: None,
-                    drops: vec![],
-                    stray: false,
-                    aloud: false,
-                    worn: None,
-                    urgent: false,
-                    remarks: vec![],
-                    judging: false,
-                    stopped: None,
-                    task: String::new(),
-                    trail: V::Null,
-                    doing: String::new(),
-                    step: 0,
-                    begun: Instant::now(),
-                    ignore: Instant::now(),
-                    download: None,
-                    notes: vec![],
-                    paused: false,
-                    talk: vec![],
-                    blind: String::new(),
-                    skin: false,
-                    mouse: "",
-                }),
-                link: Mutex::new(None),
-                side: Mutex::new(None),
-                typed: Mutex::new(None),
-                stop: Flag::default(),
-                listen_stop: Flag::default(),
-                early: Mutex::default(),
-                ahead: Mutex::default(),
-                finish: AtomicBool::new(false),
-                board: Mutex::default(),
-            });
+            let rt = fresh(app.handle().clone(), options);
             app.manage(rt.clone());
             pc::emergency(rt.clone());
             pc::prepare();
@@ -1372,5 +1418,42 @@ mod waiting {
             flag.store(true, SeqCst)
         });
         assert_eq!(wait(&rx, &stop, None), None);
+    }
+}
+#[cfg(test)]
+mod settings {
+    use super::*;
+    fn read(v: V) -> (V, bool) {
+        recall(v.to_string().as_bytes())
+    }
+    #[test]
+    fn start_with_any_file() {
+        for raw in ["", "{", "[]", "null", "{\"wake\":"] {
+            assert_eq!(recall(raw.as_bytes()), (defaults(), true), "{raw}")
+        }
+        let mut mine = defaults();
+        mine["wake"] = json!("Комета");
+        mine["volume"] = json!("35");
+        mine["ask_new"] = json!(false);
+        assert_eq!(read(mine.clone()), (mine.clone(), false));
+        // A field of a newer version, a value it knows and a value of another kind.
+        let mut newer = mine.clone();
+        newer["later"] = json!({"a":1});
+        newer["cursor"] = json!("hologram");
+        newer["live"] = json!("yes");
+        assert_eq!(read(newer), (mine, true));
+        // The usual values alone would not let these two change places.
+        let mut swapped = defaults();
+        swapped["wake"] = defaults()["halt"].clone();
+        swapped["halt"] = json!("Отбой");
+        swapped["later"] = json!(1);
+        let (v, _) = read(swapped);
+        assert_eq!((s(&v, "wake"), s(&v, "halt")), ("Stop, DeepSeek", "Отбой"));
+    }
+    #[test]
+    fn a_change_stays_strict() {
+        let mut v = defaults();
+        v["later"] = json!(true);
+        assert!(validate(v).is_err());
     }
 }

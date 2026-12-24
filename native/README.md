@@ -38,7 +38,11 @@ Run these from `native` with the main window closed.
     cargo test
     cargo test --bin talking -- --include-ignored
     cargo build --locked --release
+    npx.cmd playwright-core install chromium
+    npm.cmd run check
     node smoke.cjs release --vm
+
+`npm run check` opens the built window and the Chrome extension in a private Chromium: `check/window.mjs` plays the backend and presses the buttons, `check/extension.mjs` calls the commands of the extension on test pages. `src/flow.rs` runs whole tasks of the agent with a model and Chrome played by the test. Tests keep their files in the temporary folder and do not touch your settings. GitHub runs the build, these checks and the Rust tests that are not marked as ignored for every push to `main`.
 
 `speech::tests::parity` compares recognition with the original code of GigaAM. Set `TALKING_SPEECH_TEST` to a folder with the model, `ref.pcm` (16 kHz, 16 bit, mono) and `ref.json`, which lists the numbers of word pieces for packets of 160, 320 and 640 ms and for the whole recording (`0`). `install::tests::package` needs `TALKING_SPEECH_PACKAGE`, the path of the ONNX Runtime package.
 

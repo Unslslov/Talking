@@ -3,7 +3,7 @@
   "default_locale": "en",
   "name": "__MSG_name__",
   "description": "__MSG_description__",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtVILIE/bVbF1p81APDQpuxodgxh7SM3zQXH8H6Dl+lFePk5Uy5UDXlAb1El3Y9QsHqJZbTKI5Nkr/gVlF4zJ3x/nnrMq9nImBE9jLWjjlnu3xSa9VgCH6Hs2zg5Npas3RxPIpiELMwoMgSk65lTj7sLec4MSEQ1TqkcfCG86p15B0dgxPAS6kKmxJS2pnw1Q/XzFFEolpCp80qEn3c4jQkBfY7XFkbvpi1L52pohNVnrEwcXRcc+kWRSRhfQwIhMZYH1hOcgMtF5cehwRNWZooRjA7WmFwJuxemQwXdO2TPwUtR+B2m6l/XanqL1S+r2MXnRG2iA8bbvhWk2+Yp8pwIDAQAB",
   "permissions": [
     "nativeMessaging",

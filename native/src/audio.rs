@@ -272,6 +272,12 @@ fn complete(rt: &Runtime, text: &str) -> bool {
 pub fn chatting(d: &State) -> bool {
     d.options["talk"] == true && d.mic == "voice"
 }
+/// Changes one of the two reasons to listen and tells whether the microphone may
+/// be turned off. The other reason stays as it was.
+fn enough(mic: &str, named: &mut bool, talk: &mut bool, about_talk: bool, on: bool) -> bool {
+    *(if about_talk { &mut *talk } else { &mut *named }) = on;
+    mic == "voice" && !*named && !*talk
+}
 /// Turns on or off one of the two reasons to listen: the wake word or a
 /// conversation. The microphone is on while there is at least one of them.
 pub fn attend(rt: &Core, talk: bool, on: bool, source: &str) -> Result<()> {
@@ -296,14 +302,12 @@ pub fn attend(rt: &Core, talk: bool, on: bool, source: &str) -> Result<()> {
         }
     }
     let mut d = rt.lock();
-    if talk {
-        d.options["talk"] = json!(on)
-    } else {
-        d.named = on
-    }
-    if d.mic == "voice" && !d.named && d.options["talk"] != true {
+    let (mut named, mut chat) = (d.named, d.options["talk"] == true);
+    if enough(&d.mic, &mut named, &mut chat, talk, on) {
         rt.listen_stop.store(true, SeqCst)
     }
+    d.named = named;
+    d.options["talk"] = json!(chat);
     drop(d);
     rt.sync();
     Ok(())
@@ -1144,6 +1148,23 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn two_reasons_to_listen() {
+        let (mut named, mut talk) = (false, false);
+        let mut set = |mic, about_talk, on| {
+            let close = enough(mic, &mut named, &mut talk, about_talk, on);
+            (named, talk, close)
+        };
+        // Conversation works without Listen, and neither turns the other off.
+        assert_eq!(set("voice", true, true), (false, true, false));
+        assert_eq!(set("voice", false, true), (true, true, false));
+        assert_eq!(set("voice", false, false), (false, true, false));
+        assert_eq!(set("voice", true, false), (false, false, true));
+        assert_eq!(set("voice", false, true), (true, false, false));
+        assert_eq!(set("voice", false, false), (false, false, true));
+        // Dictation into the field is not theirs to close.
+        assert_eq!(set("record", true, false), (false, false, false));
+    }
     #[test]
     fn conversation() {
         assert_eq!(

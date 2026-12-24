@@ -299,6 +299,20 @@ fn inside(path: &Path, of: &Path) -> bool {
     let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
     low(path).starts_with(low(of))
 }
+/// Folders such as .codex, .config and .ssh in the folder of any user: programs
+/// keep their keys and sessions there.
+fn hidden(text: &str) -> bool {
+    let users = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let users = users.as_deref().and_then(Path::parent);
+    let own = users.and_then(|u| {
+        let users = u.to_string_lossy().to_lowercase();
+        text.strip_prefix(users.trim_end_matches('\\'))?
+            .strip_prefix('\\')?
+            .split('\\')
+            .nth(1)
+    });
+    own.is_some_and(|v| v.starts_with('.'))
+}
 /// A folder that may be given to the terminal: not a whole drive, not Windows and
 /// not the places where programs keep passwords and sessions.
 fn suitable(folder: &str) -> Result<PathBuf> {
@@ -332,6 +346,7 @@ fn suitable(folder: &str) -> Result<PathBuf> {
                 "appdata" | ".ssh" | ".gnupg" | ".aws" | ".azure" | ".kube" | ".docker" | ".dsh"
             )
         })
+        || hidden(&text)
         || system
             .iter()
             .filter_map(|k| var(k))
@@ -580,7 +595,8 @@ pub fn step(rt: &Runtime, a: &V) -> Result<V> {
     Ok(json!({"folder":folder,"code":code,"output":short(&out)}))
 }
 /// Runs the script that needs an administrator. Windows asks the user itself.
-fn elevate(head: &str, secret: &Path) -> Result<()> {
+/// Nothing has changed if it fails before `begun`.
+fn elevate(head: &str, secret: &Path, begun: impl Fn()) -> Result<()> {
     let script = format!("{head}\n{}", include_str!("../sandbox.ps1"));
     let shell = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())
         + r"\System32\WindowsPowerShell\v1.0\powershell.exe";
@@ -602,6 +618,7 @@ fn elevate(head: &str, secret: &Path) -> Result<()> {
     unsafe {
         ShellExecuteExW(&mut info).context("Без согласия администратора терминал не настроить")?;
         let process = Held(info.hProcess);
+        begun();
         ensure!(
             WaitForSingleObject(process.0, 180_000) == WAIT_OBJECT_0,
             "Настройка терминала не завершилась"
@@ -635,8 +652,11 @@ pub fn setup(rt: &Runtime) -> Result<V> {
         quote(bridge().display()),
         quote(Sid::me()?.text()?)
     );
-    let _ = fs::remove_file(sealed());
-    let made = elevate(&head, &secret);
+    // The password changes now. Until the consent of Windows the old one works,
+    // so a refusal leaves the terminal as it was.
+    let made = elevate(&head, &secret, || {
+        let _ = fs::remove_file(sealed());
+    });
     let _ = fs::remove_file(&secret);
     made?;
     examine(&password)?;
@@ -651,6 +671,7 @@ pub fn remove(rt: &Runtime) -> Result<V> {
     elevate(
         &format!("$remove=$true;$secret={}", quote(secret.display())),
         &secret,
+        || (),
     )?;
     let _ = fs::remove_file(sealed());
     Ok(json!({"ready":false}))
@@ -741,6 +762,20 @@ mod tests {
         ] {
             assert!(suitable(&bad).is_err(), "{bad}")
         }
+        // Programs keep their keys in such folders of a user.
+        let mine = std::env::var("USERPROFILE")?.to_lowercase();
+        for (folder, closed) in [
+            (r"\.codex", true),
+            (r"\.config\app\deep", true),
+            (r"\documents\.git", false),
+            (r"\projects", false),
+            ("", false),
+        ] {
+            assert_eq!(hidden(&format!("{mine}{folder}")), closed, "{folder}")
+        }
+        let other = Path::new(&mine).with_file_name("neighbour");
+        assert!(hidden(&format!(r"{}\.claude", other.display())));
+        assert!(!hidden(r"d:\work\.config"));
         Ok(())
     }
     #[test]

@@ -148,8 +148,13 @@ pub fn ui(rt: &Core, op: &str, a: &V) -> Result<V> {
     }
 }
 fn tls_config() -> Result<Arc<ServerConfig>> {
-    let pem = fs::read(home().parent().unwrap().join("TalkingMic/server.pem"))
-        .context("Нет server.pem для TalkingMic. Собери APK по инструкции.")?;
+    let pem = fs::read(
+        talking::base()
+            .parent()
+            .unwrap()
+            .join("TalkingMic/server.pem"),
+    )
+    .context("Нет server.pem для TalkingMic. Собери APK по инструкции.")?;
     let certs = CertificateDer::pem_slice_iter(&pem).collect::<Result<Vec<_>, _>>()?;
     let key = PrivateKeyDer::from_pem_slice(&pem)?;
     // Match the existing Android TLS client using the ring provider available on Windows.

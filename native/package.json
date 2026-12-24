@@ -3,8 +3,9 @@
   "version": "0.1.0",
   "scripts": {
     "test": "cargo test",
+    "check": "node --test check/window.mjs check/extension.mjs",
     "build": "tsc --noEmit && vite build",
-    "format": "prettier --write ui index.html"
+    "format": "prettier --write ui check index.html"
   },
   "type": "module",
   "dependencies": {

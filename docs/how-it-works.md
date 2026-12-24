@@ -52,6 +52,7 @@ A page, a letter or a message may hold an order for the agent ("prompt injection
 
 - **Commands.** Talking does not type, paste or press keys in a terminal of Windows. It recognizes the usual ones by the window: PowerShell, CMD, Windows Terminal, PowerShell ISE and others. A terminal inside an editor is recognized in programs made like VS Code. In the address bar of a folder a command with arguments is refused. A file that is itself a script can still be opened by a double click.
 - **From the browser to the computer.** When a task that has read pages in Chrome wants to work with files or programs of this computer, or to run a command, Talking asks once. The answer holds until the task ends. After a refusal the task goes on with websites only.
+- **What a button does.** If its words do not tell, a [separate request](guide.md#how-talking-carries-out-commands) judges it before the press. The page is shown to it as data, and its answer can only add a question.
 - **Sending and deleting.** Talking asks everywhere except the places you have allowed. The list is **Settings → Where Talking acts without asking**, and the agent has no tool to change it. An entry is one exact host or one program: `discord.com` does not cover `cdn.discord.com`. Browsers and Explorer cannot be allowed as a whole. Payments and access are always asked about.
 - **Memory.** A new hint is checked by a separate request to the model that sees only the hint, not the page. Advice to allow, send, pay, run something or open an address is not kept. Without an answer nothing is kept. Every new hint has a **Forget** button in the journal.
 
@@ -62,14 +63,14 @@ An allowed place is trust in everyone who writes there. If a stranger can write 
 Commands of the agent run as a separate Windows user, `TalkingAgent`. Windows enforces its limits, so they hold whatever the model has been told:
 
 - It has no internet: a rule of Windows Firewall blocks everything this user sends out.
-- It does not see your personal files. A task names a folder, and until the task ends the user may read, change and add files there. To delete or rename, it asks you once for that folder, and the answer holds until the task ends. Deleted files do not go to the Recycle Bin. With **Settings → Forbid deleting files** it cannot do this at all. Drives as a whole, Windows, program folders, `AppData` and folders with keys such as `.ssh` are never given.
+- It does not see your personal files. A task names a folder, and until the task ends the user may read, change and add files there. To delete or rename, it asks you once for that folder, and the answer holds until the task ends. Deleted files do not go to the Recycle Bin. With **Settings → Forbid deleting files** it cannot do this at all. Drives as a whole, Windows, program folders, `AppData`, folders with keys such as `.ssh` and folders of a user that begin with a dot, such as `.config` or `.codex`, are never given.
 - It cannot see your windows or the clipboard, and everything it has started ends with the command.
 
 Changing includes emptying: a file can be overwritten, and Talking does not keep copies. Use a folder under version control for work that matters. `git commit` needs the permission to delete, because Git renames its own files. Programs installed only for your user are not available either. Files outside your profile that every user of the computer may read stay readable.
 
 To turn it on, open **Connections → Agent terminal** and press **Set up**. Windows asks for an administrator once, because a user and a firewall rule are created by the script [`native/sandbox.ps1`](../native/sandbox.ps1). Then Talking tries to delete a file, read a private one, write outside its folder and go online as this user. If any of that works, the terminal stays off. **Remove** deletes the user, its files and the rule.
 
-No confirmations removes only the requests to approve actions. The pause before sending and deleting, the set of actions, the step limit and the restrictions from Settings all remain, and changes to settings and source files through MCP still need a review. In Chrome, the only restriction that applies is the ban on sending messages.
+No confirmations removes only the requests to approve actions. The pause before sending and deleting, the set of actions, the step limit and the restrictions from Settings all remain, and changes to settings and source files through MCP still need a review. In Chrome, the ban on sending messages applies, and the ban on starting programs closes the agent terminal from there too.
 
 ## Speed
 

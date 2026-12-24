@@ -27,3 +27,22 @@ jobs:
       - run: npm run build
       - run: cargo test --locked
       - run: cargo build --locked --release
+
+  # The window and the Chrome extension in a real browser.
+  interface:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run check

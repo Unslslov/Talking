@@ -47,7 +47,7 @@ async function interact({action,id,text,stamp,real}) {
   const field=e=>e.matches('input,textarea,select') || editable(e)
   const named=e=>squeeze((e.getAttribute('aria-labelledby')||'').split(' ').map(id=>id && e.getRootNode().getElementById?.(id)?.innerText).filter(Boolean).join(' '))
   // What the element is called, whatever is typed in it now.
-  const key=e=>[...new Set([e.tagName,...[e.getAttribute('aria-label'),named(e),e.getAttribute('placeholder')||e.dataset?.placeholder,e.title,
+  const key=e=>[...new Set([e.tagName,...[e.getAttribute('aria-label'),named(e),e.matches('input[type=submit],input[type=button],input[type=reset]')?e.value:'',e.getAttribute('placeholder')||e.dataset?.placeholder,e.title,
     editable(e)?'':squeeze(e.innerText).slice(0,120)].map(squeeze)])].filter(Boolean).join(' ').slice(0,180)
   // "5 min ago" becomes "6 min ago" while the model is thinking.
   // "Running 1824" may become "Unread 1824", so an own name of the element is better.
@@ -55,6 +55,8 @@ async function interact({action,id,text,stamp,real}) {
   const lasting=e=>field(e) ? e.tagName : own(e) ? e.tagName+' '+own(e) : key(e).replace(/\d+\s?(?:s|sec|m|min|h|hr|d|с|сек|м|мин|ч|час[а-я]*|д|дн[а-я]*)\.?(?=\s|$)|\b(?:now|ago)\b|сейчас|назад/gi,'')
   const label=e=>{
     const marks=[]
+    // A link that leads nowhere is a button, and what it does is not known.
+    if (e.tagName==='A' && (e.getAttribute('role')==='button' || !/^(https?|mailto|tel):$/.test(e.protocol) || /^#?!?$/.test(e.getAttribute('href')||''))) marks.push('кнопка')
     if (e.getAttribute('aria-selected')==='true' || e.getAttribute('aria-current')?.match(/^(?!false)/)) marks.push('выбрано')
     const on=e.type==='checkbox'||e.type==='radio' ? e.checked : e.getAttribute('aria-checked')??e.getAttribute('aria-pressed')
     if (on!==null && on!==undefined) marks.push(String(on)==='true'?'включено':'выключено')

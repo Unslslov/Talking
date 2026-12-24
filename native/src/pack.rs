@@ -6,6 +6,9 @@ use std::{collections::BTreeMap, io::Read, path::Path};
 /// The largest archive and the largest cursor in it.
 pub const MOST: usize = 30 << 20;
 const EACH: u64 = 4 << 20;
+/// A small archive may unpack into gigabytes. A real set takes a few megabytes.
+const WHOLE: u64 = 64 << 20;
+const HUGE: &str = "В наборе слишком много данных для курсоров";
 pub type Files = Vec<(String, Vec<u8>)>;
 /// The order of pictures in a Windows cursor scheme. Empty ones are not used.
 const SCHEME: [&str; 13] = [
@@ -51,10 +54,13 @@ pub fn archive(b: &[u8]) -> bool {
 pub fn unpack(bytes: &[u8]) -> Result<Files> {
     let mut files = vec![];
     if bytes.starts_with(b"PK") {
+        let mut whole = 0;
         install::each(bytes, &mut |name, data| {
             if wanted(name) && files.len() < 400 {
                 let mut body = vec![];
                 data.take(EACH + 1).read_to_end(&mut body)?;
+                whole += body.len() as u64;
+                ensure!(whole <= WHOLE, HUGE);
                 if body.len() as u64 <= EACH {
                     files.push((name.replace('\\', "/"), body))
                 }
@@ -83,7 +89,22 @@ pub fn unpack(bytes: &[u8]) -> Result<Files> {
         } else {
             c.arg("-xf").arg(&source).arg("-C").arg(&out)
         };
-        let _ = process::run(&mut c, vec![], &AtomicBool::new(false), 40);
+        // The size is known only when it is on the disk, so it is watched there.
+        let (stop, over) = (AtomicBool::new(false), AtomicBool::new(false));
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                while !stop.load(SeqCst) {
+                    if weight(&out) > 4 * WHOLE {
+                        over.store(true, SeqCst);
+                        return stop.store(true, SeqCst);
+                    }
+                    thread::sleep(Duration::from_millis(40))
+                }
+            });
+            let _ = process::run(&mut c, vec![], &stop, 40);
+            stop.store(true, SeqCst)
+        });
+        ensure!(!over.load(SeqCst), HUGE);
         let files = folder_files(&out)?;
         if !files.is_empty() {
             return Ok(files);
@@ -91,9 +112,24 @@ pub fn unpack(bytes: &[u8]) -> Result<Files> {
     }
     bail!("Windows не открыла этот архив. Распакуй его и укажи папку с курсорами")
 }
+/// How much a folder takes on the disk.
+fn weight(root: &Path) -> u64 {
+    let (mut sum, mut queue) = (0, vec![root.to_owned()]);
+    while let Some(at) = queue.pop() {
+        for item in fs::read_dir(at).into_iter().flatten().flatten() {
+            match item.metadata() {
+                Ok(m) if m.is_dir() => queue.push(item.path()),
+                Ok(m) => sum += m.len(),
+                _ => (),
+            }
+        }
+    }
+    sum
+}
 /// Cursors of a folder and the folders inside it.
 pub fn folder_files(root: &Path) -> Result<Files> {
     let (mut files, mut queue) = (vec![], vec![(root.to_owned(), 0)]);
+    let mut whole = 0;
     while let Some((at, depth)) = queue.pop() {
         for item in fs::read_dir(at)?.flatten() {
             let (path, kind) = (item.path(), item.file_type()?);
@@ -108,6 +144,8 @@ pub fn folder_files(root: &Path) -> Result<Files> {
                 && files.len() < 400
                 && item.metadata()?.len() <= EACH
             {
+                whole += item.metadata()?.len();
+                ensure!(whole <= WHOLE, HUGE);
                 files.push((name, fs::read(path)?))
             }
         }
@@ -495,6 +533,58 @@ mod tests {
             files.push((format!("{x}/Install.inf"), inf.into_bytes()))
         }
         files
+    }
+    /// A zip of cursors that are nothing but zeros.
+    fn bomb(count: u32, each: usize) -> Vec<u8> {
+        use std::io::Write;
+        let mut e = flate2::write::DeflateEncoder::new(vec![], Default::default());
+        e.write_all(&vec![0; each]).unwrap();
+        let data = e.finish().unwrap();
+        let (mut zip, mut list) = (vec![], vec![]);
+        for i in 0..count {
+            let (name, head) = (format!("{i:04}.ani"), zip.len() as u32);
+            let mut fields = vec![20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            fields.extend((data.len() as u32).to_le_bytes());
+            fields.extend((each as u32).to_le_bytes());
+            fields.extend([8, 0, 0, 0]);
+            zip.extend(b"PK\x03\x04");
+            zip.extend(&fields);
+            zip.extend(name.bytes());
+            zip.extend(&data);
+            list.extend(b"PK\x01\x02\x14\x00");
+            list.extend(&fields);
+            list.extend([0; 10]);
+            list.extend(head.to_le_bytes());
+            list.extend(name.bytes());
+        }
+        let from = zip.len() as u32;
+        zip.extend(&list);
+        zip.extend(b"PK\x05\x06\0\0\0\0");
+        zip.extend((count as u16).to_le_bytes());
+        zip.extend((count as u16).to_le_bytes());
+        zip.extend((list.len() as u32).to_le_bytes());
+        zip.extend(from.to_le_bytes());
+        zip.extend([0, 0]);
+        zip
+    }
+    #[test]
+    fn bombs() -> Result<()> {
+        assert_eq!(unpack(&bomb(10, 1 << 20))?.len(), 10);
+        let zip = bomb(300, 4 << 20);
+        assert!(zip.len() < 2 << 20, "small outside");
+        let why = unpack(&zip).unwrap_err().to_string();
+        assert_eq!(why, HUGE);
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("in"))?;
+        for i in 0..17 {
+            let at = dir.path().join(format!("in/{i}.cur"));
+            fs::File::create(at)?.set_len(EACH)?
+        }
+        assert_eq!(weight(dir.path()), 17 * EACH);
+        assert!(folder_files(dir.path()).is_err());
+        fs::remove_file(dir.path().join("in/0.cur"))?;
+        assert_eq!(folder_files(dir.path())?.len(), 16);
+        Ok(())
     }
     #[test]
     fn roles() {
