@@ -84,6 +84,10 @@ type State = {
   mode: string;
   auto: boolean;
   paused: boolean;
+  /** The user may speak without the wake word now. */
+  chat: boolean;
+  /** A phrase is being judged: it may be not for Talking. */
+  stray: boolean;
   busy: boolean;
   mic: string;
   models: string[];
@@ -230,7 +234,9 @@ function status() {
     (state.busy
       ? state.paused
         ? tr("Listening to you")
-        : doing || tr("Thinking it over")
+        : state.stray
+          ? tr("I hear you")
+          : doing || tr("Thinking it over")
       : state.mic === "record"
         ? tr("Speak, F8 to finish")
         : Date.now() < ended && finish
@@ -238,7 +244,9 @@ function status() {
           : state.mic === "voice"
             ? Date.now() < ready
               ? tr("Listening for a command…")
-              : tr("Waiting for “{}”", state.settings.wake)
+              : state.chat
+                ? tr("I’m listening, go on")
+                : tr("Waiting for “{}”", state.settings.wake)
             : tr("What shall we do?"));
   const shown =
     question.open && state.busy ? tr("Your answer is needed") : phrase;
@@ -247,7 +255,7 @@ function status() {
   setMood(
     question.open || state.paused
       ? "wait"
-      : state.busy
+      : state.busy && !state.stray
         ? "work"
         : state.mic
           ? "listen"
@@ -268,6 +276,7 @@ function render(next: State) {
   text("word", settings.wake);
   field("auto").checked = auto;
   field("voice").checked = mic === "voice";
+  field("talk").checked = settings.talk === true;
   el("warning").hidden = !auto;
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
     b.disabled = busy;
@@ -293,7 +302,8 @@ function render(next: State) {
   // During a task the floating panel has its own stop.
   btn("stop").hidden = busy || mic !== "record";
   const { paused } = state;
-  el("dock").hidden = !busy;
+  // Nothing has begun until the phrase turns out to be a request.
+  el("dock").hidden = !busy || next.stray;
   el("dock").classList.toggle("paused", paused);
   document.body.classList.toggle("busy", busy);
   text("dockText", paused ? tr("Listening to you") : tr("Working"));
@@ -398,6 +408,15 @@ async function audio(mode: string) {
   message = words = "";
   return call("audio", { mode, source });
 }
+on(
+  "talk",
+  async () => {
+    const on = field("talk").checked;
+    await call("talk", { on });
+    if (on && state.mic !== "voice") await audio("voice");
+  },
+  "change",
+);
 on("voice", () => audio(field("voice").checked ? "voice" : "off"), "change");
 on("record", () => audio(state.mic === "voice" ? "off" : "record"));
 on("stop", () =>
@@ -543,6 +562,7 @@ document.addEventListener(
 for (const [k, v] of Object.entries({
   background: "Own mouse: leave my mouse and focus alone",
   live: "Keep watching the working window",
+  talk: "Conversation: talk without the wake word",
   pause: "Ask before paying, deleting and changing access",
   ask_send: "Ask before sending messages",
   no_delete: "Forbid deleting files",
@@ -1316,6 +1336,10 @@ async function init() {
         status();
         break;
       case "result":
+        if (data.state === "ignored") {
+          status();
+          break;
+        }
         log(data.text, data.state);
         void play(ENDS[data.state] ?? "done");
         ended = Date.now() + 5000;

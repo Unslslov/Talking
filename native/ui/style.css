@@ -139,11 +139,11 @@ nav {
 /* The words light up when the drop is already on its way to them. */
 .top nav button,
 .top nav svg {
-  transition: color 0.34s ease;
+  transition: color 0.6s ease;
 }
 .top nav .selected,
 .top nav .selected svg {
-  transition-delay: 0.16s;
+  transition-delay: 0.32s;
 }
 .top nav .selected,
 .top nav .selected:hover:not(:disabled) {

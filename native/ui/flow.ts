@@ -1,7 +1,7 @@
 // The mark of the chosen environment. It is a tab that grows out of the lower
 // edge and flows from one button to another like a drop.
 import { onLook } from "./theme";
-type Edge = { at: number; to: number; speed: number };
+type Edge = { at: number; goal: number; to: number; speed: number };
 const NS = "http://www.w3.org/2000/svg";
 export function flow(nav: HTMLElement) {
   const box = document.createElement("div"),
@@ -13,8 +13,8 @@ export function flow(nav: HTMLElement) {
   svg.append(line);
   box.append(fill, svg);
   nav.prepend(box);
-  const left: Edge = { at: 0, to: 0, speed: 0 },
-    right: Edge = { at: 0, to: 0, speed: 0 };
+  const left: Edge = { at: 0, goal: 0, to: 0, speed: 0 },
+    right: Edge = { at: 0, goal: 0, to: 0, speed: 0 };
   let chosen: HTMLElement | null = null,
     ahead = 0,
     before = 0,
@@ -24,7 +24,7 @@ export function flow(nav: HTMLElement) {
       // In motion the drop is lower and its feet are longer.
       haste = Math.min(
         1,
-        (Math.abs(left.speed) + Math.abs(right.speed)) / 2200,
+        (Math.abs(left.speed) + Math.abs(right.speed)) / 1100,
       ),
       top = 4 + haste * 4,
       l = left.at,
@@ -45,8 +45,11 @@ export function flow(nav: HTMLElement) {
   }
   /** The edge in front hurries, the one behind lags: this is what looks liquid. */
   function pull(e: Edge, quick: boolean, dt: number) {
-    const k = quick ? 210 : 85;
-    e.speed += ((e.to - e.at) * k - e.speed * 2 * Math.sqrt(k) * 0.9) * dt;
+    // Critical damping: it slows down by itself and never swings past the button.
+    const k = quick ? 46 : 21;
+    // The aim itself moves off gently, so there is no jerk at the start.
+    e.goal += (e.to - e.goal) * (1 - Math.exp(-dt / 0.11));
+    e.speed += ((e.goal - e.at) * k - e.speed * 2 * Math.sqrt(k)) * dt;
     e.at += e.speed * dt;
   }
   function step(now: number) {
@@ -57,7 +60,7 @@ export function flow(nav: HTMLElement) {
       pull(right, ahead > 0, Math.min(dt, 0.004));
     }
     const still = [left, right].every(
-      (e) => Math.abs(e.to - e.at) < 0.1 && Math.abs(e.speed) < 2,
+      (e) => Math.abs(e.to - e.at) < 0.1 && Math.abs(e.speed) < 1,
     );
     if (still) return settle();
     draw();
@@ -67,7 +70,7 @@ export function flow(nav: HTMLElement) {
     cancelAnimationFrame(frame);
     frame = 0;
     for (const e of [left, right]) {
-      e.at = e.to;
+      e.at = e.goal = e.to;
       e.speed = 0;
     }
     draw();

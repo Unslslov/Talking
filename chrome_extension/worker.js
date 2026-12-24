@@ -42,19 +42,83 @@ async function interact({action,id,text,stamp}) {
   if (action!=='inspect' && action!=='images' && document.hasFocus() && Date.now()-globalThis.__talkingHand.at<2500)
     return {busy:true}
   const cache=globalThis.__talkingView
-  const label=e=>[e.tagName,e.getAttribute('aria-label'),e.getAttribute('placeholder'),e.title,
-    e.innerText?.trim().slice(0,120)].filter(Boolean).join(' ').slice(0,180)
+  const squeeze=s=>(s||'').replace(/\s+/g,' ').trim()
+  const editable=e=>e.isContentEditable && !e.parentElement?.isContentEditable
+  const field=e=>e.matches('input,textarea,select') || editable(e)
+  const named=e=>squeeze((e.getAttribute('aria-labelledby')||'').split(' ').map(id=>id && e.getRootNode().getElementById?.(id)?.innerText).filter(Boolean).join(' '))
+  // What the element is called, whatever is typed in it now.
+  const key=e=>[...new Set([e.tagName,...[e.getAttribute('aria-label'),named(e),e.getAttribute('placeholder')||e.dataset?.placeholder,e.title,
+    editable(e)?'':squeeze(e.innerText).slice(0,120)].map(squeeze)])].filter(Boolean).join(' ').slice(0,180)
+  // "5 min ago" becomes "6 min ago" while the model is thinking.
+  // "Running 1824" may become "Unread 1824", so an own name of the element is better.
+  const own=e=>e.getAttribute('href')||e.id||Object.entries(e.dataset||{}).find(([k,v])=>/(key|id)$/i.test(k) && v)?.[1]
+  const lasting=e=>field(e) ? e.tagName : own(e) ? e.tagName+' '+own(e) : key(e).replace(/\d+\s?(?:s|sec|m|min|h|hr|d|с|сек|м|мин|ч|час[а-я]*|д|дн[а-я]*)\.?(?=\s|$)|\b(?:now|ago)\b|сейчас|назад/gi,'')
+  const label=e=>{
+    const marks=[]
+    if (e.getAttribute('aria-selected')==='true' || e.getAttribute('aria-current')?.match(/^(?!false)/)) marks.push('выбрано')
+    const on=e.type==='checkbox'||e.type==='radio' ? e.checked : e.getAttribute('aria-checked')??e.getAttribute('aria-pressed')
+    if (on!==null && on!==undefined) marks.push(String(on)==='true'?'включено':'выключено')
+    if (e.getAttribute('aria-expanded')==='true') marks.push('раскрыто')
+    const value=editable(e)?squeeze(e.innerText):e.matches('input:not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button]),textarea')?squeeze(e.value):''
+    if (value) marks.push('введено: '+value.slice(0,80))
+    return key(e)+(marks.length?' ['+marks.join(', ')+']':'')
+  }
   const safe=e=>!e.matches('input[type=password],input[type=file],input[type=hidden],input[autocomplete*=password],input[autocomplete=one-time-code],[disabled],[aria-disabled=true]')
-  const visible=e=>safe(e) && e.getClientRects().length && getComputedStyle(e).visibility==='visible'
+  const visible=e=>{
+    if (!safe(e) || !e.getClientRects().length || !e.checkVisibility({visibilityProperty:true})) return false
+    // A check box may be transparent below its picture, a field for text may not.
+    const r=e.getBoundingClientRect()
+    return !field(e) || /^(checkbox|radio)$/.test(e.type) || r.width>4 && r.height>4 && e.checkVisibility({opacityProperty:true})
+  }
+  const middle=e=>{
+    const r=e.getBoundingClientRect(), w=e.ownerDocument.defaultView
+    return [Math.min(Math.max((r.left+r.right)/2,0),w.innerWidth-1),Math.min(Math.max((r.top+r.bottom)/2,0),w.innerHeight-1)]
+  }
+  // The element itself or its part is on top at its middle: not scrolled away, not covered.
+  const reached=e=>{
+    const r=e.getBoundingClientRect(), w=e.ownerDocument.defaultView
+    if (r.bottom<=0 || r.top>=w.innerHeight || r.right<=0 || r.left>=w.innerWidth) return null
+    const top=e.getRootNode().elementFromPoint(...middle(e))
+    return top && (e.contains(top) || top.contains(e) && !field(top)) ? top : null
+  }
   if (action==='inspect') {
-    const selector='a[href],button,input,textarea,select,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=true],[role=row]'
-    const list=Array.from(document.querySelectorAll(selector)).filter(visible)
-    const top=list.filter(e=>{const r=e.getBoundingClientRect();return r.bottom>0 && r.top<innerHeight})
-    const items=[...new Set([...top,...list])].slice(0,130)
+    const selector='a[href],button,input,textarea,select,summary,[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only],[onclick],'
+      +'button,link,tab,menuitem,menuitemcheckbox,menuitemradio,checkbox,switch,radio,option,treeitem,row,combobox,textbox,searchbox,slider'.split(',').map(r=>`[role=${r}]`).join(',')
+      +',[tabindex]:not([tabindex^="-"])'
+    const list=[], roots=[document]
+    // Parts of a page may live in shadow trees and frames of the same site.
+    for (let i=0;i<roots.length && i<60;i++) {
+      for (const e of roots[i].querySelectorAll('*')) {
+        if (e.shadowRoot) roots.push(e.shadowRoot)
+        else if (e.tagName==='IFRAME') try {if (e.contentDocument?.body) roots.push(e.contentDocument)} catch {}
+      }
+      list.push(...[...roots[i].querySelectorAll(selector)].filter(visible))
+    }
+    // Some sites make plain blocks clickable and only the pointer gives them away.
+    const known=new Set(list)
+    let looked=0
+    for (const e of document.body?.querySelectorAll('div,span,li,td,img,svg,p,label')||[]) {
+      if (looked>4000 || known.size-list.length>40) break
+      const r=e.getBoundingClientRect()
+      if (!r.width || r.bottom<=0 || r.top>=innerHeight) continue
+      looked++
+      if (getComputedStyle(e).cursor!=='pointer' || getComputedStyle(e.parentElement).cursor==='pointer') continue
+      if (e.closest(selector) || e.querySelector?.(selector) || !visible(e) || !squeeze(e.innerText||e.getAttribute('aria-label'))) continue
+      known.add(e)
+    }
+    const all=[...known], near=new Set(all.filter(reached))
+    // Fields come first, then what is in sight, then the rest.
+    const items=[...new Set([...all.filter(e=>near.has(e)&&field(e)),...all.filter(e=>near.has(e)),...all.filter(field),...all])].slice(0,150)
     const names=items.map(label)
-    globalThis.__talkingView={stamp,items,names,href:location.href}
-    return {media:media(),title:document.title.slice(0,180),body:(document.body?.innerText||'').slice(0,8500),
-      controls:names.map((name,i)=>[i,name])}
+    globalThis.__talkingView={stamp,items,keys:items.map(lasting),href:location.href}
+    let body=document.body?.innerText||''
+    if (body.length>8500) {
+      // A chat stands at its end, and the last messages matter most there.
+      const chat=[...document.querySelectorAll('main,section,div')].some(e=>e.scrollTop>300 && e.scrollHeight-e.scrollTop-e.clientHeight<120 && e.clientHeight>innerHeight*.35)
+      body=chat ? body.slice(0,2500)+'\n…\n'+body.slice(-6000) : body.slice(0,8500)
+    }
+    return {media:media(),title:document.title.slice(0,180),body,
+      controls:names.map((name,i)=>[i,near.has(items[i])?name:name+' [не на виду]'])}
   }
   if (!cache || stamp!==cache.stamp || cache.href!==location.href) return {stale:true}
   if (action==='images') {
@@ -68,16 +132,37 @@ async function interact({action,id,text,stamp}) {
       if (e.naturalWidth>=16) add(e.currentSrc||e.src,e.alt||e.title||'',e.naturalWidth+'x'+e.naturalHeight)
     return {images:files.slice(0,40)}
   }
-  if (action==='scroll') {window.scrollBy(0,Math.round(innerHeight*.8));return {}}
+  if (action==='scroll') {
+    // Many pages scroll a part of themselves, not the window.
+    let e=document.elementFromPoint(innerWidth*.6,innerHeight*.5)
+    while (e && !(e.scrollHeight>e.clientHeight+40 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e=e.parentElement
+    const by=/^(up|вверх)/i.test(text||'')?-.8:.8
+    if (e) e.scrollBy(0,Math.round(e.clientHeight*by))
+    else window.scrollBy(0,Math.round(innerHeight*by))
+    return {}
+  }
   const e=cache.items[id]
-  if (!Number.isInteger(id) || !e?.isConnected || !visible(e) || label(e)!==cache.names[id]) return {stale:true}
+  if (!Number.isInteger(id) || !e?.isConnected || !visible(e) || lasting(e)!==cache.keys[id]) return {stale:true}
   if (action==='click') {
     const a=e.closest('a[href]')
     if (a && a.target && a.target!=='_self') return {link:a.href}
     if (a && (!/^https?:/.test(a.protocol) || a.hasAttribute('download'))) return {error:'Ссылка недоступна.'}
-    e.click()
+    if (!reached(e)) e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
+    // Menus and lists often react to the press itself, not to the click.
+    const [x,y]=middle(e), inner=reached(e), spot=inner && e.contains(inner) ? inner : e
+    const at={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,view:window,button:0,detail:1}
+    const finger={...at,pointerId:1,isPrimary:true,pointerType:'mouse'}
+    spot.dispatchEvent(new PointerEvent('pointerover',finger))
+    spot.dispatchEvent(new MouseEvent('mouseover',at))
+    spot.dispatchEvent(new PointerEvent('pointermove',finger))
+    spot.dispatchEvent(new PointerEvent('pointerdown',{...finger,buttons:1}))
+    const free=spot.dispatchEvent(new MouseEvent('mousedown',{...at,buttons:1}))
+    if (free) (spot.closest('a[href],button,input,textarea,select,[tabindex],[contenteditable]')||e).focus?.({preventScroll:true})
+    spot.dispatchEvent(new PointerEvent('pointerup',finger))
+    spot.dispatchEvent(new MouseEvent('mouseup',at))
+    if (spot.isConnected) spot.dispatchEvent(new MouseEvent('click',at))
     // Pause and playlists are not about starting.
-    if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(label(e))) return {play:true}
+    if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(key(e))) return {play:true}
   } else if (action==='fill') {
     if (e.readOnly || typeof text!=='string') return {error:'Поле недоступно.'}
     if (e.isContentEditable) {
@@ -116,8 +201,7 @@ async function interact({action,id,text,stamp}) {
         await all()
         // Nobody has taken it, so the next way is tried at once.
         if (!way()) continue
-        // The text is a part of the name here, and Enter may follow at once.
-        if (await typed()) {cache.names[id]=label(e);return {}}
+        if (await typed()) return {}
         // Something else has appeared: trying again could write it twice.
         if (plain(e.innerText)!==before) return {note:'В поле теперь не тот текст, который вводился. Проверь его.'}
       }
@@ -131,7 +215,7 @@ async function interact({action,id,text,stamp}) {
     e.dispatchEvent(new Event('change',{bubbles:true}))
   } else if (action==='enter') {
     if (e.form && e.tagName==='INPUT') e.form.requestSubmit()
-    else for (const type of ['keydown','keyup'])
+    else for (const type of ['keydown','keypress','keyup'])
       e.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true}))
   } else return {error:'Неизвестное действие'}
   return {}
@@ -164,7 +248,16 @@ async function pages() {
     if (tab.incognito || !/^https?:/.test(tab.url||'')) continue
     list.push({tab,url:new URL(tab.url)})
   }
-  return list.sort((a,b)=>!!b.tab.audible-!!a.tab.audible || (b.tab.lastAccessed||0)-(a.tab.lastAccessed||0))
+  const front=(await active())?.id
+  const rank=t=>t.id===front ? 2 : t.audible ? 1 : 0
+  return list.sort((a,b)=>rank(b.tab)-rank(a.tab) || (b.tab.lastAccessed||0)-(a.tab.lastAccessed||0))
+}
+/** The tab in front of the user in the window used last. */
+async function active() {
+  const win=await chrome.windows.getLastFocused({windowTypes:['normal']}).catch(()=>null)
+  if (!win || win.incognito) return
+  const [tab]=await chrome.tabs.query({active:true,windowId:win.id})
+  return tab && !tab.incognito && /^https?:/.test(tab.url||'') ? tab : undefined
 }
 /** Takes a tab into the task. Nothing in it changes and it is not brought forward. */
 async function take(tab) {
@@ -191,7 +284,15 @@ async function visit(url) {
   const list=(await pages()).filter(p=>host(p.url)===host(url))
   const same=list.find(p=>place(p.url)===place(url))
   const root=url.pathname==='/' && !url.search
-  const fits=same || (SEARCH.test(host(url)) ? null : list[0])
+  if (!same && SEARCH.test(host(url))) {
+    // A new search goes where the last one was, not into one more tab.
+    const old=list.find(p=>/^\/(search|images|$)/.test(p.url.pathname))
+    if (!old) {await create(url);return {}}
+    await take(old.tab)
+    await chrome.tabs.update(old.tab.id,{url:url.href})
+    return {status:'Поиск выполнен в уже открытой вкладке поиска.'}
+  }
+  const fits=same || list[0]
   if (!fits) {await create(url);return {}}
   await take(fits.tab)
   const others=offer(list.filter(p=>p!==fits))
@@ -282,6 +383,11 @@ async function run(q) {
     const url=web(q.text)
     if (q.new) await create(url)
     else ({status='',others}=await visit(url))
+  } else if (q.action==='active') {
+    const tab=await active()
+    if (!tab) throw Error('Перед пользователем нет обычной страницы. Найди вкладку через find или открой адрес.')
+    await take(tab)
+    status='Взята вкладка, на которую смотрит пользователь.'
   } else if (q.action==='find') {
     ({status,found}=await find(q.text))
   } else if (q.action==='go') {
@@ -320,8 +426,10 @@ async function run(q) {
     if (result.link) await follow(result.link)
     if (result.stale) status='Страница изменилась, действие не выполнено. Выбери элемент заново.'
   }
-  const id=current
-  if (id===undefined) return {url:'about:blank',controls:[],tabs:[],status,found}
+  const id=current, front=await active()
+  if (front) offered.add(front.id)
+  const looking=front && front.id!==id ? [front.id,(front.title||'').slice(0,100),(new URL(front.url).host+new URL(front.url).pathname).slice(0,120)] : undefined
+  if (id===undefined) return {url:'about:blank',controls:[],tabs:[],status,found,user_looks_at:looking}
   if (q.action!=='inspect') await sleep(250)
   for (let i=0;i<150;i++) {
     const tab=await check(id)
@@ -340,7 +448,7 @@ async function run(q) {
   for (const n of [...owned,...lent]) {
     try {const t=await check(n);tabs.push([n,t.title?.slice(0,100)])} catch {forget(n)}
   }
-  return {...view,images,status,found,same_site:others?.length?others:undefined,mine:owned.has(id),url:web(tab.url).origin+web(tab.url).pathname,tabs}
+  return {...view,images,status,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
 }
 async function connect() {
   if (port || !await chrome.permissions.contains({origins}) || port) return

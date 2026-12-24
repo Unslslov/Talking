@@ -260,12 +260,21 @@ fn complete(rt: &Runtime, text: &str) -> bool {
     if d.ask.is_some() {
         return false;
     }
-    match activate(s(&d.options, "wake"), text, false, d.busy) {
+    match meaning(&d, text, false, d.busy) {
         // Every moment counts while the agent acts.
         Action::Hold => true,
-        Action::Task(cmd) => !d.busy && d.mode == "computer" && pc::known(&cmd),
+        Action::Task(cmd) | Action::Chat(cmd) => !d.busy && d.mode == "computer" && pc::known(&cmd),
         _ => false,
     }
+}
+/// How long a conversation stays open while nobody says anything to Talking.
+pub const CHAT: Duration = Duration::from_secs(120);
+/// Whether a phrase without the wake word may be meant for Talking.
+pub fn chatting(d: &State) -> bool {
+    d.options["talk"] == true
+        && d.mic == "voice"
+        && d.open
+            .is_some_and(|t| d.busy || d.ask.is_some() || t > Instant::now())
 }
 const TRIM: &str = " \t\r\n.,:;!?…—–-»\"";
 #[derive(Debug, PartialEq)]
@@ -275,6 +284,8 @@ enum Action {
     /// Only the wake word during a task.
     Hold,
     Task(String),
+    /// Words in an open conversation, without the wake word.
+    Chat(String),
 }
 /// A pattern for a spoken phrase. Punctuation and spelling of the default wake word may vary.
 fn spoken(phrase: &str) -> String {
@@ -312,6 +323,47 @@ const GO: [&str; 16] = [
     "работай",
 ];
 /// Bare words that end a paused task. Outside a pause only the stop phrase does.
+/// Sounds of thinking and nodding.
+const HUM: [&str; 18] = [
+    "um", "uh", "hmm", "mm", "mhm", "well", "so", "ну", "э", "эм", "мм", "хм", "угу", "ага", "так",
+    "а", "и", "вот",
+];
+/// In a conversation this makes the agent wait. It does not end the task.
+const WAIT: [&str; 14] = [
+    "wait",
+    "wait a second",
+    "hold on",
+    "pause",
+    "stop",
+    "one moment",
+    "стоп",
+    "стой",
+    "подожди",
+    "погоди",
+    "пауза",
+    "секунду",
+    "стоп подожди",
+    "стоп, подожди",
+];
+/// Ends the conversation when there is no task.
+const BYE: [&str; 16] = [
+    "thanks",
+    "thank you",
+    "that's all",
+    "bye",
+    "goodbye",
+    "спасибо",
+    "спасибо большое",
+    "все спасибо",
+    "все, спасибо",
+    "это все",
+    "это все, спасибо",
+    "на этом все",
+    "пока",
+    "хватит",
+    "закончили",
+    "отбой",
+];
 const NO: [&str; 12] = [
     "stop",
     "stop it",
@@ -467,6 +519,14 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
     let mut hearing: Option<Hearing> = None;
     loop {
         check(&rt.listen_stop)?;
+        {
+            let mut d = rt.lock();
+            if d.open.is_some() && !chatting(&d) {
+                d.open = None;
+                drop(d);
+                rt.sync()
+            }
+        }
         if record && (rt.finish.load(SeqCst) || start.elapsed().as_secs() >= 90) {
             rt.emit("listening", json!(tr("Распознаю локально…")));
             drop(_stream);
@@ -654,6 +714,19 @@ fn expected(d: &State, began: Instant, ready: Option<Instant>) -> bool {
     let window = Duration::from_secs(if d.busy && d.paused { 30 } else { 8 });
     ready.is_some_and(|t| t >= d.ignore && began <= t + window)
 }
+/// Words worth an answer. Nodding and thinking aloud are not.
+fn remark(text: &str) -> Option<String> {
+    let v = text.trim_matches(|c| TRIM.contains(c));
+    let letters = v.chars().filter(|c| c.is_alphanumeric()).count();
+    (letters > 1 && !word(v, &HUM)).then(|| v.to_owned())
+}
+/// What the phrase means now: a call by name, a request, or a part of the conversation.
+fn meaning(d: &State, text: &str, active: bool, busy: bool) -> Action {
+    match activate(s(&d.options, "wake"), text, active, busy) {
+        Action::None if chatting(d) => remark(text).map_or(Action::None, Action::Chat),
+        a => a,
+    }
+}
 /// Whether the phrase begins with the name, not just follows it.
 fn called(d: &State, text: &str) -> bool {
     !matches!(
@@ -675,12 +748,7 @@ fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Op
         h.known = true;
         rt.emit("heard", V::Null)
     }
-    let action = activate(
-        s(&d.options, "wake"),
-        text,
-        active,
-        (d.busy || asking) && !paused,
-    );
+    let action = meaning(&d, text, active, (d.busy || asking) && !paused);
     let choices = d.ask.as_ref().is_some_and(|p| p.choices.is_some());
     let free = !d.busy && !asking && d.mode == "computer";
     drop(d);
@@ -694,7 +762,9 @@ fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Op
             rt.hold()
         }
         Action::Hold => (),
-        Action::Task(cmd) => {
+        // The task goes on: the words may be meant for someone else.
+        Action::Chat(cmd) if working || asking => h.show(rt, &cmd),
+        Action::Task(cmd) | Action::Chat(cmd) => {
             h.show(rt, &cmd);
             if let Some(head) = beginning(&cmd).filter(|_| free && !h.opened) {
                 h.opened = true;
@@ -719,16 +789,18 @@ fn foresee(rt: &Core, h: &mut Hearing, text: &str, began: Instant, ready: Option
     if d.busy || d.ask.is_some() || began < d.ignore || h.asked > 1 {
         return;
     }
-    let action = activate(
-        s(&d.options, "wake"),
-        text,
-        expected(&d, began, ready),
-        false,
-    );
+    let action = meaning(&d, text, expected(&d, began, ready), false);
     drop(d);
-    if let Action::Task(cmd) = action {
-        h.asked += 1;
-        agent::ahead(rt, &cmd)
+    match action {
+        Action::Task(cmd) => {
+            h.asked += 1;
+            agent::ahead(rt, &cmd, false)
+        }
+        Action::Chat(cmd) if !word(&cmd, &BYE) => {
+            h.asked += 1;
+            agent::ahead(rt, &cmd, true)
+        }
+        _ => (),
     }
 }
 /// Acts on a finished phrase. Returns false if it was not for Talking.
@@ -748,7 +820,11 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
         if let Some(options) = &p.choices {
             if began >= p.since {
                 let reply = if p.free {
-                    answer(s(&d.options, "wake"), text, options)
+                    // In a conversation the question has just been asked, so
+                    // the next words are the answer.
+                    answer(s(&d.options, "wake"), text, options).or_else(|| {
+                        (chatting(&d) && !word(text, &HUM)).then(|| text.trim().to_owned())
+                    })
                 } else {
                     choice(text, options)
                 };
@@ -761,41 +837,66 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
     }
     let asking = d.ask.is_some();
     let paused = d.busy && d.paused && !asking;
-    let action = activate(
-        s(&d.options, "wake"),
+    let action = meaning(
+        &d,
         text,
         expected(&d, began, *ready),
         (d.busy || asking) && !paused,
     );
+    let busy = d.busy;
     drop(d);
+    if !matches!(action, Action::None | Action::Chat(_)) {
+        // A call by name opens the conversation, if this mode is on.
+        rt.engage();
+        rt.sync()
+    }
     match action {
         Action::None => return false,
         Action::Ready => {
             *ready = Some(Instant::now());
             rt.emit("ready", V::Null)
         }
+        Action::Chat(_) if asking => (),
+        Action::Chat(cmd) if busy && !paused => {
+            *ready = None;
+            if word(&cmd, &WAIT) {
+                rt.hold()
+            } else if let Err(e) = rt.steer(&cmd, true) {
+                rt.note(e)
+            }
+        }
+        Action::Chat(cmd) if !busy => {
+            *ready = None;
+            if word(&cmd, &BYE) {
+                rt.lock().open = None;
+                rt.note("Разговор окончен");
+                rt.sync()
+            } else if let Err(e) = rt.start(&cmd, true, true) {
+                rt.note(e)
+            }
+        }
         Action::Hold if asking => (),
         Action::Hold => {
             rt.hold();
             *ready = Some(Instant::now())
         }
-        Action::Task(cmd) if paused && word(&cmd, &GO) => {
+        Action::Task(cmd) | Action::Chat(cmd) if paused && word(&cmd, &GO) => {
             *ready = None;
             rt.note("Продолжаю");
             rt.resume()
         }
         // Right after the name it is a request like any other.
-        Action::Task(cmd) if paused && !held && word(&cmd, &NO) => {
+        Action::Task(cmd) | Action::Chat(cmd) if paused && !held && word(&cmd, &NO) => {
             *ready = None;
             rt.cancel();
             rt.note("Голосовая отмена")
         }
-        Action::Task(cmd) => {
+        Action::Task(cmd) | Action::Chat(cmd) => {
             *ready = None;
             let result = if rt.lock().busy {
-                rt.steer(&cmd)
+                rt.steer(&cmd, false)
             } else {
-                rt.start(&cmd, true).map(drop)
+                rt.start(&cmd, true, false).map(drop)
             };
             if let Err(e) = result {
                 rt.note(e)
@@ -826,6 +927,10 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
     d.mic = mode.into();
     d.source = source.into();
     d.ignore = Instant::now();
+    if mode == "voice" && d.options["talk"] == true {
+        d.open = Some(Instant::now() + CHAT);
+        d.strays = 0
+    }
     rt.listen_stop.store(false, SeqCst);
     rt.finish.store(false, SeqCst);
     let r = rt.clone();
@@ -849,6 +954,19 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conversation() {
+        assert_eq!(
+            remark("А теперь включи свет.").unwrap(),
+            "А теперь включи свет"
+        );
+        for hum in ["Ну…", "угу", "Мм.", "э", "?", "Hmm,"] {
+            assert!(remark(hum).is_none(), "{hum}")
+        }
+        assert!(word("Подожди!", &WAIT) && word("Стоп, подожди.", &WAIT));
+        assert!(!word("Подожди, открой другое", &WAIT));
+        assert!(word("Всё, спасибо!", &BYE) && !word("спасибо, а теперь закрой", &BYE));
+    }
     #[test]
     fn wake() {
         assert_eq!(

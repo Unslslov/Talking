@@ -345,6 +345,7 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
                         | "inspect"
                         | "open"
                         | "find"
+                        | "active"
                         | "go"
                         | "click"
                         | "fill"
@@ -411,13 +412,15 @@ fn opening(intent: &V, mode: &str) -> Option<V> {
     let fits = match mode {
         "computer" => next["action"] == "search" && text.chars().count() <= 60,
         "chrome" => {
-            next["action"] == "find" && text.chars().count() <= 100
+            next["action"] == "active"
+                || next["action"] == "find" && text.chars().count() <= 100
                 || next["action"] == "open"
                     && (text.starts_with("https://") || text.starts_with("http://"))
         }
         _ => false,
     };
-    (fits && !text.is_empty()).then(|| json!({"action":next["action"],"text":text}))
+    (fits && (!text.is_empty() || next["action"] == "active"))
+        .then(|| json!({"action":next["action"],"text":text}))
 }
 /// "Turn on the song" is done only when something plays. Finding it is not enough.
 fn silent(task: &str, state: &V) -> bool {
@@ -531,7 +534,7 @@ impl Ahead {
         }
     }
 }
-pub fn ahead(rt: &Core, task: &str) {
+pub fn ahead(rt: &Core, task: &str, stray: bool) {
     let mut task = task.trim().to_owned();
     // Such commands do not need the model. Harness answers one request at a time.
     if !rt.straight()
@@ -544,7 +547,7 @@ pub fn ahead(rt: &Core, task: &str) {
     if let Some(early) = &*rt.early.lock().unwrap() {
         task += &early.note()
     }
-    let prompt = inquiry(rt, &task, true, &[]);
+    let prompt = inquiry(rt, &task, true, stray, &[]);
     let (model, mut talk) = {
         let d = rt.lock();
         (s(&d.options, "model").to_owned(), d.talk.clone())
@@ -562,10 +565,13 @@ pub fn ahead(rt: &Core, task: &str) {
         *reply.lock().unwrap() = Some(v.map(|v| (v, talk)))
     });
 }
-fn inquiry(rt: &Runtime, task: &str, voice: bool, resolved: &[String]) -> String {
+fn inquiry(rt: &Runtime, task: &str, voice: bool, stray: bool, resolved: &[String]) -> String {
     let mut prompt = include_str!("../prompts/route.txt").to_owned();
     if voice {
         prompt += include_str!("../prompts/voice.txt")
+    }
+    if stray {
+        prompt += include_str!("../prompts/chat.txt")
     }
     prompt += &rt.myself();
     prompt += lang::speech();
@@ -579,7 +585,8 @@ fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
     let mut resolved = vec![];
     let mut local = if voice { local_question(task) } else { None };
     loop {
-        let mut prompt = inquiry(rt, task, voice, &resolved);
+        let stray = rt.lock().stray;
+        let mut prompt = inquiry(rt, task, voice, stray, &resolved);
         let mut intent = local.take();
         if intent.is_none() {
             let ready = rt.ahead.lock().unwrap().take();
@@ -596,7 +603,8 @@ fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
                         if matches!(
                             s(&a, "action"),
                             "task" | "web" | "group" | "answer" | "talking" | "discord"
-                        ) || voice && a["action"] == "clarify" =>
+                        ) || voice && a["action"] == "clarify"
+                            || stray && a["action"] == "ignore" =>
                     {
                         intent = Some(a);
                         break;
@@ -721,7 +729,12 @@ pub fn run(
     if unified && !(voice && local_question(&task).is_some()) {
         let _keep = rt.keep();
         match pc::quick(rt, &task, &options) {
-            Ok(Some(text)) => return Ok(text),
+            Ok(Some(text)) => {
+                if rt.lock().stray {
+                    rt.accept(&task)
+                }
+                return Ok(text);
+            }
             Ok(None) => (),
             Err(e) if ends(rt, &e) => return Err(e),
             // The model finds another way to open the program.
@@ -750,6 +763,12 @@ pub fn run(
         // The request changed while its type was being decided.
         task += &format!("\nУточнение пользователя: {}", notes.join("\n"))
     };
+    if intent["action"] == "ignore" {
+        return Err(Stray.into());
+    }
+    if rt.lock().stray {
+        rt.accept(&task)
+    }
     rt.now(s(&intent, "now"));
     match s(&intent, "action") {
         "answer" => return Ok(s(&intent, "text").into()),

@@ -49,7 +49,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_send":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","talk":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_send":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -167,6 +167,15 @@ impl std::fmt::Display for Cut {
     }
 }
 impl std::error::Error for Cut {}
+/// A phrase heard in a conversation was not meant for Talking.
+#[derive(Debug)]
+struct Stray;
+impl std::fmt::Display for Stray {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Это было не мне")
+    }
+}
+impl std::error::Error for Stray {}
 struct Prompt {
     key: String,
     tx: mpsc::Sender<String>,
@@ -192,6 +201,12 @@ struct State {
     notes: Vec<String>,
     /// The user has called Talking during a task. It waits for the request.
     paused: bool,
+    /// Until then the user may speak without the wake word.
+    open: Option<Instant>,
+    /// Phrases in a row that were not meant for Talking.
+    strays: u8,
+    /// The running task began without the wake word and may turn out to be one.
+    stray: bool,
     talk: Vec<V>,
     /// The model that refused pictures.
     blind: String,
@@ -227,7 +242,7 @@ impl Runtime {
     fn status(&self) -> V {
         let (keys, straight) = (keys::state(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"stray":d.stray,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
@@ -501,7 +516,8 @@ impl Runtime {
     fn steered(&self) -> bool {
         !self.lock().notes.is_empty()
     }
-    fn steer(&self, text: &str) -> Result<()> {
+    /// A `loose` remark came without the wake word and may not concern the task.
+    fn steer(&self, text: &str, loose: bool) -> Result<()> {
         let text = text.trim();
         ensure!(
             (1..=2000).contains(&text.chars().count()),
@@ -516,8 +532,13 @@ impl Runtime {
             let mut d = self.lock();
             ensure!(d.busy, "Задача уже завершена");
             ensure!(d.notes.len() < 10, "Слишком много уточнений подряд");
-            d.notes.push(text.into());
+            d.notes.push(if loose {
+                format!("(сказано без обращения; если это не тебе, не учитывай) {text}")
+            } else {
+                text.into()
+            });
         }
+        self.engage();
         self.resume();
         self.emit("task", json!(tr(&format!("Уточнение · {text}"))));
         Ok(())
@@ -611,7 +632,25 @@ impl Runtime {
         }
         d.ignore = Instant::now()
     }
-    fn start(self: &Arc<Self>, text: &str, voice: bool) -> Result<V> {
+    /// Keeps the conversation open after an exchange with the user.
+    fn engage(&self) {
+        let mut d = self.lock();
+        if d.options["talk"] == true && d.mic == "voice" {
+            d.open = Some(Instant::now() + audio::CHAT);
+            d.strays = 0
+        }
+    }
+    /// Shows a task as accepted. A stray phrase never gets this far.
+    fn accept(&self, text: &str) {
+        self.lock().stray = false;
+        self.hide();
+        self.clear_marks();
+        self.sync();
+        self.emit("task", json!(text))
+    }
+    /// With `stray` the phrase has no wake word, and the model decides first
+    /// whether it was meant for Talking. Until then nothing changes on screen.
+    fn start(self: &Arc<Self>, text: &str, voice: bool, stray: bool) -> Result<V> {
         let text = text.trim().to_owned();
         ensure!(
             (1..=8000).contains(&text.chars().count()),
@@ -638,6 +677,7 @@ impl Runtime {
         d.busy = true;
         d.notes.clear();
         d.paused = false;
+        d.stray = stray;
         self.stop.store(false, SeqCst);
         if d.jobs.len() >= 20 {
             d.jobs.pop_front();
@@ -647,10 +687,11 @@ impl Runtime {
         let target = d.target.clone();
         let options = d.options.clone();
         drop(d);
-        self.hide();
-        self.clear_marks();
-        self.sync();
-        self.emit("task", json!(text));
+        if stray {
+            self.sync()
+        } else {
+            self.accept(&text)
+        }
         let rt = self.clone();
         let work = move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -664,6 +705,7 @@ impl Runtime {
             let (state, msg) = match result {
                 _ if rt.stop.load(SeqCst) => ("cancelled", "Отменено".into()),
                 Ok(v) => ("done", v),
+                Err(e) if e.is::<Stray>() => ("ignored", format!("{e:#}")),
                 Err(e) => ("error", format!("{e:#}")),
             };
             let msg = tr(&msg);
@@ -672,9 +714,23 @@ impl Runtime {
             d.notes.clear();
             d.paused = false;
             d.skin = false;
-            d.ignore = Instant::now();
+            d.stray = false;
+            // In a conversation the user may already be saying the next thing.
+            if !audio::chatting(&d) {
+                d.ignore = Instant::now()
+            }
+            if state == "ignored" {
+                d.strays += 1;
+                // Several times in a row means that the user talks to someone else.
+                if d.strays >= 3 {
+                    d.open = None
+                }
+            }
             d.jobs.back_mut().unwrap().1 = json!({"state":state,"text":msg});
             drop(d);
+            if state != "ignored" {
+                rt.engage()
+            }
             if state == "done"
                 && rt
                     .app
@@ -713,7 +769,7 @@ impl Runtime {
                 self.cancel();
                 return Ok(json!({"stop_requested":self.lock().busy}));
             }
-            "run_task" => return self.start(s(args, "text"), false),
+            "run_task" => return self.start(s(args, "text"), false, false),
             "list_sources" | "read_source" => return sources::tool(self, name, args),
             _ => (),
         }
@@ -796,14 +852,22 @@ impl Runtime {
                 p.tx.send(s(a, "text").to_owned())?;
                 return Ok(V::Null);
             }
-            "submit" => return self.start(s(a, "text"), a["voice"] == true),
-            "steer" => self.steer(s(a, "text"))?,
+            "submit" => return self.start(s(a, "text"), a["voice"] == true, false),
+            "steer" => self.steer(s(a, "text"), false)?,
             "hold" => self.hold(),
             "resume" => self.resume(),
             "cancel" => self.cancel(),
             "reset" => return self.tool("new_session", a, false),
             "status" => return Ok(self.status()),
             "windows" => return Ok(json!(pc::windows()?)),
+            "talk" => {
+                let mut values = self.lock().options.clone();
+                values["talk"] = json!(a["on"] == true);
+                self.apply(values)?;
+                self.lock().open = None;
+                self.engage();
+                self.sync()
+            }
             "audio" => {
                 audio::toggle(self, s(a, "mode"), s(a, "source"))?;
                 if s(a, "mode") != "off" {
@@ -989,6 +1053,9 @@ fn main() {
                     ask: None,
                     mic: "".into(),
                     source: "pc".into(),
+                    open: None,
+                    strays: 0,
+                    stray: false,
                     ignore: Instant::now(),
                     download: None,
                     notes: vec![],

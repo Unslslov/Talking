@@ -287,6 +287,7 @@ Windows не открыла этот курсор => Windows could not open this
 Окно не отдаёт изображение => The window does not provide an image
 # Messages of the Chrome extension
 Вкладка закрыта. => The tab is closed.
+Перед пользователем нет обычной страницы. Найди вкладку через find или открой адрес. => There is no ordinary page in front of the user. Find a tab with find or open an address.
 Пользователь сейчас сам работает в этой вкладке. => The user is working in this tab right now.
 Во вкладке пользователя есть недописанный текст. Открой адрес через open с new=true. => The user's tab holds unfinished text. Open the address with open and new=true.
 Для этой страницы автоматизация недоступна. => This page cannot be automated.
@@ -340,3 +341,5 @@ Hex ответил ошибкой · {} => Hex returned an error · {}
 В архиве нет theme.json => There is no theme.json in the archive
 Громкость от 0 до 100 => The volume goes from 0 to 100
 Такого монитора нет. Есть: {} => There is no such monitor. There are: {}
+Это было не мне => That was not for me
+Разговор окончен => The conversation is over

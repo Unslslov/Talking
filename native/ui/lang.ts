@@ -59,6 +59,13 @@ const russian: Record<string, string> = {
     "Пиши так, как произносишь, на русском или английском. Лучше всего подходят слова из двух и более слогов, которых нет в обычной речи.",
   "Speech recognition": "Распознавание речи",
   Look: "Оформление",
+  Conversation: "Разговор",
+  "Conversation: talk without the wake word":
+    "Разговор: говорить без слова обращения",
+  "Talk without the wake word. Talking decides what is meant for it, and after two minutes of silence waits for its name again":
+    "Говори без слова обращения. Talking сам поймёт, что сказано ему, а после двух минут тишины снова будет ждать имя",
+  "I’m listening, go on": "Слушаю, говори",
+  "I hear you": "Слышу тебя",
   Sounds: "Звуки",
   "All the way to the left turns the sounds off":
     "Крайнее левое положение выключает звуки",

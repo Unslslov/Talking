@@ -16,7 +16,7 @@ const LEVEL = {
   /** The agent has heard its name. */
   hear: 0.55,
   /** My Computer, Window or Ubuntu. */
-  mode: 0.7,
+  mode: 0.22,
   on: 0.6,
   off: 0.6,
   /** A choice in a list. */

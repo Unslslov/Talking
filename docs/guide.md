@@ -85,6 +85,14 @@ During a task, the stop phrase interrupts it. The wake word alone pauses the age
 
 While Listen is on, the microphone is active. WebRTC VAD detects speech, and GigaAM recognizes every phrase locally, including conversations nearby. The sound stays in memory and is not saved. Ordinary phrases without the wake word are not shown, added to the journal or sent to the model. The wake word must come first. After the wake word alone, the next phrase is treated as a command. Talking does not verify who is speaking, so other people or speakers may activate it. Turn Listen off to use F8 dictation.
 
+## Conversation
+
+Turn on **Conversation** next to Listen to talk without the wake word. It opens at once, and every phrase continues it: a new request, a question, an answer to Talking or a change to the running task. You can speak while Talking works. Its answers appear on the screen.
+
+The microphone hears everything around, so the model decides what was meant for Talking and leaves the rest unanswered. After two minutes without a word to Talking, or three phrases in a row that were not for it, the conversation closes, and the wake word opens it again. "Thanks" or "That's all" closes it too. "Wait" pauses a running task, and your stop phrase ends it.
+
+While a conversation is open, the text of what is heard nearby goes to the selected model. Turn it off when others are talking around you. The sound itself never leaves your computer.
+
 ## Clarifying a voice command
 
 If a recognized command could confuse Excel with WSL in the context of development or Windows, Talking first asks which one you meant, without using the model. For other ambiguous words the model may ask a question while it determines the request type. The window appears before any action, even in No confirmations mode. This check covers voice activation and unedited F8 dictation.
