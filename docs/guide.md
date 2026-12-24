@@ -91,9 +91,9 @@ While Listen is on, the microphone is active. WebRTC VAD detects speech, and Gig
 
 ## Conversation
 
-Turn on **Conversation** next to Listen to talk without the wake word. It opens at once, and every phrase continues it: a new request, a question, an answer to Talking or a change to the running task. You can speak while Talking works. Its answers appear on the screen.
+Turn on **Conversation** to talk without the wake word. Listen does not have to be on: these are two separate switches, and the microphone works while at least one of them is on. Every phrase continues the conversation: a new request, a question, an answer to Talking or a change to the running task. You can speak while Talking works. Its answers appear on the screen.
 
-The microphone hears everything around, so the model decides what was meant for Talking and leaves the rest unanswered. After two minutes without a word to Talking, or three phrases in a row that were not for it, the conversation closes, and the wake word opens it again. "Thanks" or "That's all" closes it too. "Wait" or "enough" pauses a running task, and saying it again or your stop word ends it.
+The microphone hears everything around, so the model decides what was meant for Talking and leaves the rest unanswered. A conversation lasts until you turn it off, or say "Thanks" or "That's all". After a start of Talking it is off, like the microphone. "Wait" or "enough" pauses a running task, and saying it again or your stop word ends it.
 
 While a conversation is open, the text of what is heard nearby goes to the selected model. Turn it off when others are talking around you. The sound itself never leaves your computer.
 

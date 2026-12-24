@@ -131,6 +131,11 @@ fn detect(mode: &str, a: &V, state: &V) -> Vec<&'static str> {
     if matches!(op, "launch" | "terminal") {
         effects.push("launch")
     }
+    // Windows itself does not let the agent's terminal delete or go online, so
+    // there is no need to guess by the words of a command.
+    if op == "terminal" && mode != "ubuntu" {
+        return effects;
+    }
     if matches!(op, "click" | "fill" | "type" | "key" | "enter" | "terminal") || pc::pointing(op) {
         for effect in a["effects"].as_array().into_iter().flatten() {
             if let Some(k) = DECLARED.into_iter().find(|k| effect == k) {

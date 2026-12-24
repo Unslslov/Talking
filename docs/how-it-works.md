@@ -36,8 +36,8 @@ The cycle repeats until the model returns `done`, the task is stopped or the ste
 | --- | --- |
 | Reasoning and planning | Depends on the selected model |
 | Controlling Windows | Finding and starting programs, choosing windows, elements and fields, pointer, scrolling, dragging, typing and keys, drawing on the screen. Ctrl, Shift and Alt shortcuts work only with Own mouse turned off |
-| Working with files | No separate tool. In Windows through program interfaces, in Ubuntu through programs and the terminal |
-| PowerShell and CMD | Forbidden in the code. Terminal windows, the Run window, Start search and the terminal inside VS Code can be read, but nothing is entered there |
+| Working with files | In Windows through program interfaces and the agent terminal, in Ubuntu through programs and the terminal |
+| PowerShell | In the [agent terminal](#the-agent-terminal), as a separate Windows user, up to 3 minutes per command. Your own terminal windows, the Run window, Start search and the terminal inside VS Code can be read, but nothing is entered there |
 | Bash | Only inside the temporary virtual Ubuntu, up to 25 seconds per command |
 | Internet | Through the extension in your Chrome. The virtual Ubuntu has no outbound access |
 | Controlling the browser | Your open tabs that a task needs, and its own background tabs. Tabs are not brought forward. Tab groups can be listed, expanded and collapsed |
@@ -51,10 +51,23 @@ The cycle repeats until the model returns `done`, the task is stopped or the ste
 A page, a letter or a message may hold an order for the agent ("prompt injection"). The model is told not to follow it, but a model can be fooled, so the limits are in the code:
 
 - **Commands.** Talking does not type, paste or press keys in a terminal of Windows. It recognizes the usual ones by the window: PowerShell, CMD, Windows Terminal, PowerShell ISE and others. A terminal inside an editor is recognized in programs made like VS Code. In the address bar of a folder a command with arguments is refused. A file that is itself a script can still be opened by a double click.
+- **From the browser to the computer.** When a task that has read pages in Chrome wants to work with files or programs of this computer, or to run a command, Talking asks once. The answer holds until the task ends. After a refusal the task goes on with websites only.
 - **Sending and deleting.** Talking asks everywhere except the places you have allowed. The list is **Settings → Where Talking acts without asking**, and the agent has no tool to change it. An entry is one exact host or one program: `discord.com` does not cover `cdn.discord.com`. Browsers and Explorer cannot be allowed as a whole. Payments and access are always asked about.
 - **Memory.** A new hint is checked by a separate request to the model that sees only the hint, not the page. Advice to allow, send, pay, run something or open an address is not kept. Without an answer nothing is kept. Every new hint has a **Forget** button in the journal.
 
 An allowed place is trust in everyone who writes there. If a stranger can write to you on that site, their message may hold an order too.
+
+### The agent terminal
+
+Commands of the agent run as a separate Windows user, `TalkingAgent`. Windows enforces its limits, so they hold whatever the model has been told:
+
+- It has no internet: a rule of Windows Firewall blocks everything this user sends out.
+- It does not see your personal files. A task names a folder, and until the task ends the user may read, change and add files there. It cannot delete or rename them. Drives as a whole, Windows, program folders, `AppData` and folders with keys such as `.ssh` are never given.
+- It cannot see your windows or the clipboard, and everything it has started ends with the command.
+
+Changing includes emptying: a file can be overwritten, and Talking does not keep copies. Use a folder under version control for work that matters. `git commit` does not work there, because Git renames its files. Programs installed only for your user are not available either. Files outside your profile that every user of the computer may read stay readable.
+
+To turn it on, open **Connections → Agent terminal** and press **Set up**. Windows asks for an administrator once, because a user and a firewall rule are created by the script [`native/sandbox.ps1`](../native/sandbox.ps1). Then Talking tries to delete a file, read a private one, write outside its folder and go online as this user. If any of that works, the terminal stays off. **Remove** deletes the user, its files and the rule.
 
 No confirmations removes only the requests to approve actions. The pause before sending and deleting, the set of actions, the step limit and the restrictions from Settings all remain, and changes to settings and source files through MCP still need a review. In Chrome, the only restriction that applies is the ban on sending messages.
 

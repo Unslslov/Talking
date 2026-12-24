@@ -365,6 +365,20 @@
         <div id="health"></div>
         <button id="check">Check components</button>
         <hr />
+        <h3>Agent terminal</h3>
+        <p>
+          Commands run as a separate Windows user, TalkingAgent. It has no
+          internet, cannot open your personal folders except the one a task
+          needs, and cannot delete your files there. Windows will ask for an
+          administrator once. Then Talking tests all of this and turns the
+          terminal on only if the test passes.
+        </p>
+        <div class="row">
+          <button id="terminalSetup">Set up</button
+          ><button id="terminalRemove" hidden>Remove</button>
+        </div>
+        <small id="terminalText" role="status"></small>
+        <hr />
         <h3>Your Chrome</h3>
         <p>
           Load the unpacked extension in chrome://extensions from this folder.

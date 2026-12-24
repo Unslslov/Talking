@@ -21,6 +21,7 @@ mod phone;
 mod policy;
 mod process;
 mod remarks;
+mod sandbox;
 mod screens;
 mod series;
 mod shell;
@@ -209,8 +210,13 @@ struct State {
     notes: Vec<String>,
     /// The user has called Talking during a task. It waits for the request.
     paused: bool,
-    /// Until then the user may speak without the wake word.
-    open: Option<Instant>,
+    /// The running task has read pages in Chrome, so something there might have
+    /// told it what to do.
+    web: bool,
+    /// The user's answer about leaving Chrome for this computer in this task.
+    crossed: Option<bool>,
+    /// The microphone listens for the wake word. A conversation is in the options.
+    named: bool,
     /// The running task was given by voice, so its questions are answered by voice.
     aloud: bool,
     /// Something was said to the agent by name, so it must not wait.
@@ -229,8 +235,6 @@ struct State {
     begun: Instant,
     /// What the window found wrong with the theme it has just put on.
     worn: Option<V>,
-    /// Phrases in a row that were not meant for Talking.
-    strays: u8,
     /// The running task began without the wake word and may turn out to be one.
     stray: bool,
     talk: Vec<V>,
@@ -270,7 +274,7 @@ impl Runtime {
     fn status(&self) -> V {
         let (keys, straight) = (keys::state(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"stray":d.stray,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"named":d.named && d.mic=="voice","stray":d.stray,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
@@ -451,6 +455,29 @@ impl Runtime {
         } else {
             Err(Denied.into())
         }
+    }
+    /// A task that has been in Chrome wants to work with this computer. The user is
+    /// asked once, and the answer holds until the task ends.
+    fn cross(&self, where_from: &str) -> Result<bool> {
+        let (asked, doing) = {
+            let d = self.lock();
+            if !d.web {
+                return Ok(true);
+            }
+            (d.crossed, d.doing.clone())
+        };
+        if let Some(answer) = asked {
+            return Ok(answer);
+        }
+        let from = lessons::site(where_from).unwrap_or_else(|| "Chrome".into());
+        let doing = if doing.is_empty() { "…" } else { &doing };
+        let answer = self.ask(
+            &format!("Агент был в браузере и хочет перейти к файлам и программам этого компьютера. Разрешить до конца задачи?\n{from} → {doing}"),
+            None,
+            false,
+        )? == "yes";
+        self.lock().crossed = Some(answer);
+        Ok(answer)
     }
     /// Asks about a risky step. `offer` tells where it may be allowed for good.
     fn permit(&self, msg: &str, offer: V) -> Result<String> {
@@ -691,6 +718,7 @@ impl Runtime {
         }
         lang::set(&values);
         let dress = d.options["theme"] != values["theme"];
+        let talk = (d.options["talk"] != values["talk"]).then(|| values["talk"] == true);
         d.options = values.clone();
         d.skin = false;
         d.ignore = Instant::now();
@@ -698,6 +726,17 @@ impl Runtime {
         self.sync();
         if dress {
             self.dress()
+        }
+        if let Some(on) = talk {
+            let rt = self.app.state::<Core>().inner().clone();
+            let source = rt.lock().source.clone();
+            thread::spawn(move || {
+                if let Err(e) = audio::attend(&rt, true, on, &source) {
+                    rt.lock().options["talk"] = json!(false);
+                    rt.sync();
+                    rt.note(e)
+                }
+            });
         }
         Ok(values)
     }
@@ -711,14 +750,6 @@ impl Runtime {
             self.listen_stop.store(true, SeqCst)
         }
         d.ignore = Instant::now()
-    }
-    /// Keeps the conversation open after an exchange with the user.
-    fn engage(&self) {
-        let mut d = self.lock();
-        if d.options["talk"] == true && d.mic == "voice" {
-            d.open = Some(Instant::now() + audio::CHAT);
-            d.strays = 0
-        }
     }
     /// Shows a task as accepted. A stray phrase never gets this far.
     fn accept(&self, text: &str) {
@@ -758,6 +789,8 @@ impl Runtime {
         d.notes.clear();
         d.paused = false;
         d.urgent = false;
+        d.web = false;
+        d.crossed = None;
         d.task.clone_from(&text);
         d.trail = V::Null;
         d.doing.clear();
@@ -790,6 +823,7 @@ impl Runtime {
             if !rt.presented() {
                 rt.clear_pointer()
             }
+            sandbox::close();
             let (state, msg) = match result {
                 _ if rt.stop.load(SeqCst) => ("cancelled", "Отменено".into()),
                 Ok(v) => ("done", v),
@@ -807,18 +841,8 @@ impl Runtime {
             if !audio::chatting(&d) {
                 d.ignore = Instant::now()
             }
-            if state == "ignored" {
-                d.strays += 1;
-                // Several times in a row means that the user talks to someone else.
-                if d.strays >= 3 {
-                    d.open = None
-                }
-            }
             d.jobs.back_mut().unwrap().1 = json!({"state":state,"text":msg});
             drop(d);
-            if state != "ignored" {
-                rt.engage()
-            }
             if state == "done"
                 && rt
                     .app
@@ -1000,13 +1024,12 @@ impl Runtime {
             "reset" => return self.tool("new_session", a, false),
             "status" => return Ok(self.status()),
             "windows" => return Ok(json!(pc::windows()?)),
-            "talk" => {
-                let mut values = self.lock().options.clone();
-                values["talk"] = json!(a["on"] == true);
-                self.apply(values)?;
-                self.lock().open = None;
-                self.engage();
-                self.sync()
+            "listen" => {
+                let on = a["on"] == true;
+                audio::attend(self, a["what"] == "talk", on, s(a, "source"))?;
+                if on {
+                    self.warm()
+                }
             }
             "audio" => {
                 audio::toggle(self, s(a, "mode"), s(a, "source"))?;
@@ -1061,6 +1084,9 @@ impl Runtime {
                 self.lock().skin = false;
                 return Ok(skin::skin("file"));
             }
+            "terminal" => return Ok(json!({"ready":sandbox::ready()})),
+            "terminalSetup" => return sandbox::setup(self),
+            "terminalRemove" => return sandbox::remove(self),
             "trusted" => return Ok(trust::list()),
             "trust" => return trust::add(s(a, "place"), s(a, "what")),
             "distrust" => return trust::remove(a["id"].as_u64().context("id")?),
@@ -1194,12 +1220,15 @@ fn main() {
         }))
         .setup(|app| {
             let p = home().join("settings.json");
-            let options = if p.exists() {
+            let mut options = if p.exists() {
                 validate(serde_json::from_slice(&fs::read(p)?)?)?
             } else {
                 defaults()
             };
+            // The microphone is off after a start, and the switch must not lie.
+            options["talk"] = json!(false);
             lang::set(&options);
+            thread::spawn(sandbox::sweep);
             let rt = Arc::new(Runtime {
                 app: app.handle().clone(),
                 state: Mutex::new(State {
@@ -1216,8 +1245,9 @@ fn main() {
                     ask: None,
                     mic: "".into(),
                     source: "pc".into(),
-                    open: None,
-                    strays: 0,
+                    named: false,
+                    web: false,
+                    crossed: None,
                     stray: false,
                     aloud: false,
                     worn: None,

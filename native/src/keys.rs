@@ -111,7 +111,7 @@ pub fn custom(model: &str) -> Option<(&'static Service, &str)> {
     good.then_some((service, id))
 }
 /// Windows encrypts the key for the current user.
-fn protect(data: &[u8], seal: bool) -> Result<Vec<u8>> {
+pub fn protect(data: &[u8], seal: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: data.len() as u32,
         pbData: data.as_ptr() as *mut u8,

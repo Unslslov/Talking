@@ -67,8 +67,6 @@ const russian: Record<string, string> = {
   "Speech recognition": "Распознавание речи",
   Look: "Оформление",
   Conversation: "Разговор",
-  "Conversation: talk without the wake word":
-    "Разговор: говорить без слова обращения",
   "Talk without the wake word. Talking decides what is meant for it, and after two minutes of silence waits for its name again":
     "Говори без слова обращения. Talking сам поймёт, что сказано ему, а после двух минут тишины снова будет ждать имя",
   "I’m listening, go on": "Слушаю, говори",
@@ -149,6 +147,17 @@ const russian: Record<string, string> = {
   "Only a connection to a model is required. Install the rest if you need it.":
     "Обязательна только связь с моделью. Остальное ставь, если нужно.",
   "Check components": "Проверить компоненты",
+  "Agent terminal": "Терминал агента",
+  "Commands run as a separate Windows user, TalkingAgent. It has no internet, cannot open your personal folders except the one a task needs, and cannot delete your files there. Windows will ask for an administrator once. Then Talking tests all of this and turns the terminal on only if the test passes.":
+    "Команды идут от отдельного пользователя Windows, TalkingAgent. У него нет интернета, твои личные папки ему закрыты, кроме той, что нужна задаче, и удалить в ней твои файлы он не может. Windows один раз попросит согласие администратора. Потом Talking сам всё это проверит и включит терминал, только если проверка пройдена.",
+  "Set up": "Настроить",
+  "Set up again": "Настроить заново",
+  "Setting up and testing. Allow it in the Windows window…":
+    "Настраиваю и проверяю. Разреши это в окне Windows…",
+  "The terminal has passed the test and is on":
+    "Терминал прошёл проверку и включён",
+  "Removing…": "Удаляю…",
+  "The user and its rules are removed": "Пользователь и его правила удалены",
   "Your Chrome": "Личный Chrome",
   "Load the unpacked extension in chrome://extensions from this folder.":
     "Загрузи распакованное расширение в chrome://extensions из этой папки.",

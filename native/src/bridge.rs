@@ -1,6 +1,7 @@
 use anyhow::{ensure, Result};
 use serde_json::{json, Value as V};
 use std::io::{BufRead, Write};
+mod runner;
 fn rpc(q: V) -> V {
     let id = &q["id"];
     let p = &q["params"];
@@ -27,6 +28,9 @@ fn main() -> Result<()> {
     if arg.starts_with("chrome-extension://") {
         ensure!(arg == talking::origin()?, "Extension");
         return talking::chrome_host();
+    }
+    if arg == "--sandbox" {
+        std::process::exit(runner::run()?)
     }
     ensure!(arg == "--mcp", "Use --mcp");
     for line in std::io::stdin().lock().lines() {

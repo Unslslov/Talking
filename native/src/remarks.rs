@@ -96,9 +96,6 @@ fn settle(rt: &Core, batch: &[Remark]) {
         "answer" => rt.tell(told),
         _ => (),
     }
-    if verdict["action"] != "ignore" {
-        rt.engage()
-    }
     if batch.iter().any(|r| r.held) {
         rt.resume()
     }

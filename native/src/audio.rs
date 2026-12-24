@@ -267,14 +267,46 @@ fn complete(rt: &Runtime, text: &str) -> bool {
         _ => false,
     }
 }
-/// How long a conversation stays open while nobody says anything to Talking.
-pub const CHAT: Duration = Duration::from_secs(120);
-/// Whether a phrase without the wake word may be meant for Talking.
+/// Whether a phrase without the wake word may be meant for Talking. It is so for
+/// as long as Conversation is on: a switch that is on must never be deaf.
 pub fn chatting(d: &State) -> bool {
-    d.options["talk"] == true
-        && d.mic == "voice"
-        && d.open
-            .is_some_and(|t| d.busy || d.ask.is_some() || t > Instant::now())
+    d.options["talk"] == true && d.mic == "voice"
+}
+/// Turns on or off one of the two reasons to listen: the wake word or a
+/// conversation. The microphone is on while there is at least one of them.
+pub fn attend(rt: &Core, talk: bool, on: bool, source: &str) -> Result<()> {
+    if on {
+        let begin = Instant::now();
+        loop {
+            let (mic, closing) = (rt.lock().mic.clone(), rt.listen_stop.load(SeqCst));
+            if mic == "voice" && !closing {
+                break;
+            }
+            if mic.is_empty() {
+                toggle(rt, "voice", source)?;
+                break;
+            }
+            // The previous recording needs a moment to end.
+            ensure!(
+                (closing || mic == "answer") && begin.elapsed() < Duration::from_secs(6),
+                "Заверши текущую операцию"
+            );
+            rt.listen_stop.store(true, SeqCst);
+            thread::sleep(Duration::from_millis(20))
+        }
+    }
+    let mut d = rt.lock();
+    if talk {
+        d.options["talk"] = json!(on)
+    } else {
+        d.named = on
+    }
+    if d.mic == "voice" && !d.named && d.options["talk"] != true {
+        rt.listen_stop.store(true, SeqCst)
+    }
+    drop(d);
+    rt.sync();
+    Ok(())
 }
 const TRIM: &str = " \t\r\n.,:;!?…—–-»\"";
 #[derive(Debug, PartialEq)]
@@ -661,14 +693,6 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
     let mut hush: Option<Instant> = None;
     loop {
         check(&rt.listen_stop)?;
-        {
-            let mut d = rt.lock();
-            if d.open.is_some() && !chatting(&d) {
-                d.open = None;
-                drop(d);
-                rt.sync()
-            }
-        }
         // A question left alone must not listen to the room for hours.
         if rt.lock().mic == "answer" && spoke.elapsed() > Duration::from_secs(40) {
             return Ok(());
@@ -999,11 +1023,6 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
     );
     let busy = d.busy;
     drop(d);
-    if !matches!(action, Action::None | Action::Chat(_)) {
-        // A call by name opens the conversation, if this mode is on.
-        rt.engage();
-        rt.sync()
-    }
     match action {
         Action::None => return false,
         Action::Ready => {
@@ -1031,9 +1050,8 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
         Action::Chat(cmd) if !busy => {
             *ready = None;
             if word(&cmd, &BYE) {
-                rt.lock().open = None;
                 rt.note("Разговор окончен");
-                rt.sync()
+                let _ = attend(rt, true, false, "");
             } else if let Err(e) = rt.start(&cmd, true, true) {
                 rt.note(e)
             }
@@ -1096,10 +1114,6 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
     d.mic = mode.into();
     d.source = source.into();
     d.ignore = Instant::now();
-    if mode == "voice" && d.options["talk"] == true {
-        d.open = Some(Instant::now() + CHAT);
-        d.strays = 0
-    }
     rt.listen_stop.store(false, SeqCst);
     rt.finish.store(false, SeqCst);
     let r = rt.clone();
@@ -1113,7 +1127,14 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
             }
         }
         r.listen_stop.store(true, SeqCst);
-        r.lock().mic.clear();
+        {
+            let mut d = r.lock();
+            if d.mic == "voice" {
+                d.named = false;
+                d.options["talk"] = json!(false)
+            }
+            d.mic.clear()
+        }
         r.emit("listening", V::Null);
         r.emit("paired", V::Null);
         r.sync()

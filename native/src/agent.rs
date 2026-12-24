@@ -385,6 +385,7 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
                         | "cursor"
                         | "files"
                         | "reveal"
+                        | "terminal"
                 ),
                 _ => true,
             },
@@ -1049,6 +1050,7 @@ fn work(
                 } else {
                     json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true,"real":a["real"] == true,"accept":a["accept"] == true})
                 };
+                rt.lock().web = true;
                 (
                     chrome_step(rt, &sid, q)?,
                     include_str!("../prompts/chrome.txt"),
@@ -1146,7 +1148,12 @@ fn work(
                 limits += &format!(
                     r#"{} Сейчас {mode}. Для перехода к другому инструменту верни {{"action":"switch","text":"{other}"}}. Для сайтов используй Chrome, для Windows computer. Не переноси данные между приложениями без запроса. "#,
                     include_str!("../prompts/files.txt")
-                )
+                );
+                limits += if sandbox::ready() {
+                    include_str!("../prompts/terminal.txt")
+                } else {
+                    " Терминала для команд Windows сейчас нет. Если без него задачу не сделать, скажи пользователю, что его можно включить в разделе «Подключения», «Терминал агента». "
+                }
             }
             let batch = if *mode == "ubuntu" {
                 ""
@@ -1337,6 +1344,31 @@ fn work(
         for a in &acts {
             remember(&mut history, a)
         }
+        let leaves = match s(&acts[0], "action") {
+            "files" | "reveal" => true,
+            "switch" => s(&acts[0], "text") == "computer",
+            "terminal" => mode != "ubuntu",
+            _ => false,
+        };
+        if unified && leaves && !rt.cross(s(&state, "url"))? {
+            carry = Some(("error", json!("Пользователь не разрешил этой задаче работать с файлами и программами компьютера. Не проси снова: сделай что можно на сайтах или заверши и честно скажи, что осталось")));
+            acts = vec![json!({"action":"inspect"})];
+            continue;
+        }
+        if unified && mode != "ubuntu" && acts[0]["action"] == "terminal" {
+            let first: String = s(&acts[0], "text").chars().take(120).collect();
+            carry = Some(match sandbox::step(rt, &acts[0]) {
+                Ok(v) => {
+                    // The output is seen once, so what matters stays in the task.
+                    *task += &format!("\nВ терминале выполнено «{first}», код {}", v["code"]);
+                    ("terminal", v)
+                }
+                Err(e) if ends(rt, &e) => return Err(e),
+                Err(e) => ("error", json!(format!("{e:#}"))),
+            });
+            acts = vec![json!({"action":"inspect"})];
+            continue;
+        }
         if unified && matches!(s(&acts[0], "action"), "files" | "reveal") {
             let text = s(&acts[0], "text").to_owned();
             let found = if acts[0]["action"] == "files" {
@@ -1380,7 +1412,10 @@ fn work(
                 unified && s(&acts[0], "text") == other,
                 "Переключение недоступно"
             );
-            connect(rt, other)?;
+            // The question about leaving Chrome has just been about the same thing.
+            if other == "chrome" || rt.lock().crossed != Some(true) {
+                connect(rt, other)?
+            }
             if other == "chrome" {
                 pc::refresh(rt)?
             }

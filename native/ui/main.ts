@@ -86,6 +86,7 @@ type State = {
   paused: boolean;
   /** The user may speak without the wake word now. */
   chat: boolean;
+  named: boolean;
   /** A phrase is being judged: it may be not for Talking. */
   stray: boolean;
   busy: boolean;
@@ -300,7 +301,7 @@ function render(next: State) {
   text("subtitle", tr(modes[mode][1]));
   text("word", settings.wake);
   field("auto").checked = auto;
-  field("voice").checked = mic === "voice";
+  field("voice").checked = state.named;
   field("talk").checked = settings.talk === true;
   el("warning").hidden = !auto;
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
@@ -404,32 +405,41 @@ on(
   () => workspace(state.mode, state.target, field("auto").checked),
   "change",
 );
-async function audio(mode: string) {
-  if (mode !== "off" && !state.speech) {
-    connections();
-    render(state);
-    if (state.settings.engine === "hex")
-      text("speechText", tr("Choose a model of Hex and press Use"));
-    else {
-      text("speechText", tr("Voice needs these files. Press Download"));
-      btn("speech").focus();
-    }
-    return;
+/** Voice needs a speech model. Without it the way to get one opens. */
+function voiceless() {
+  if (state.speech) return false;
+  connections();
+  render(state);
+  if (state.settings.engine === "hex")
+    text("speechText", tr("Choose a model of Hex and press Use"));
+  else {
+    text("speechText", tr("Voice needs these files. Press Download"));
+    btn("speech").focus();
   }
+  return true;
+}
+async function audio(mode: string) {
+  if (mode !== "off" && voiceless()) return;
   ready = 0;
   message = words = "";
   return call("audio", { mode, source });
 }
-on(
-  "talk",
-  async () => {
-    const on = field("talk").checked;
-    await call("talk", { on });
-    if (on && state.mic !== "voice") await audio("voice");
-  },
-  "change",
-);
-on("voice", () => audio(field("voice").checked ? "voice" : "off"), "change");
+/** Two reasons to listen, each with its own switch. Neither needs the other. */
+for (const [id, what] of [
+  ["voice", "name"],
+  ["talk", "talk"],
+])
+  on(
+    id,
+    async () => {
+      const on = field(id).checked;
+      if (on && voiceless()) return;
+      ready = 0;
+      message = words = "";
+      await call("listen", { what, on, source });
+    },
+    "change",
+  );
 on("record", () => audio(state.mic === "voice" ? "off" : "record"));
 on("stop", () =>
   // Dictation during a task is dropped alone, the task goes on.
@@ -585,7 +595,6 @@ document.addEventListener(
 for (const [k, v] of Object.entries({
   background: "Own mouse: leave my mouse and focus alone",
   live: "Keep watching the working window",
-  talk: "Conversation: talk without the wake word",
   pause: "Ask before paying, deleting and changing access",
   ask_new: "Ask before sending messages where I have not allowed it",
   no_delete: "Forbid deleting files",
@@ -1309,6 +1318,8 @@ function connections() {
   text("keyText", "");
   rows([]);
   btn("addKeys").hidden = true;
+  text("terminalText", "");
+  void call<Terminal>("terminal").then(terminal, fail);
   open("connections", tr("Connections"));
 }
 on("integrations", connections);
@@ -1317,6 +1328,32 @@ on("copy", async () => {
   await navigator.clipboard.writeText(el("config").textContent || "");
   text("message", tr("Copied"));
 });
+type Terminal = { ready: boolean };
+function terminal({ ready }: Terminal) {
+  text("terminalSetup", ready ? tr("Set up again") : tr("Set up"));
+  btn("terminalRemove").hidden = !ready;
+}
+for (const [id, wait, done] of [
+  [
+    "terminalSetup",
+    "Setting up and testing. Allow it in the Windows window…",
+    "The terminal has passed the test and is on",
+  ],
+  ["terminalRemove", "Removing…", "The user and its rules are removed"],
+])
+  on(id, async () => {
+    const both = [btn("terminalSetup"), btn("terminalRemove")];
+    for (const b of both) b.disabled = true;
+    text("terminalText", tr(wait));
+    try {
+      terminal(await call<Terminal>(id));
+      text("terminalText", tr(done));
+    } catch (e) {
+      text("terminalText", String(e));
+    } finally {
+      for (const b of both) b.disabled = false;
+    }
+  });
 on("register", async () => text("message", await call<string>("register")));
 on("ping", async () =>
   text(
