@@ -67,6 +67,6 @@ Talking is under the [MIT license](../LICENSE). Other components keep their own:
 | scrcpy | Apache 2.0 |
 | Onest, the font of the interface | SIL Open Font License 1.1 |
 | Lucide, the icons | ISC |
-| Sounds: [UI SFX](https://github.com/romainsimon/uisfx), and coins and chips by [Kenney](https://kenney.nl). The sound of the opening is the Cinematic "Start" of UI SFX, played longer by its own synthesizer | CC0 1.0 |
+| Sounds: [UI SFX](https://github.com/romainsimon/uisfx), and coins and chips by [Kenney](https://kenney.nl). The sound of the opening is the Cinematic "Success" of UI SFX, continued with its own synthesizer | CC0 1.0 |
 
 The license files of ONNX Runtime and its parts are unpacked next to it, in `%LOCALAPPDATA%\Talking\speech`. The licenses of the libraries are given in their packages.

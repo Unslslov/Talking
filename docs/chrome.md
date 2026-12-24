@@ -15,6 +15,8 @@ You can look at a tab while Talking works in it. When you type or click there yo
 
 Some buttons listen only to a real mouse. When an ordinary press changes nothing on the page, Talking presses once more the way a hand does, still in the background and without your mouse. For that the extension has the `debugger` permission, and Chrome shows a bar at the top saying that Talking is debugging the browser. The bar goes away after the press. An advertisement that covers the button is not pressed. If the site opens a new tab, your tab stays in front.
 
+If a site does not open, a page freezes or a tab closes by itself, the task does not break off: Talking learns the reason and tries another way. When a site asks something in a window of its own, such as "Delete everything?", Talking answers no and tells the model what was asked. It answers yes only if your task is about exactly that.
+
 Talking also points at an element to open what appears only under the mouse, and opens a site's own right-click menu. The menu of Chrome itself is not available.
 
 Talking sees whether a page is playing something, so "Play the song…" ends only when it can be heard. Chrome does not let sound into a tab nobody has clicked yet, so Talking makes a real press there. If it still says that there is no sound, click anywhere in that tab. To allow it for good, press the icon to the left of the address, then **Site settings**, and set **Sound** to **Allow**.

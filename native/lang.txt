@@ -296,6 +296,12 @@ Windows не открыла этот архив. Распакуй его и ук
 Укажи, что искать => Say what to look for
 Запомнил · {} · {} => Remembered · {} · {}
 Такой записи в памяти нет => There is no such record in the memory
+Страница не открылась: программа с адресом {} не отвечает, скорее всего она не запущена. => The page did not open: the program at {} does not answer, it is probably not running.
+Страница не открылась: сайт {} не отвечает или такого адреса нет. => The page did not open: the site {} does not answer or there is no such address.
+Страница не отвечает: она зависла или ждёт ответа в своём окне. => The page does not answer: it is frozen or waits for an answer in its own window.
+Сайт ещё не ответил. Подожди через inspect или открой другой адрес. => The site has not answered yet. Wait with inspect or open another address.
+Сайт не отпускает со страницы: на ней есть несохранённое. Открой адрес через open с new=true. => The site does not let go of the page: it has unsaved work. Open the address with open and new=true.
+Chrome не выполнил действие: {} => Chrome did not carry out the action: {}
 Своего курсора ещё нет => There is no cursor of your own yet
 Установлен набор курсоров «{}», видов: {} => The set of cursors “{}” is on, pictures: {}
 Скажи ответ, я слушаю => Say your answer, I’m listening

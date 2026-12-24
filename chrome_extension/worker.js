@@ -117,7 +117,8 @@ async function interact({action,id,text,stamp,real}) {
       const chat=[...document.querySelectorAll('main,section,div')].some(e=>e.scrollTop>300 && e.scrollHeight-e.scrollTop-e.clientHeight<120 && e.clientHeight>innerHeight*.35)
       body=chat ? body.slice(0,2500)+'\n…\n'+body.slice(-6000) : body.slice(0,8500)
     }
-    return {media:media(),title:document.title.slice(0,180),body,
+    const kind=/pdf/.test(document.contentType) ? 'Это файл PDF, его текст отсюда не виден.' : undefined
+    return {media:media(),title:document.title.slice(0,180),body,kind,
       controls:names.map((name,i)=>[i,near.has(items[i])?name:name+' [не на виду]'])}
   }
   if (action==='went')
@@ -317,11 +318,39 @@ async function check(id) {
   if (!tab || tab.incognito) {forget(id);throw Error('Вкладка закрыта.')}
   return tab
 }
+/** Something is wrong with the page itself, not with the step. The agent gets it
+    as a state and decides what to do, the task does not break. */
+class Trouble extends Error {}
+/** What Chrome says about a page that cannot be entered, in plain words. */
+function trouble(e,tab) {
+  const text=e?.message||String(e)
+  let url;try {url=new URL(tab.pendingUrl||tab.url)} catch {}
+  if (/error page/i.test(text)) return new Trouble(url && /^(localhost|127\.|\[::1\]|0\.0\.0\.0|192\.168\.|10\.)/.test(url.hostname)
+    ? `Страница не открылась: программа с адресом ${url.host} не отвечает, скорее всего она не запущена.`
+    : `Страница не открылась: сайт ${url?.host||''} не отвечает или такого адреса нет.`)
+  if (/cannot access|cannot be scripted|gallery|not allowed|blocked/i.test(text)) return new Trouble('Для этой страницы автоматизация недоступна.')
+  return e
+}
+/** A frozen page or an open question of the site must not hold everything. */
+const within=(work,ms,text)=>{
+  let timer
+  return Promise.race([work,new Promise((_,no)=>{timer=setTimeout(()=>no(new Trouble(text)),ms)})]).finally(()=>clearTimeout(timer))
+}
+async function enter(tab,params) {
+  for (let i=0;;i++) try {
+    return await within(chrome.scripting.executeScript({target:{tabId:tab.id},func:interact,args:[params]}),9000,'Страница не отвечает: она зависла или ждёт ответа в своём окне.')
+  } catch (e) {
+    // The page was changing at this very moment. Only looking may be repeated.
+    if (i<3 && params.action==='inspect' && /was removed|no frame|navigat|no document/i.test(e.message)) {await sleep(300);continue}
+    throw trouble(e,await chrome.tabs.get(tab.id).catch(()=>tab))
+  }
+}
 async function inject(id,params) {
   for (let i=0;;i++) {
     const tab=await check(id)
-    web(tab.url)
-    const [res]=await chrome.scripting.executeScript({target:{tabId:id},func:interact,args:[params]})
+    if (!tab.url) throw new Trouble('Сайт ещё не ответил. Подожди через inspect или открой другой адрес.')
+    try {web(tab.url)} catch (e) {throw new Trouble(e.message)}
+    const [res]=await enter(tab,params)
     if (!res?.result) throw Error('Страница не ответила.')
     if (res.result.error) throw Error(res.result.error)
     if (!res.result.busy) return res.result
@@ -504,7 +533,7 @@ async function file(q) {
 }
 /** Presses a button the way a hand does, for pages that ignore other presses.
     The tab stays in the background. Chrome shows a bar while this lasts. */
-async function press(id,only) {
+async function press(id,only,accept) {
   const tab=await check(current), target={tabId:tab.id}, front=await active()
   const send=(method,params)=>Promise.race([chrome.debugger.sendCommand(target,method,params),sleep(4000).then(()=>{throw Error('Страница не ответила на нажатие.')})])
   // Chrome does not always tell which page has opened a tab, but nobody opens
@@ -514,8 +543,20 @@ async function press(id,only) {
     throw Error('Настоящее нажатие недоступно: эта вкладка открыта в инструментах разработчика.')
   }
   chrome.tabs.onCreated.addListener(note)
+  // A question of the site stops the page until it is answered.
+  let asked=''
+  const answer=(from,method,p)=>{
+    if (from.tabId!==tab.id || !['Page.javascriptDialogOpening','Page.fileChooserOpened'].includes(method)) return
+    if (method==='Page.fileChooserOpened') {asked=' Сайт просит выбрать файл на компьютере. Это окно открывает только пользователь.';return}
+    const yes=p.type==='alert' || accept===true
+    if (p.type!=='alert' || p.message) asked=` Сайт показал сообщение: «${p.message.slice(0,200)}».`+(p.type==='alert'?'':yes?' Ответ: да.':' Ответ: нет. Если нужно согласиться, повтори click с "real":true и "accept":true.')
+    chrome.debugger.sendCommand(target,'Page.handleJavaScriptDialog',{accept:yes}).catch(()=>{})
+  }
+  chrome.debugger.onEvent.addListener(answer)
   let spot
   try {
+    await send('Page.enable')
+    await send('Page.setInterceptFileChooserDialog',{enabled:true})
     // A hidden page does not get input, so it is told that it is in sight.
     await send('Emulation.setFocusEmulationEnabled',{enabled:true})
     // The bar of Chrome moves the page down.
@@ -535,6 +576,7 @@ async function press(id,only) {
   } finally {
     await chrome.debugger.detach(target).catch(()=>{})
     chrome.tabs.onCreated.removeListener(note)
+    chrome.debugger.onEvent.removeListener(answer)
   }
   await inject(current,{action:'mine'}).catch(()=>{})
   for (const t of opened) owned.add(t.id)
@@ -543,6 +585,7 @@ async function press(id,only) {
   if (spot.gone) return 'Кнопки больше нет на странице.'
   if (spot.covered) return 'Кнопка перекрыта другим элементом. Сначала закрой то, что поверх неё.'
   if (only==='hover') return ''
+  if (asked) return 'Нажато.'+asked
   return 'Обычное нажатие не подействовало, нажато по-настоящему.'+(opened.length?' Сайт открыл новую вкладку.':'')
 }
 /** Waits a little for any reaction of the page to the usual click. */
@@ -581,7 +624,44 @@ async function brought() {
   if (went.length) return {link:went[0]}
   throw Error('Сайт не начал скачивание. Если на странице идёт отсчёт, дождись его и нажми кнопку снова, или возьми адрес файла через images.')
 }
+/** Opens an address in a tab. Some pages ask whether to leave them: in a tab of
+    Talking the answer is yes, in a tab of the user it stays where it is. */
+async function leave(id,url) {
+  const before=(await check(id)).url
+  await chrome.tabs.update(id,{url})
+  for (let i=0;i<20;i++) {
+    await sleep(100)
+    const tab=await check(id)
+    if (!tab.pendingUrl || tab.url!==before) return
+  }
+  // Either the site is slow or it holds the page with a question.
+  const alive=await within(chrome.scripting.executeScript({target:{tabId:id},func:()=>1}),1500,'').then(()=>true,()=>false)
+  if (alive) return
+  if (!owned.has(id)) throw new Trouble('Сайт не отпускает со страницы: на ней есть несохранённое. Открой адрес через open с new=true.')
+  await create(new URL(url))
+}
+/** What the agent sees when there is no page to look at. */
+async function without(problem,status,found) {
+  const front=await active().catch(()=>{}), tabs=[]
+  if (front) offered.add(front.id)
+  for (const n of [...owned,...lent]) {
+    try {const t=await check(n);tabs.push([n,t.title?.slice(0,100)])} catch {}
+  }
+  const tab=current===undefined ? undefined : await check(current).catch(()=>{})
+  if (!tab) current=undefined
+  let url='about:blank';try {url=new URL(tab.url).origin+new URL(tab.url).pathname} catch {}
+  return {title:tab?.title?.slice(0,100)||'',url,controls:[],tabs,status,problem,found,
+    user_looks_at:front && front.id!==current ? [front.id,(front.title||'').slice(0,100),new URL(front.url).host] : undefined}
+}
 async function run(q) {
+  try {return await perform(q)} catch (e) {
+    if (e instanceof Trouble) return await without(e.message)
+    // Something in the words of Chrome itself is about the page as well.
+    if (!/[а-яё]/i.test(e.message)) return await without('Chrome не выполнил действие: '+e.message.slice(0,200))
+    throw e
+  }
+}
+async function perform(q) {
   if (q.action==='ping') return {connected:true,groups:!!chrome.tabGroups,version:chrome.runtime.getManifest().version}
   // Chrome reads the files of an unpacked extension again.
   if (q.action==='reload') {setTimeout(()=>chrome.runtime.reload(),300);return {}}
@@ -593,6 +673,7 @@ async function run(q) {
   if (q.action==='file') return await file(q)
   if (q.action==='download') return await brought()
   let status='', note='', images, others, found, play=false
+  const was=current===undefined ? undefined : await chrome.tabs.get(current).catch(()=>{}), since=Date.now()
   if (q.action==='open') {
     const url=web(q.text)
     if (q.new) await create(url)
@@ -609,7 +690,7 @@ async function run(q) {
     await check(current)
     if (lent.has(current) && (await inject(current,{action:'draft'})).draft)
       throw Error('Во вкладке пользователя есть недописанный текст. Открой адрес через open с new=true.')
-    await chrome.tabs.update(current,{url})
+    await leave(current,url)
   } else if (q.action==='tab') {
     if (offered.has(q.id)) await take(await chrome.tabs.get(q.id).catch(()=>{throw Error('Вкладка закрыта.')}))
     await check(q.id);current=q.id
@@ -638,10 +719,18 @@ async function run(q) {
     const result=await inject(current,{...q,stamp:version})
     images=result.images;play=!!result.play;note=result.note||''
     if (result.link) await follow(result.link)
-    if (result.press) status=await press(q.id)
+    if (result.press) status=await press(q.id,'',q.accept===true)
     else if (result.menu===false && !await reacted()) status='У сайта нет своего меню для этого элемента.'
     else if (result.watch && !await reacted()) status=await press(undefined,q.action)
     if (result.stale) status='Страница изменилась, действие не выполнено. Выбери элемент заново.'
+  }
+  // The tab has gone during the step: it was a file, or the site has closed it.
+  if (current!==undefined && !await chrome.tabs.get(current).catch(()=>{}) && (was || ['open','go'].includes(q.action))) {
+    forget(current);current=undefined
+    const file=(await chrome.downloads.search({orderBy:['-startTime'],limit:1}).catch(()=>[]))[0]
+    return await without(undefined,file && Date.parse(file.startTime)>=since
+      ? 'По этому адресу файл, а не страница. Chrome его скачивает, вкладка закрылась.'
+      : 'Сайт сам закрыл эту вкладку. Выбери другую через tab или открой адрес.')
   }
   const id=current, front=await active()
   if (front) offered.add(front.id)
@@ -649,8 +738,14 @@ async function run(q) {
   if (id===undefined) return {url:'about:blank',controls:[],tabs:[],status,found,user_looks_at:looking}
   if (q.action!=='inspect') await sleep(250)
   for (let i=0;i<150;i++) {
-    const tab=await check(id)
-    if (tab.status==='complete') break
+    const tab=await chrome.tabs.get(id).catch(()=>{})
+    if (!tab && q.action!=='inspect') {
+      forget(id);current=undefined
+      return await without(undefined,'Вкладка закрылась: по этому адресу файл, или сайт закрыл её сам.')
+    }
+    if (!tab || tab.status==='complete') break
+    // Chrome has unloaded a tab that was not used for long.
+    if (tab.discarded && i<1) await chrome.tabs.reload(id)
     await sleep(80)
   }
   if (play && !status) status=await started(id)
@@ -659,6 +754,7 @@ async function run(q) {
   version=crypto.randomUUID()
   const view=await inject(id,{action:'inspect',stamp:version})
   const sound=view.media
+  if (view.kind && !status) status=view.kind
   view.media=sound.present||tab.audible
     ? {playing:sound.known?sound.playing:!!tab.audible,title:sound.title||undefined} : undefined
   const tabs=[]

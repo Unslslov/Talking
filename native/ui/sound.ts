@@ -4,7 +4,7 @@ import { look } from "./theme";
 /** Loudness of each sound next to the others. */
 const LEVEL = {
   /** The window appears. It lasts as long as the animation, about 2.8 seconds. */
-  launch: 0.32,
+  launch: 0.34,
   /** A task has started. */
   run: 0.6,
   /** The agent has finished. */
@@ -43,8 +43,8 @@ function source(name: Sound) {
   if (name !== "chip") return FILES[`./sounds/${name}.ogg`];
   return FILES[`./sounds/chip-${1 + Math.floor(Math.random() * 3)}.ogg`];
 }
-/** With `since` the sound goes together with what began at that moment, even if
-    it could start only later. */
+/** With `since` the sound belongs to what began at that moment and may be a
+    little late. */
 export async function play(name: Sound, since?: number) {
   const src = volume > 0 && source(name);
   if (!src) return;
@@ -79,18 +79,10 @@ export async function play(name: Sound, since?: number) {
       gain = audio.createGain();
     node.buffer = await ready.get(src)!;
     // Hearing is not linear, so the slider is squared.
-    const level = LEVEL[name] * volume ** 2;
-    // Only a long sound can be entered in the middle, and it has to be soft.
-    const late =
-      since && node.buffer.duration > 2
-        ? Math.max(0, performance.now() - since) / 1000
-        : 0;
-    gain.gain.value = late ? 0 : level;
-    if (late)
-      gain.gain.linearRampToValueAtTime(level, audio.currentTime + 0.12);
+    gain.gain.value = LEVEL[name] * volume ** 2;
     if (name === "chip") node.playbackRate.value = 0.94 + Math.random() * 0.12;
     node.connect(gain).connect(master);
-    node.start(0, late);
+    node.start();
   } catch (e) {
     // Without a sound device the app works as usual.
     console.warn(e);

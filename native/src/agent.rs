@@ -390,11 +390,34 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
     }
     Ok(())
 }
+/// A site that does not open or a page that is stuck is not a reason to stop: the
+/// model learns about it and tries something else.
+fn seen(mut state: V) -> V {
+    if let Some(text) = state["problem"].as_str().map(str::to_owned) {
+        state["error"] = json!(text)
+    }
+    state
+}
+/// An action in Windows that has failed unexpectedly. The model gets a fresh view
+/// with the reason, and only if there is no view the user is asked.
+fn retry(rt: &Core, engine: &mut pc::Computer, e: anyhow::Error) -> Result<V> {
+    let text = format!("{e:#}");
+    if ends(rt, &e) || e.is::<Cut>() || text.contains("Остановился") {
+        return Err(e);
+    }
+    match engine.step(rt, &[json!({"action":"inspect"})]) {
+        Ok(mut state) => {
+            state["error"] = json!(text);
+            Ok(state)
+        }
+        Err(_) => Err(e),
+    }
+}
 /// Reports a failed page action to the model. If the user has closed the tab,
 /// or Chrome does not answer at all, the task still ends.
 fn chrome_step(rt: &Runtime, sid: &str, q: V) -> Result<V> {
     let error = match pc::chrome_step(rt, q) {
-        Ok(v) => return Ok(v),
+        Ok(v) => return Ok(seen(v)),
         Err(e) => e,
     };
     check(&rt.stop)?;
@@ -404,12 +427,24 @@ fn chrome_step(rt: &Runtime, sid: &str, q: V) -> Result<V> {
     }
     for pause in [0, 2, 5] {
         wait(rt, pause)?;
-        if let Ok(mut state) = pc::chrome_step(rt, json!({"session":sid,"action":"inspect"})) {
+        if let Ok(state) = pc::chrome_step(rt, json!({"session":sid,"action":"inspect"})) {
+            let mut state = seen(state);
             state["error"] = json!(text);
             return Ok(state);
         }
     }
-    Err(error)
+    blind(&text).ok_or(error)
+}
+/// No page can be seen at all. The model may still open another address, but without
+/// Chrome itself there is nothing it could do.
+fn blind(text: &str) -> Option<V> {
+    let lost = [
+        "Проверь расширение",
+        "Связь с Chrome",
+        "Выбери обычное окно",
+    ];
+    (!lost.iter().any(|l| text.contains(l)))
+        .then(|| json!({"title":"","url":"","controls":[],"text":"","error":text}))
 }
 fn remember(history: &mut VecDeque<V>, a: &V) {
     if history.len() == 8 {
@@ -991,7 +1026,7 @@ fn work(
                 let q = if acts.len() > 1 {
                     json!({"session":sid,"action":"batch","steps":acts})
                 } else {
-                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true,"real":a["real"] == true})
+                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true,"real":a["real"] == true,"accept":a["accept"] == true})
                 };
                 (
                     chrome_step(rt, &sid, q)?,
@@ -1017,8 +1052,14 @@ fn work(
                 let engine = pc.as_mut().unwrap();
                 let state = match live.take() {
                     // Its steps have already run, only the view is needed.
-                    Some(live) => engine.finish(rt, live.run)?,
-                    None => engine.step(rt, &acts)?,
+                    Some(live) => match engine.finish(rt, live.run) {
+                        Err(e) => retry(rt, engine, e)?,
+                        r => r?,
+                    },
+                    None => match engine.step(rt, &acts) {
+                        Err(e) => retry(rt, engine, e)?,
+                        r => r?,
+                    },
                 };
                 image = engine.image.take();
                 (
@@ -1337,6 +1378,16 @@ fn work(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dead_page_is_not_a_question() {
+        let state = seen(json!({"controls":[],"problem":"Страница зависла"}));
+        assert_eq!(state["error"], "Страница зависла");
+        assert!(seen(json!({"controls":[]}))["error"].is_null());
+        let state = blind("Страница не ответила.").unwrap();
+        assert_eq!(state["error"], "Страница не ответила.");
+        assert!(blind("Связь с Chrome прервана").is_none());
+        assert!(blind("Проверь расширение Talking в Chrome").is_none());
+    }
     #[test]
     fn ambiguous() {
         for raw in [
