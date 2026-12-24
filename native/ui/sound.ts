@@ -17,11 +17,16 @@ const LEVEL = {
   off: 0.6,
   /** A choice in a list. */
   select: 0.5,
+  /** Any other button, and a field that is clicked. */
+  press: 0.42,
+  focus: 0.34,
   open: 0.4,
   close: 0.35,
   /** A model is chosen, and a coin goes by. */
   coin: 1.6,
   chip: 0.3,
+  /** The list of models opens: many chips are gathered into a stack. */
+  stack: 0.34,
 };
 export type Sound = keyof typeof LEVEL;
 const FILES = import.meta.glob<string>("./sounds/*.ogg", {
@@ -33,7 +38,9 @@ let volume = 0,
   audio: AudioContext | null = null,
   master: GainNode,
   rest = 0,
-  last = 0;
+  last = 0,
+  /** When any sound was asked for. */
+  heard = 0;
 const ready = new Map<string, Promise<AudioBuffer>>();
 /** From 0 to 100. */
 export const setVolume = (v: number) => (volume = v / 100);
@@ -43,25 +50,30 @@ function source(name: Sound) {
   if (name !== "chip") return FILES[`./sounds/${name}.ogg`];
   return FILES[`./sounds/chip-${1 + Math.floor(Math.random() * 3)}.ogg`];
 }
+function device() {
+  if (!audio) {
+    audio = new AudioContext();
+    master = audio.createGain();
+    master.connect(audio.destination);
+  }
+  // The sound device is released when there is nothing to play.
+  clearTimeout(rest);
+  rest = window.setTimeout(() => void audio?.suspend(), 4000);
+  return audio;
+}
 /** With `since` the sound belongs to what began at that moment and may be a
     little late. */
 export async function play(name: Sound, since?: number) {
   const src = volume > 0 && source(name);
   if (!src) return;
+  heard = performance.now();
   // A fast wheel must not turn into a rattle.
   if (name === "chip") {
     if (performance.now() - last < 55) return;
     last = performance.now();
   }
   try {
-    if (!audio) {
-      audio = new AudioContext();
-      master = audio.createGain();
-      master.connect(audio.destination);
-    }
-    // The sound device is released when there is nothing to play.
-    clearTimeout(rest);
-    rest = window.setTimeout(() => void audio?.suspend(), 4000);
+    const audio = device();
     if (audio.state !== "running") {
       const asked = performance.now();
       await audio.resume();
@@ -88,6 +100,34 @@ export async function play(name: Sound, since?: number) {
     console.warn(e);
   }
 }
+/** The sound of this click comes later, when its work is really done. */
+export const promised = () => void (heard = performance.now());
+/** Everything that can be clicked answers. What has a sound of its own, such as
+    a window that opens, plays it in its handler, and then this one is silent. */
+const FIELD =
+  "textarea, select, input:not([type=checkbox], [type=range], [type=hidden])";
+const BUTTON = "button, summary, a, [role=button]";
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!volume || !(e.target instanceof Element)) return;
+    if (!e.target.closest(`${FIELD}, ${BUTTON}, label, input, [role=option]`))
+      return;
+    // The device wakes up while the finger is still down, so nothing is late.
+    void device().resume();
+    const field = e.target.closest<HTMLSelectElement>(FIELD);
+    if (e.button === 0 && field && !field.disabled) void play("focus");
+  },
+  true,
+);
+document.addEventListener("click", (e) => {
+  if (!e.isTrusted || !(e.target instanceof Element)) return;
+  const node = e.target.closest<HTMLElement>(BUTTON);
+  if (!node) return;
+  const at = performance.now();
+  // The events of closing come a moment later than the click.
+  setTimeout(() => heard < at - 5 && void play("press"), 20);
+});
 /** Switches and lists sound the same everywhere. */
 document.addEventListener("change", (e) => {
   const node = e.target;

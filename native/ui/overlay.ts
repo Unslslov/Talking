@@ -3,6 +3,7 @@ import "./app.css";
 import "./overlay.css";
 import { dressed } from "./theme";
 import { rich } from "./rich";
+import { setVolume } from "./sound";
 import { setLanguage, tr } from "./lang";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -53,11 +54,13 @@ void listen<{
   key: string;
   title: string;
   language: string;
+  volume: string;
   always: boolean;
 }>("notice", ({ payload }) => {
   over = false;
   key = payload.key;
   setLanguage(payload.language);
+  setVolume(Number(payload.volume) || 0);
   $("h3").textContent =
     payload.title || (key ? tr("Allow this action?") : tr("Reply"));
   if (key) $("#body").textContent = payload.text;

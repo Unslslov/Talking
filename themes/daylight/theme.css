@@ -1,60 +1,109 @@
-/* The sky: three large lights drift over the gradient of the window. Only their
-   place changes, which costs the video card almost nothing. */
-html[data-window="main"] body {
-  isolation: isolate;
+/* A printed sheet: flat colours, thin ink lines and shadows without blur. */
+.top {
+  height: 56px;
+  margin: 10px 16px 6px 12px;
+  padding: 0 8px 0 9px;
+  border: 1px solid #8f7a66;
+  box-shadow: 4px 4px 0 #ef7d5f;
 }
-html[data-window="main"] body::before,
-html[data-window="main"] body::after {
+.top button {
+  border-radius: 0;
+}
+#drawer {
+  top: 82px;
+  right: 18px;
+  bottom: 18px;
+  border-color: var(--fg);
+}
+/* The chosen environment is a plain block of ink that slides. */
+nav {
+  padding-block: 0;
+  overflow: hidden;
+}
+nav .flow {
+  inset: -4px 0 -9px;
+}
+#status {
+  font-weight: 750;
+  letter-spacing: -0.05em;
+}
+#subtitle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 500;
+}
+#subtitle::before,
+#subtitle::after {
   content: "";
-  position: fixed;
-  inset: -35%;
-  z-index: -1;
-  pointer-events: none;
-  will-change: transform;
+  width: 26px;
+  height: 1px;
+  background: var(--muted);
 }
-html[data-window="main"] body::before {
-  background:
-    radial-gradient(closest-side, #ffc24bd9, #ffc24b00) 12% 78% / 62% 66% no-repeat,
-    radial-gradient(closest-side, #ff8f6bb3, #ff8f6b00) 88% 70% / 58% 62% no-repeat;
-  animation: dawn 38s ease-in-out infinite alternate;
+
+/* Buttons with ink around them move towards the light under the mouse and are
+   pressed into the sheet by a click. */
+#send,
+dialog button.primary,
+article button.primary {
+  border: 1px solid var(--fg);
+  box-shadow: 3px 3px 0 #e84d2a;
+  transition:
+    transform 0.12s,
+    box-shadow 0.12s;
 }
-html[data-window="main"] body::after {
-  background:
-    radial-gradient(closest-side, #ff9fb299, #ff9fb200) 78% 20% / 60% 56% no-repeat,
-    radial-gradient(closest-side, #fff3b8e6, #fff3b800) 40% 40% / 48% 48% no-repeat;
-  animation: dusk 53s ease-in-out infinite alternate;
+#send:hover:not(:disabled),
+dialog button.primary:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0 #e84d2a;
 }
-@keyframes dawn {
-  from {
-    transform: translate(-7%, 5%) rotate(-7deg);
-  }
-  to {
-    transform: translate(9%, -6%) rotate(9deg);
-  }
+#send:active:not(:disabled),
+dialog button.primary:active:not(:disabled) {
+  transform: translate(3px, 3px);
+  box-shadow: 0 0 0 #e84d2a;
 }
-@keyframes dusk {
-  from {
-    transform: translate(8%, -5%) rotate(8deg) scale(1.05);
-  }
-  to {
-    transform: translate(-9%, 7%) rotate(-8deg) scale(0.95);
-  }
+dialog button:not(.primary, .close),
+article .row button:not(.primary),
+dialog input:not([type="checkbox"], [type="range"]),
+dialog select {
+  border-color: #8f7a66;
+  background-color: #fffdf8;
 }
-/* The same colours run along the caption and the main button. */
-#status span,
-#send {
-  animation: sheen 14s ease-in-out infinite alternate;
+dialog button:not(.primary, .close):hover:not(:disabled) {
+  border-color: var(--fg);
+  background-color: var(--soft);
 }
-@keyframes sheen {
-  to {
-    background-position: 100% 0;
-  }
+#record {
+  border: 1px solid var(--fg);
 }
-@media (prefers-reduced-motion: reduce) {
-  html[data-window="main"] body::before,
-  html[data-window="main"] body::after,
-  #status span,
-  #send {
-    animation: none;
-  }
+#latest {
+  border-color: #8f7a66;
+  box-shadow: 4px 4px 0 #e6d2b5;
+}
+dialog,
+html[data-window="overlay"] body {
+  border: 1px solid var(--fg);
+}
+#dock {
+  padding-block: 5px;
+}
+.step b {
+  border-radius: 0;
+}
+
+/* Switches keep a thin edge, so they are seen on any paper. */
+input[type="checkbox"] {
+  padding: 2px;
+  border: 1px solid var(--fg);
+}
+input[type="checkbox"]::before {
+  box-shadow: 0 0 0 1px var(--fg);
+}
+#options input::-webkit-slider-runnable-track {
+  border-radius: 0;
+}
+#options input::-webkit-slider-thumb {
+  border: 1px solid var(--fg);
+  border-radius: 0;
+  background: var(--fg);
 }

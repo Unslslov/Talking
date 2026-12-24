@@ -28,11 +28,11 @@ Mistakes, such as an unknown name, a missing file or a line of the shader that d
 
 The project has three examples in [`themes`](../themes):
 
-| Theme                                     | What it shows                                        |
-| ----------------------------------------- | ---------------------------------------------------- |
-| [Ember](../themes/ember/theme.json)       | Three colours, and everything else follows from them |
-| [Daylight](../themes/daylight)            | A light look with a sky that moves                   |
-| [Terminal](../themes/terminal)            | Its own font, corners, icon, styles and shader       |
+| Theme                               | What it shows                                        |
+| ----------------------------------- | ---------------------------------------------------- |
+| [Ember](../themes/ember/theme.json) | Three colours, and everything else follows from them |
+| [Daylight](../themes/daylight)      | Printed paper: ink lines, hard shadows, its own orb  |
+| [Terminal](../themes/terminal)      | Its own font, corners, icon, styles and shader       |
 
 ## Files
 
@@ -228,6 +228,8 @@ A file of yours in place of a standard sound, or `false` for silence. Files can 
 | `mode`                         | The environment is switched                             |
 | `on`, `off`, `select`          | A switch is turned, a choice is made in a list          |
 | `open`, `close`                | Settings and other windows inside the app               |
+| `press`, `focus`               | Any other button, a field that is clicked               |
+| `stack`                        | The list of models opens                                |
 | `coin`, `chip`                 | A model is chosen, a coin goes by in the list of models |
 
 ## theme.css

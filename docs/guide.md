@@ -117,7 +117,7 @@ For keyboard shortcuts and programs that ignore background input, turn Own mouse
 
 **Look** changes the theme of the whole app. There are three more besides the standard look. Ask Talking to make one, for example "Make a theme like a sunset over the sea", or [write it yourself](themes.md). Ctrl + Alt + T in the main window brings the standard look back.
 
-**Sounds** sets how loud Talking is when it starts and finishes a task or when you switch something. While a task runs it is silent. All the way to the left is silence.
+**Sounds** sets how loud Talking is. It answers to everything you click, and plays when a task starts and ends. What the agent does during a task is silent. All the way to the left is silence.
 
 Settings, Connections, the model, the microphone and confirmations can be opened and changed while Talking works. The running task takes the changes from its next step: a new ban works at once, and another model goes on with the same task. Only the environment and a new session wait until the task ends.
 

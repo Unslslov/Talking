@@ -5,7 +5,7 @@ import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
 import { appearing, setCaption, setMood, setWords } from "./stage";
 import { flow } from "./flow";
-import { play, setVolume, type Sound } from "./sound";
+import { play, promised, setVolume, type Sound } from "./sound";
 import { dressed, wear, type Theme, type Wrong } from "./theme";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { coin, Wheel, type Face, type Model } from "./coins";
@@ -443,7 +443,10 @@ on("send", async () => {
     return;
   }
   if (state.busy) await call("steer", { text: v });
-  else await call("submit", { text: v, voice: v === dictated });
+  else {
+    promised();
+    await call("submit", { text: v, voice: v === dictated });
+  }
   if (input.value.trim() === v) input.value = "";
   dictated = "";
 });
@@ -962,6 +965,7 @@ on("model", async () => {
   wheel.models = [];
   show();
   models.showModal();
+  void play("stack");
   wheel.run();
   el("wheel").focus();
   const all = await call<Model[]>("models");
@@ -980,9 +984,13 @@ field("find").addEventListener("keydown", (e) => {
   else return;
   e.preventDefault();
 });
-models.addEventListener("close", () => wheel.stop());
+models.addEventListener("close", () => {
+  wheel.stop();
+  void play("close");
+});
 models.querySelector(".close")!.addEventListener("click", () => models.close());
 on("coinUse", async () => {
+  promised();
   try {
     await call("save", { ...state.settings, model: wheel.current.id });
     void play("coin");
