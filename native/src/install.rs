@@ -65,13 +65,51 @@ impl Archive {
         sum().unwrap_or(false)
     }
 }
+/// The files of any model that Talking can run, and the list of its pieces.
+fn parts() -> impl Iterator<Item = &'static str> {
+    ARCHIVES[1].files.iter().map(|v| v.0)
+}
+fn whole(dir: &Path) -> bool {
+    parts().all(|v| fs::metadata(dir.join(v)).is_ok_and(|m| m.len() > 0))
+}
+/// A model chosen by the user lies next to the standard one.
+fn own() -> PathBuf {
+    folder().join("own")
+}
+/// The folder of the model in use.
+pub fn model() -> PathBuf {
+    if whole(&own()) {
+        own()
+    } else {
+        folder()
+    }
+}
+/// Where the user's own model came from. Empty for the standard one.
+pub fn source() -> String {
+    if !whole(&own()) {
+        return String::new();
+    }
+    fs::read_to_string(own().join("source.txt")).unwrap_or_else(|_| "?".into())
+}
 pub fn ready() -> bool {
     let dir = folder();
-    ARCHIVES.iter().all(|a| a.unpacked(&dir))
+    ARCHIVES[0].unpacked(&dir) && (whole(&own()) || ARCHIVES[1].unpacked(&dir))
+}
+/// Returns to the standard model.
+pub fn restore(rt: &Runtime) -> Result<()> {
+    ensure!(rt.lock().mic.is_empty(), "Сначала выключи микрофон");
+    ensure!(STOP.lock().unwrap().is_none(), "Дождись конца загрузки");
+    speech::unload();
+    if own().exists() {
+        fs::remove_dir_all(own()).context("Файл модели занят. Перезапусти Talking")?
+    }
+    rt.sync();
+    Ok(())
 }
 static STOP: Mutex<Option<Flag>> = Mutex::new(None);
-/// Starts the download, or stops the one that is going on.
-pub fn toggle(rt: &Core) -> Result<()> {
+/// Starts the download, or stops the one that is going on. An empty source
+/// means the standard model.
+pub fn toggle(rt: &Core, source: &str) -> Result<()> {
     let mut running = STOP.lock().unwrap();
     if let Some(stop) = running.take() {
         stop.store(true, SeqCst);
@@ -82,10 +120,15 @@ pub fn toggle(rt: &Core) -> Result<()> {
     *running = Some(stop.clone());
     drop(running);
     let rt = rt.clone();
+    let source = source.trim().trim_matches('"').to_owned();
     thread::spawn(move || {
         let show = |part: u64| rt.emit("install", json!({"part":part}));
         show(0);
-        let result = run(&folder(), &stop, &show);
+        let result = if source.is_empty() {
+            run(&folder(), &ARCHIVES, &stop, &show)
+        } else {
+            replace(&source, &stop, &show)
+        };
         let mut running = STOP.lock().unwrap();
         if running.as_ref().is_some_and(|v| Arc::ptr_eq(v, &stop)) {
             *running = None
@@ -107,17 +150,19 @@ pub fn toggle(rt: &Core) -> Result<()> {
     Ok(())
 }
 /// `show` gets the percentage of everything there is to download.
-fn run(dir: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
+fn run(dir: &Path, archives: &[Archive], stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
     fs::create_dir_all(dir)?;
-    let all: u64 = ARCHIVES.iter().map(|a| a.size).sum();
+    let all: u64 = archives.iter().map(|a| a.size).sum();
     let mut before = 0;
-    for a in &ARCHIVES {
+    for a in archives {
         if !a.unpacked(dir) {
             // A file the user has put here by hand is used as well.
             let path = dir.join(a.name);
             if !a.intact(&path) {
                 let part = dir.join(format!("{}.part", a.name));
-                load(a, &part, stop, &|have| show((before + have) * 100 / all))?;
+                load(a.url, a.size, &part, stop, &|have| {
+                    show((before + have) * 100 / all)
+                })?;
                 if !a.intact(&part) {
                     let _ = fs::remove_file(&part);
                     bail!("Файл {} не прошёл проверку", a.name)
@@ -140,8 +185,97 @@ fn run(dir: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
     let _ = fs::remove_file(dir.join("device.txt"));
     Ok(())
 }
+/// Links of a model: one archive, or the address of a folder with its files.
+fn links(source: &str) -> Vec<(String, &'static str)> {
+    let source = source.trim_end_matches('/').replace("/blob/", "/resolve/");
+    let bare = source.split(['?', '#']).next().unwrap_or(&source);
+    if bare.ends_with(".tar") {
+        return vec![(source, "")];
+    }
+    let base = match bare.strip_prefix("https://huggingface.co/") {
+        // The page of a repository or of a folder in it.
+        Some(v) if v.split('/').count() == 2 => format!("{bare}/resolve/main"),
+        _ => bare.replace("/tree/", "/resolve/"),
+    };
+    parts().map(|v| (format!("{base}/{v}"), v)).collect()
+}
+/// Puts another model in place of the current one, but only after it has worked.
+fn replace(source: &str, stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
+    let dir = folder();
+    run(&dir, &ARCHIVES[..1], stop, &|_| ())?;
+    let new = dir.join("new");
+    if new.exists() {
+        fs::remove_dir_all(&new)?
+    }
+    fs::create_dir_all(&new).context("Нет доступа к папке модели")?;
+    let result = gather(source, &dir, &new, stop, show).and_then(|()| {
+        ensure!(
+            whole(&new),
+            "Нужны файлы frontend.onnx, step.onnx, decoder.onnx, joint.onnx и pieces.txt"
+        );
+        speech::unload();
+        speech::try_out(&new).context("Эта модель не подходит")?;
+        check(stop)?;
+        fs::write(new.join("source.txt"), source)?;
+        if own().exists() {
+            fs::remove_dir_all(own()).context("Файл модели занят. Перезапусти Talking")?
+        }
+        fs::rename(&new, own()).context("Файл модели занят. Перезапусти Talking")
+    });
+    let _ = fs::remove_dir_all(&new);
+    result
+}
+fn gather(
+    source: &str,
+    dir: &Path,
+    new: &Path,
+    stop: &AtomicBool,
+    show: &dyn Fn(u64),
+) -> Result<()> {
+    if !source.contains("://") {
+        let path = Path::new(source);
+        if path.is_file() {
+            return untar(path, ARCHIVES[1].files, new);
+        }
+        ensure!(path.is_dir(), "Нет такой папки или файла");
+        for name in parts() {
+            check(stop)?;
+            let from = path.join(name);
+            fs::copy(&from, new.join(name)).with_context(|| format!("Не найден файл {name}"))?;
+        }
+        return Ok(());
+    }
+    let mut files = vec![];
+    for (url, name) in links(source) {
+        check(stop)?;
+        let size = direct::download(&url, 0)?
+            .body()
+            .content_length()
+            .context("Сайт не сообщил размер файла")?;
+        ensure!(size < 4 << 30, "Файл больше 4 ГБ");
+        files.push((url, name, size))
+    }
+    let all = files.iter().map(|v| v.2).sum::<u64>().max(1);
+    let mut before = 0;
+    for (url, name, size) in files {
+        // The name depends on the link, so parts of two models never mix.
+        let hash = format!("{:x}", Sha256::digest(format!("{url} {size}")));
+        let part = dir.join(format!("own-{}.part", &hash[..16]));
+        load(&url, size, &part, stop, &|have| {
+            show((before + have) * 100 / all)
+        })?;
+        if name.is_empty() {
+            untar(&part, ARCHIVES[1].files, new)?;
+            fs::remove_file(&part)?
+        } else {
+            fs::rename(&part, new.join(name))?
+        }
+        before += size
+    }
+    Ok(())
+}
 /// Downloads into `part` and goes on from where the last attempt stopped.
-fn load(a: &Archive, part: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
+fn load(url: &str, size: u64, part: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
     let mut out = File::options()
         .create(true)
         .append(true)
@@ -150,20 +284,20 @@ fn load(a: &Archive, part: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Resu
     let mut fails = 0;
     loop {
         let mut have = out.metadata()?.len();
-        if have > a.size {
+        if have > size {
             out.set_len(0)?;
             have = 0
         }
-        if have == a.size {
+        if have == size {
             return Ok(());
         }
         let mut attempt = || -> Result<()> {
-            let mut response = direct::download(a.url, have)?;
+            let mut response = direct::download(url, have)?;
             if response.status().as_u16() != 206 && have > 0 {
                 out.set_len(0)?;
                 have = 0
             }
-            let mut body = response.body_mut().with_config().limit(a.size + 1).reader();
+            let mut body = response.body_mut().with_config().limit(size + 1).reader();
             let mut block = vec![0; 1 << 17];
             let mut shown = 0;
             loop {
@@ -179,7 +313,7 @@ fn load(a: &Archive, part: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Resu
                     show(have)
                 }
             }
-            ensure!(have >= a.size, "Связь прервалась");
+            ensure!(have >= size, "Связь прервалась");
             Ok(())
         };
         if let Err(e) = attempt() {
@@ -375,10 +509,33 @@ mod tests {
         };
         let dir = tempfile::tempdir()?;
         let part = dir.path().join("part");
-        load(&a, &part, &AtomicBool::new(false), &|_| ())?;
+        load(a.url, a.size, &part, &AtomicBool::new(false), &|_| ())?;
         assert!(a.intact(&part));
         assert_eq!(worker.join().unwrap()[0], 0);
         Ok(())
+    }
+    #[test]
+    fn sources() {
+        let one = "https://huggingface.co/a/b/blob/main/m.tar";
+        assert_eq!(
+            links(one),
+            [("https://huggingface.co/a/b/resolve/main/m.tar".into(), "")]
+        );
+        for (from, to) in [
+            (
+                "https://huggingface.co/a/b/",
+                "https://huggingface.co/a/b/resolve/main",
+            ),
+            (
+                "https://huggingface.co/a/b/tree/main/x",
+                "https://huggingface.co/a/b/resolve/main/x",
+            ),
+            ("https://my.site/model", "https://my.site/model"),
+        ] {
+            let found = links(from);
+            assert_eq!(found.len(), 5);
+            assert_eq!(found[0], (format!("{to}/frontend.onnx"), "frontend.onnx"))
+        }
     }
     #[test]
     #[ignore = "uses the real ONNX Runtime package"]

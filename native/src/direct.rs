@@ -1,90 +1,38 @@
 //! A straight connection to the model. It needs neither WSL nor Harness.
 use super::*;
+use keys::{Access, Kind};
 use std::io::{BufRead, BufReader};
 use ureq::tls::{RootCerts, TlsConfig};
-use windows::Win32::{
-    Foundation::{LocalFree, HLOCAL},
-    Security::Cryptography::*,
-};
-fn endpoint(model: &str) -> Result<(&'static str, &str)> {
-    const GO: &str = "https://opencode.ai/zen/go/v1/chat/completions";
-    const ZEN: &str = "https://opencode.ai/zen/v1/chat/completions";
-    if let Some(id) = models::custom(model) {
-        return Ok((GO, id));
+/// The address, the name of the model there and the key.
+fn endpoint(model: &str) -> Result<(Access, String)> {
+    if let Some((service, id)) = keys::custom(model) {
+        return Ok((service.access()?, id.into()));
     }
-    Ok(match MODELS.iter().position(|v| *v == model) {
-        Some(0) => (GO, "deepseek-v4.1-flash"),
-        Some(1) => (ZEN, "mimo-v2.6-flash-free"),
-        Some(2) => (GO, "mimo-v2.6-flash"),
+    let id = match MODELS.iter().position(|v| *v == model) {
+        Some(0) => "deepseek-v4.1-flash",
+        Some(1) => "mimo-v2.6-flash-free",
+        Some(2) => "mimo-v2.6-flash",
         _ => bail!("Неизвестная модель"),
-    })
-}
-fn file() -> PathBuf {
-    home().join("key.bin")
-}
-/// Windows encrypts the key for the current user.
-fn protect(data: &[u8], seal: bool) -> Result<Vec<u8>> {
-    let input = CRYPT_INTEGER_BLOB {
-        cbData: data.len() as u32,
-        pbData: data.as_ptr() as *mut u8,
     };
-    let mut out = CRYPT_INTEGER_BLOB::default();
-    unsafe {
-        if seal {
-            CryptProtectData(
-                &input,
-                windows::core::PCWSTR::null(),
-                None,
-                None,
-                None,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out,
-            )?
-        } else {
-            CryptUnprotectData(
-                &input,
-                None,
-                None,
-                None,
-                None,
-                CRYPTPROTECT_UI_FORBIDDEN,
-                &mut out,
-            )?
+    let free = model == MODELS[1];
+    let mut access = if keys::ready() {
+        keys::SERVICES[0].access()?
+    } else {
+        // The free model of OpenCode Zen works without an account, as in Harness.
+        ensure!(
+            free,
+            "Для прямого подключения сохрани ключ OpenCode в разделе «Подключения»"
+        );
+        Access {
+            base: String::new(),
+            key: "public".into(),
+            kind: Kind::Zen,
         }
-        let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
-        LocalFree(Some(HLOCAL(out.pbData.cast())));
-        Ok(v)
+    };
+    if free {
+        access.base = "https://opencode.ai/zen/v1".into()
     }
-}
-pub fn store(key: &str) -> Result<()> {
-    let key = key.trim();
-    if key.is_empty() {
-        if file().exists() {
-            fs::remove_file(file())?
-        }
-        return Ok(());
-    }
-    ensure!(
-        key.len() <= 500 && key.chars().all(|c| c.is_ascii_graphic()),
-        "Ключ содержит лишние символы"
-    );
-    save(&file(), &protect(key.as_bytes(), true)?)
-}
-pub fn ready() -> bool {
-    file().is_file()
-}
-fn secret(model: &str) -> Result<String> {
-    if ready() {
-        return Ok(String::from_utf8(
-            protect(&fs::read(file())?, false).context("Введи ключ заново")?,
-        )?);
-    }
-    // The free model of OpenCode Zen works without an account, as in Harness.
-    ensure!(
-        model == MODELS[1],
-        "Для прямого подключения сохрани ключ OpenCode в разделе «Подключения»"
-    );
-    Ok("public".into())
+    Ok((access, id.into()))
 }
 /// Old screens are useless and slow, so only the text around them is kept.
 fn shorten(prompt: &str) -> String {
@@ -166,18 +114,97 @@ pub fn download(url: &str, from: u64) -> Result<ureq::http::Response<ureq::Body>
     );
     Ok(response)
 }
-fn listen(url: &str, key: &str, body: &V, tx: &mpsc::Sender<Event>) -> Result<()> {
-    let mut response = agent()
-        .post(url)
-        .header("Authorization", &format!("Bearer {key}"))
-        .header("x-api-key", key)
-        .header("anthropic-version", "2023-06-01")
+/// Adds the key in the form that the service expects. A redirect is not
+/// followed, so the key never leaves the address it was given for.
+fn sign<T>(request: ureq::RequestBuilder<T>, url: &str, to: &Access) -> ureq::RequestBuilder<T> {
+    let near = keys::near(url);
+    let config = request
+        .config()
+        .max_redirects(0)
+        .max_redirects_will_error(false);
+    let mut request = if near {
+        // A proxy of the system does not know servers of the home network.
+        config.https_only(false).proxy(None).build()
+    } else {
+        config.build()
+    };
+    if to.key.is_empty() {
+        return request;
+    }
+    if to.kind != Kind::Claude {
+        request = request.header("Authorization", &format!("Bearer {}", to.key))
+    }
+    if matches!(to.kind, Kind::Claude | Kind::Zen) {
+        request = request
+            .header("x-api-key", &to.key)
+            .header("anthropic-version", "2023-06-01")
+    }
+    request
+}
+/// The service has said that the key is wrong.
+#[derive(Debug)]
+pub struct Refused(String);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refused {}
+/// The list of models of a service.
+pub fn catalog(to: &Access) -> Result<V> {
+    let url = match to.kind {
+        Kind::Claude => format!("{}/models?limit=1000", to.base),
+        _ => format!("{}/models", to.base),
+    };
+    let mut response = sign(agent().get(&url), &url, to)
+        .config()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .build()
+        .call()?;
+    let status = response.status().as_u16();
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(20_000_000)
+        .read_to_string()?;
+    if status != 200 {
+        let why = failure(status, &reason(&text));
+        // Google answers 400 to a wrong key.
+        let key = text.to_lowercase().contains("api key");
+        if matches!(status, 401 | 403) || status == 400 && key {
+            return Err(Refused(why).into());
+        }
+        bail!(why)
+    }
+    Ok(serde_json::from_str(&text)?)
+}
+/// The words of the server without the JSON around them.
+fn reason(text: &str) -> String {
+    let v: V = serde_json::from_str(text).unwrap_or(V::Null);
+    let v = if v.is_array() { &v[0] } else { &v };
+    let found = v["error"]["message"]
+        .as_str()
+        .or_else(|| v["message"].as_str())
+        .or_else(|| v["error"].as_str());
+    found.unwrap_or(text).trim().chars().take(400).collect()
+}
+fn failure(status: u16, why: &str) -> String {
+    match status {
+        401 => "Сервер не принял ключ. Проверь его в разделе «Подключения»".into(),
+        403 => format!("Сервер отказал в доступе · {why}"),
+        429 => format!("Лимит модели исчерпан · {why}"),
+        0 => format!("Нет связи с моделью · {why}"),
+        n => format!("Модель ответила ошибкой {n} · {why}"),
+    }
+}
+fn listen(url: &str, to: &Access, body: &V, tx: &mpsc::Sender<Event>) -> Result<()> {
+    let mut response = sign(agent().post(url), url, to)
         .header("Content-Type", "application/json")
         .send(serde_json::to_string(body)?)?;
     let status = response.status().as_u16();
     if status != 200 {
         let text = response.body_mut().read_to_string().unwrap_or_default();
-        let _ = tx.send(Event::Fail(status, text.chars().take(400).collect()));
+        let _ = tx.send(Event::Fail(status, reason(&text)));
         return Ok(());
     }
     for line in BufReader::new(response.body_mut().as_reader()).lines() {
@@ -203,8 +230,16 @@ fn listen(url: &str, key: &str, body: &V, tx: &mpsc::Sender<Event>) -> Result<()
     let _ = tx.send(Event::End);
     Ok(())
 }
-/// Options that the server has refused once are not sent again.
-static PLAIN: AtomicBool = AtomicBool::new(false);
+/// Options that a model has refused once are not sent to it again.
+static REFUSED: Mutex<Vec<(String, &str)>> = Mutex::new(vec![]);
+/// Not every model knows these, and the answer is possible without them.
+const EXTRAS: [&str; 5] = [
+    "thinking",
+    "reasoning_effort",
+    "reasoning",
+    "temperature",
+    "stream_options",
+];
 /// Models that answer through /messages instead of /chat/completions.
 static OTHER: Mutex<Vec<String>> = Mutex::new(vec![]);
 pub fn prompt(
@@ -216,15 +251,13 @@ pub fn prompt(
     cut: &dyn Fn() -> bool,
     sink: Option<&mut series::Sink>,
 ) -> Result<V> {
-    let (url, name) = endpoint(model)?;
-    let key = secret(model)?;
-    exchange(url, name, &key, talk, text, image, stop, cut, sink)
+    let (to, name) = endpoint(model)?;
+    exchange(&to, &name, talk, text, image, stop, cut, sink)
 }
 #[allow(clippy::too_many_arguments)]
 fn exchange(
-    url: &str,
+    to: &Access,
     name: &str,
-    key: &str,
     talk: &mut Vec<V>,
     text: &str,
     image: Option<&String>,
@@ -232,8 +265,9 @@ fn exchange(
     cut: &dyn Fn() -> bool,
     mut sink: Option<&mut series::Sink>,
 ) -> Result<V> {
+    let id = format!("{} {name}", to.base);
     loop {
-        let other = OTHER.lock().unwrap().iter().any(|m| m == name);
+        let other = to.kind == Kind::Claude || OTHER.lock().unwrap().contains(&id);
         let content = match image {
             Some(png) if other => {
                 json!([{"type":"text","text":text},{"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}])
@@ -250,21 +284,37 @@ fn exchange(
         } else {
             json!({"model":name,"messages":messages,"stream":true,"stream_options":{"include_usage":true},"temperature":0})
         };
-        let url = if other {
-            url.replace("/chat/completions", "/messages")
-        } else {
-            url.to_owned()
-        };
-        let plain = PLAIN.load(SeqCst) || other;
+        let url = format!(
+            "{}/{}",
+            to.base,
+            if other {
+                "messages"
+            } else {
+                "chat/completions"
+            }
+        );
         let mut retry = false;
-        if plain {
-            body.as_object_mut().unwrap().remove("thinking");
-        } else {
-            // Long reasoning is the main delay for short steps.
-            body["thinking"] = json!({"type":"disabled"})
+        // Long reasoning is the main delay for short steps.
+        match to.kind {
+            _ if other => (),
+            Kind::Zen | Kind::Thinking => body["thinking"] = json!({"type":"disabled"}),
+            Kind::Effort => body["reasoning_effort"] = json!("low"),
+            Kind::Router => body["reasoning"] = json!({"effort":"low"}),
+            Kind::Plain | Kind::Claude => (),
         }
+        for (model, option) in REFUSED.lock().unwrap().iter() {
+            if *model == id {
+                body.as_object_mut().unwrap().remove(*option);
+            }
+        }
+        let refused = |why: &str| {
+            let why = why.to_lowercase();
+            EXTRAS
+                .into_iter()
+                .find(|v| !body[*v].is_null() && why.contains(v))
+        };
         let (tx, rx) = mpsc::channel();
-        let (u, k, b) = (url, key.to_owned(), body.clone());
+        let (u, k, b) = (url, to.clone(), body.clone());
         thread::spawn(move || {
             if let Err(e) = listen(&u, &k, &b, &tx) {
                 let _ = tx.send(Event::Fail(0, e.to_string()));
@@ -299,32 +349,26 @@ fn exchange(
                 Ok(Event::End) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 // A request is never repeated after its first steps have run.
                 Ok(Event::Fail(..)) if answer.ran() => break,
-                Ok(Event::Fail(400 | 422, why))
-                    if !plain && why.to_lowercase().contains("thinking") =>
-                {
-                    PLAIN.store(true, SeqCst);
+                Ok(Event::Fail(400 | 422, why)) if refused(&why).is_some() => {
+                    REFUSED
+                        .lock()
+                        .unwrap()
+                        .push((id.clone(), refused(&why).unwrap()));
                     retry = true;
                     break;
                 }
                 // Some models of the catalog speak only the second protocol.
                 Ok(Event::Fail(400 | 404 | 405 | 415 | 422, why))
                     if !other
-                        && !MODELS
-                            .iter()
-                            .any(|m| endpoint(m).is_ok_and(|e| e.1 == name))
+                        && to.kind == Kind::Zen
+                        && !models::BUILT_IN.contains(&name)
                         && !(image.is_some() && why.to_lowercase().contains("image")) =>
                 {
-                    OTHER.lock().unwrap().push(name.into());
+                    OTHER.lock().unwrap().push(id.clone());
                     retry = true;
                     break;
                 }
-                Ok(Event::Fail(status, why)) => bail!(match status {
-                    401 | 403 =>
-                        "Сервер не принял ключ. Проверь его в разделе «Подключения»".into(),
-                    429 => format!("Лимит модели исчерпан · {why}"),
-                    0 => format!("Нет связи с моделью · {why}"),
-                    n => format!("Модель ответила ошибкой {n} · {why}"),
-                }),
+                Ok(Event::Fail(status, why)) => bail!(failure(status, &why)),
                 _ => (),
             }
         }
@@ -342,7 +386,9 @@ fn exchange(
         if used == 0 {
             used = body.to_string().chars().count().min(3_000_000) as u64 / 3
         }
-        return Ok(json!({"answer":answer,"usage":{"used":used,"size":1_000_000}}));
+        // The window is known only for models of OpenCode.
+        let size = if to.kind == Kind::Zen { 1_000_000 } else { 0 };
+        return Ok(json!({"answer":answer,"usage":{"used":used,"size":size}}));
     }
 }
 #[cfg(test)]
@@ -352,6 +398,13 @@ mod tests {
         io::{Read, Write},
         net::TcpListener,
     };
+    fn zen(url: &str) -> Access {
+        Access {
+            base: url.into(),
+            key: "test-key".into(),
+            kind: Kind::Zen,
+        }
+    }
     fn read(c: &mut std::net::TcpStream) -> V {
         let mut data = vec![];
         let mut b = [0; 4096];
@@ -422,9 +475,8 @@ mod tests {
         let png = "AAAA".to_owned();
         let begin = Instant::now();
         let v = exchange(
-            &url,
+            &zen(&url),
             "m",
-            "test-key",
             &mut talk,
             "Правила\nСостояние: {}",
             Some(&png),
@@ -438,10 +490,7 @@ mod tests {
         // A correction from the user interrupts an answer at once.
         let since = Instant::now();
         let cut = || since.elapsed().as_millis() > 300;
-        let e = exchange(
-            &url, "m", "test-key", &mut talk, "x", None, &stop, &cut, None,
-        )
-        .unwrap_err();
+        let e = exchange(&zen(&url), "m", &mut talk, "x", None, &stop, &cut, None).unwrap_err();
         assert!(e.is::<Cut>());
         assert_eq!(talk.len(), 2);
         assert!(begin.elapsed() < Duration::from_secs(4));
@@ -467,18 +516,7 @@ mod tests {
     }
     fn play(url: &str, talk: &mut Vec<V>, cut: &dyn Fn() -> bool, sink: &mut series::Sink) -> V {
         let stop = AtomicBool::new(false);
-        exchange(
-            url,
-            "m",
-            "test-key",
-            talk,
-            "x",
-            None,
-            &stop,
-            cut,
-            Some(sink),
-        )
-        .unwrap()
+        exchange(&zen(url), "m", talk, "x", None, &stop, cut, Some(sink)).unwrap()
     }
     #[test]
     fn on_the_fly() {
@@ -540,10 +578,7 @@ mod tests {
     #[test]
     fn second_protocol() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!(
-            "http://{}/v1/chat/completions",
-            server.local_addr().unwrap()
-        );
+        let url = format!("http://{}/v1", server.local_addr().unwrap());
         thread::spawn(move || {
             // The first refusal may be about the option, the next about the protocol.
             loop {
@@ -563,9 +598,8 @@ mod tests {
         });
         let png = "AAAA".to_owned();
         let v = exchange(
-            &url,
+            &zen(&url),
             "claude-test",
-            "test-key",
             &mut vec![],
             "x",
             Some(&png),
@@ -575,6 +609,80 @@ mod tests {
         )
         .unwrap();
         assert_eq!(v["answer"], r#"{"action":"x"}"#);
+    }
+    /// Every service gets its own headers and options. What a model refuses is dropped.
+    #[test]
+    fn services() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}/api", server.local_addr().unwrap());
+        let worker = thread::spawn(move || {
+            let mut seen = vec![];
+            for turn in 0..5 {
+                let mut c = server.accept().unwrap().0;
+                let mut data = vec![];
+                let mut b = [0; 4096];
+                let (head, body) = loop {
+                    let n = c.read(&mut b).unwrap();
+                    data.extend(&b[..n]);
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        if head.starts_with("GET") || serde_json::from_str::<V>(body).is_ok() {
+                            break (head.to_lowercase(), body.to_owned());
+                        }
+                    }
+                };
+                let (status, answer) = match turn {
+                    0 => ("400 Bad", r#"{"error":{"message":"Unsupported value: 'temperature' does not support 0"}}"#),
+                    1 | 2 => ("200 OK", "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"action\\\":\\\"x\\\"}\"}}]}\n\n"),
+                    3 => ("200 OK", "data: {\"delta\":{\"text\":\"{\\\"action\\\":\\\"y\\\"}\"}}\n\n"),
+                    _ => ("401 No", r#"{"error":{"message":"bad"}}"#),
+                };
+                write!(
+                    c,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                )
+                .unwrap();
+                seen.push((head, serde_json::from_str(&body).unwrap_or(V::Null)))
+            }
+            seen
+        });
+        let to = |kind, key: &str| Access {
+            base: base.clone(),
+            key: key.into(),
+            kind,
+        };
+        let ask = |to: &Access| {
+            exchange(
+                to,
+                "n",
+                &mut vec![],
+                "x",
+                None,
+                &AtomicBool::new(false),
+                &|| false,
+                None,
+            )
+            .map(|v| s(&v, "answer").to_owned())
+        };
+        assert_eq!(ask(&to(Kind::Effort, "one")).unwrap(), r#"{"action":"x"}"#);
+        ask(&to(Kind::Thinking, "")).unwrap();
+        assert_eq!(ask(&to(Kind::Claude, "two")).unwrap(), r#"{"action":"y"}"#);
+        assert!(catalog(&to(Kind::Claude, "two"))
+            .unwrap_err()
+            .is::<Refused>());
+        let seen: Vec<(String, V)> = worker.join().unwrap();
+        assert!(seen[0].0.starts_with("post /api/chat/completions"));
+        assert!(
+            seen[0].0.contains("authorization: bearer one") && !seen[0].0.contains("x-api-key")
+        );
+        assert_eq!(seen[0].1["reasoning_effort"], "low");
+        assert!(seen[0].1["thinking"].is_null() && seen[0].1["temperature"] == 0);
+        assert!(seen[1].1["temperature"].is_null() && seen[1].1["reasoning_effort"] == "low");
+        assert!(!seen[2].0.contains("authorization") && seen[2].1["thinking"].is_object());
+        assert!(seen[3].0.starts_with("post /api/messages"));
+        assert!(seen[3].0.contains("x-api-key: two") && !seen[3].0.contains("authorization"));
+        assert!(seen[4].0.starts_with("get /api/models?limit=1000"));
     }
     #[test]
     fn download() {
@@ -594,11 +702,5 @@ mod tests {
         assert_eq!(fetch(&url, 1000).unwrap().len(), 100);
         assert!(fetch(&url, 1000).is_err());
         assert!(fetch(&url, 1000).unwrap_err().to_string().contains("404"));
-    }
-    #[test]
-    fn key() {
-        let sealed = protect(b"secret-key", true).unwrap();
-        assert!(!sealed.windows(10).any(|w| w == b"secret-key"));
-        assert_eq!(protect(&sealed, false).unwrap(), b"secret-key");
     }
 }

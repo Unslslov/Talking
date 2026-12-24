@@ -995,6 +995,14 @@ dialog:has(#viewer:not([hidden])) {
   letter-spacing: -0.02em;
   line-height: 1.2;
 }
+.slot small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+}
 .coin {
   --size: 96px;
   position: relative;

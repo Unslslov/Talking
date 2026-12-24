@@ -6,14 +6,22 @@
 
 Only a connection to a model is required. There are two ways to get one:
 
-1. **Direct.** Open Connections and save an OpenCode key. Windows encrypts it for your account and stores it as `key.bin` in `%LOCALAPPDATA%\Talking`. WSL and Harness are not needed. The free model works without a key if you select Direct in Settings.
-2. **Through Harness in WSL.** This is the default when no key is saved.
+1. **Direct.** Open Connections, choose a service and save its key. WSL and Harness are not needed. The free model works without a key if you select Direct in Settings.
+2. **Through Harness in WSL.** This is the default for the three built-in models when no OpenCode key is saved.
 
 Everything else is optional: the extension for websites in Chrome, the [speech model](guide.md#speech-recognition) for voice, a virtual machine for the Ubuntu environment, and Talking Mic or ADB for a phone microphone. Check components shows what was found and what each part is for.
 
+## Keys and services
+
+Talking works with keys of OpenCode, OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, xAI, Groq and Mistral. If the beginning of a key shows which service it belongs to, the service is selected for you. You can save keys of several services and switch between their models. Windows encrypts the keys for your account, and they are stored in `%LOCALAPPDATA%\Talking`. Each key is sent only to its own service.
+
+**Your own server** is any other address with the OpenAI protocol (`/chat/completions`), for example Ollama at `http://localhost:11434/v1` or LM Studio at `http://localhost:1234/v1`. The key can be left empty if the server does not need one. Without https, only addresses on this computer and in your home network are accepted.
+
+Every service has its own prices, limits and rules for data. Talking sends many requests during a task, so check the price of a model first. A model must follow instructions precisely: small local models may fail at longer tasks. If a model does not accept images, Talking works from the elements of the window.
+
 ## Choosing a model
 
-Click the coin with the model name in the input field. Scroll through the coins with the wheel, use the arrow keys or click one, then press Enter to select. Three models are built in. If an OpenCode key is saved in Connections, the list also includes OpenCode Go models, which work only directly, without Harness. Models that need a different exchange format (GPT, Gemini, Grok, Muse) are not shown.
+Click the coin with the model name in the input field. Scroll through the coins with the wheel, use the arrow keys or click one, then press Enter to select. Three models of OpenCode are built in. The models of every service with a saved key are added to them, and these work only directly, without Harness. In a long list, type a part of the name or the service in the search field. If your own server does not list a model, type its exact name there. Models that do not hold a dialogue, such as those for images or sound, are not shown. From OpenCode, GPT, Gemini, Grok and Muse are not shown either, because they need a different exchange format there.
 
 For known models Talking downloads an icon from the developer's official website and keeps it in `%LOCALAPPDATA%\Talking\logos`. Without an icon the coin shows letters. You can set your own image of up to 2 MB or go back to the standard one.
 

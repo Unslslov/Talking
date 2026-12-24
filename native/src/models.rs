@@ -2,22 +2,21 @@
 use super::*;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use regex::Regex;
-const LIST: &str = "https://opencode.ai/zen/go/v1/models";
-/// Models outside the built-in three are named "go:<id>" and need the key.
-pub fn custom(model: &str) -> Option<&str> {
-    model.strip_prefix("go:").filter(|id| {
-        (1..=80).contains(&id.len())
-            && id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
-    })
-}
+/// Names of the built-in models on the server.
+pub const BUILT_IN: [&str; 3] = [
+    "deepseek-v4.1-flash",
+    "mimo-v2.6-flash",
+    "mimo-v2.6-flash-free",
+];
+/// A readable name: "z-ai/glm-5.3:free" becomes "GLM 5.3 Free".
 pub fn title(model: &str) -> String {
-    let Some(id) = custom(model) else {
+    let Some((_, id)) = keys::custom(model) else {
         return model.into();
     };
-    id.split('-')
-        .map(|w| match w {
+    let mut out = String::new();
+    let mut number = false;
+    for w in id.rsplit('/').next().unwrap_or(id).split(['-', ':', '_']) {
+        let word = match w {
             "glm" | "gpt" => w.to_uppercase(),
             "deepseek" => "DeepSeek".into(),
             "mimo" => "MiMo".into(),
@@ -29,58 +28,121 @@ pub fn title(model: &str) -> String {
                     .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
                     .unwrap_or_default()
             }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+        };
+        // "opus-5-6" is version 5.6, and a long number is a date.
+        let short = w.len() < 3 && !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+        if !out.is_empty() {
+            out.push(if short && number { '.' } else { ' ' })
+        }
+        out += &word;
+        number = short
+    }
+    out
 }
-/// These answer through other protocols that Talking does not speak.
-fn foreign(id: &str) -> bool {
-    ["gpt", "gemini", "grok", "muse", "embed", "whisper", "image"]
-        .iter()
-        .any(|v| id.contains(v))
+/// Models that cannot hold a dialogue in text.
+fn foreign(id: &str, zen: bool) -> bool {
+    const NOT_CHAT: [&str; 20] = [
+        "embed",
+        "whisper",
+        "image",
+        "tts",
+        "audio",
+        "realtime",
+        "-live",
+        "moderation",
+        "dall-e",
+        "davinci",
+        "babbage",
+        "transcribe",
+        "sora",
+        "veo",
+        "imagen",
+        "lyria",
+        "-aqa",
+        "ocr",
+        "rerank",
+        "-guard",
+    ];
+    // OpenCode gives these through other protocols that Talking does not speak.
+    let other = ["gpt", "gemini", "grok", "muse"];
+    NOT_CHAT.iter().any(|v| id.contains(v)) || zen && other.iter().any(|v| id.contains(v))
 }
-fn pick(v: &V) -> Vec<String> {
-    let known = ["deepseek-v4.1-flash", "mimo-v2.6-flash"];
-    let mut out: Vec<String> = v["data"]
+fn pick(service: &keys::Service, v: &V) -> Vec<String> {
+    let zen = service.kind == keys::Kind::Zen;
+    let mut found: Vec<(i64, String)> = v["data"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|m| s(m, "id").to_owned())
-        .filter(|id| !known.contains(&id.as_str()) && !foreign(id))
-        .map(|id| format!("go:{id}"))
-        .filter(|m| custom(m).is_some())
+        .map(|m| {
+            let id = s(m, "id");
+            let id = id.strip_prefix("models/").unwrap_or(id);
+            (m["created"].as_i64().unwrap_or(0), id.to_owned())
+        })
+        .filter(|(_, id)| !(zen && BUILT_IN.contains(&id.as_str())))
+        .filter(|(_, id)| !foreign(&id.to_lowercase(), zen))
+        .map(|(age, id)| (age, format!("{}:{id}", service.id)))
+        .filter(|(_, m)| keys::custom(m).is_some())
         .collect();
-    out.sort();
-    out.dedup();
-    out.truncate(40);
-    out
+    // New models first where the service tells their age.
+    found.sort_by(|a, b| {
+        let age = b.0.cmp(&a.0);
+        if zen {
+            a.1.cmp(&b.1)
+        } else {
+            age.then_with(|| a.1.cmp(&b.1))
+        }
+    });
+    found.dedup();
+    found.truncate(1000);
+    found.into_iter().map(|v| v.1).collect()
+}
+/// Lists that have been received since the start.
+static KNOWN: Mutex<Vec<(&str, Vec<String>)>> = Mutex::new(vec![]);
+pub fn forget(service: &str) {
+    KNOWN.lock().unwrap().retain(|v| v.0 != service)
+}
+pub fn load(service: &'static keys::Service, access: &keys::Access) -> Result<usize> {
+    let found = pick(service, &direct::catalog(access)?);
+    let count = found.len();
+    forget(service.id);
+    KNOWN.lock().unwrap().push((service.id, found));
+    Ok(count)
 }
 pub fn list(rt: &Runtime) -> V {
-    static EXTRA: Mutex<Vec<String>> = Mutex::new(vec![]);
-    if direct::ready() && EXTRA.lock().unwrap().is_empty() {
-        let found = direct::fetch(LIST, 1_000_000)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<V>(&b).ok());
-        if let Some(v) = found {
-            *EXTRA.lock().unwrap() = pick(&v)
+    let saved: Vec<_> = keys::SERVICES.iter().filter(|v| v.saved()).collect();
+    thread::scope(|scope| {
+        for service in &saved {
+            let known = KNOWN.lock().unwrap().iter().any(|v| v.0 == service.id);
+            if !known {
+                scope.spawn(move || service.access().and_then(|a| load(service, &a)));
+            }
         }
-    }
+    });
     let mut all: Vec<String> = MODELS.iter().map(|m| (*m).into()).collect();
-    if direct::ready() {
-        all.extend(EXTRA.lock().unwrap().iter().cloned())
+    for service in saved {
+        let known = KNOWN.lock().unwrap();
+        all.extend(
+            known
+                .iter()
+                .filter(|v| v.0 == service.id)
+                .flat_map(|v| v.1.clone()),
+        )
     }
     let current = s(&rt.lock().options, "model").to_owned();
     if !all.contains(&current) {
-        all.push(current)
+        all.insert(MODELS.len(), current)
     }
     json!(all
         .iter()
-        .map(|m| json!({"id":m,"name":title(m)}))
+        .map(|m| {
+            let service = keys::custom(m).map_or("OpenCode", |v| v.0.name);
+            json!({"id":m,"name":title(m),"service":tr(service)})
+        })
         .collect::<Vec<_>>())
 }
 /// The maker's own site. Its icon is loaded from there, not stored in Talking.
 fn site(model: &str) -> Option<(&'static str, &'static str)> {
-    const SITES: [(&str, &str); 9] = [
+    const SITES: [(&str, &str); 13] = [
         ("deepseek", "https://www.deepseek.com/"),
         ("mimo", "https://mimo.mi.com/"),
         ("claude", "https://claude.com/"),
@@ -90,6 +152,10 @@ fn site(model: &str) -> Option<(&'static str, &'static str)> {
         ("minimax", "https://www.minimax.io/"),
         ("longcat", "https://longcat.ai/"),
         ("step", "https://www.stepfun.com/"),
+        ("gpt", "https://openai.com/"),
+        ("gemini", "https://gemini.google.com/"),
+        ("grok", "https://x.ai/"),
+        ("mistral", "https://mistral.ai/"),
     ];
     let name = model.to_lowercase();
     SITES.into_iter().find(|(k, _)| name.contains(k))
@@ -204,11 +270,19 @@ mod tests {
         assert_eq!(title("go:glm-5.3"), "GLM 5.3");
         assert_eq!(title("go:deepseek-v4-pro"), "DeepSeek V4 Pro");
         assert_eq!(title(MODELS[0]), MODELS[0]);
-        for bad in ["go:", "go:a/b", "go:a b", "glm"] {
-            assert!(custom(bad).is_none())
-        }
+        assert_eq!(title("openrouter:z-ai/glm-5.3:free"), "GLM 5.3 Free");
+        assert_eq!(title("anthropic:claude-opus-5-6"), "Claude Opus 5.6");
+        assert_eq!(
+            title("anthropic:claude-haiku-4-5-20251001"),
+            "Claude Haiku 4.5 20251001"
+        );
         let v = json!({"data":[{"id":"kimi-k3"},{"id":"gpt-5.6-luna"},{"id":"deepseek-v4.1-flash"},{"id":"claude-haiku-5.5"}]});
-        assert_eq!(pick(&v), ["go:claude-haiku-5.5", "go:kimi-k3"]);
+        let of = |id: &str, v: &V| pick(keys::find(id).unwrap(), v);
+        assert_eq!(of("go", &v), ["go:claude-haiku-5.5", "go:kimi-k3"]);
+        let v = json!({"data":[{"id":"gpt-old","created":1},{"id":"gpt-new","created":2},{"id":"gpt-image-2","created":3},{"id":"text-embedding-3"}]});
+        assert_eq!(of("openai", &v), ["openai:gpt-new", "openai:gpt-old"]);
+        let v = json!({"data":[{"id":"models/gemini-3.8-flash"}]});
+        assert_eq!(of("google", &v), ["google:gemini-3.8-flash"]);
         assert_eq!(site("DeepSeek V4.1 Flash").unwrap().0, "deepseek");
         assert!(site("go:unknown").is_none());
     }

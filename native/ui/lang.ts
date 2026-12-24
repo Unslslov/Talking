@@ -67,13 +67,33 @@ const russian: Record<string, string> = {
   Download: "Скачать",
   Downloaded: "Скачано",
   "Stop · {}%": "Остановить · {}%",
+  "Another model": "Другая модель",
+  "Link to a .tar or a repository, or a folder on the disk":
+    "Ссылка на .tar или репозиторий, либо папка на диске",
+  Use: "Использовать",
+  "Return to GigaAM v4": "Вернуть GigaAM v4",
+  "Fits newer GigaAM models exported to ONNX for streaming. Talking tries the model first and keeps the current one if it does not work.":
+    "Подойдут новые модели GigaAM в формате ONNX для потокового распознавания. Talking сначала проверит модель и оставит прежнюю, если новая не заработает.",
+  "In use: {}": "Используется: {}",
+  "Enter a link or a folder": "Укажи ссылку или папку",
+  "The standard model is back": "Стандартная модель снова используется",
   "Voice is ready": "Голос готов к работе",
   "Voice needs these files. Press Download":
     "Для голоса нужны эти файлы. Нажми «Скачать»",
-  "Model without WSL": "Модель без WSL",
-  "Save an OpenCode key, and Talking will reach the model directly. Windows encrypts it for your account.":
-    "Сохрани ключ OpenCode, и Talking будет обращаться к модели напрямую. Windows зашифрует его для твоей учётной записи.",
-  "OpenCode key": "Ключ OpenCode",
+  "Save a key of any service, and Talking will reach its models directly. Windows encrypts keys for your account.":
+    "Сохрани ключ любого сервиса, и Talking будет обращаться к его моделям напрямую. Windows зашифрует ключи для твоей учётной записи.",
+  Service: "Сервис",
+  "Server address": "Адрес сервера",
+  Key: "Ключ",
+  "Key, if the server needs one": "Ключ, если он нужен серверу",
+  "Saved. Models found: {}. Choose one under the input field":
+    "Сохранено. Найдено моделей: {}. Выбери нужную под полем ввода",
+  "Saved, but the service did not give a list of models":
+    "Сохранено, но сервис не отдал список моделей",
+  "Find a model": "Найти модель",
+  "Nothing found": "Ничего не найдено",
+  "Your own server": "Свой сервер",
+  "Context {} tokens": "Контекст {} токенов",
   Remove: "Удалить",
   Components: "Компоненты",
   "Only a connection to a model is required. Install the rest if you need it.":
@@ -82,12 +102,12 @@ const russian: Record<string, string> = {
   "Your Chrome": "Личный Chrome",
   "Load the unpacked extension in chrome://extensions from this folder.":
     "Загрузи распакованное расширение в chrome://extensions из этой папки.",
-  "Registering replaces the Talking handler for the current Windows user. Then reload the extension.":
-    "Регистрация заменит обработчик Talking для текущего пользователя Windows. Затем перезагрузи расширение.",
+  "Registering replaces the Talking handler for the current Windows user. Then reload the extension. Do both again if you move the Talking folder.":
+    "Регистрация заменит обработчик Talking для текущего пользователя Windows. Затем перезагрузи расширение. Если перенесёшь папку Talking, повтори оба шага.",
   Register: "Зарегистрировать",
   Check: "Проверить",
-  "Add this block to your client's configuration. Talking must be running to connect.":
-    "Добавь этот блок в конфигурацию своего клиента. Для подключения запусти Talking.",
+  "Add this block to your client's configuration. Talking must be running to connect. If you move the Talking folder, copy the block again.":
+    "Добавь этот блок в конфигурацию своего клиента. Для подключения запусти Talking. Если перенесёшь папку Talking, скопируй блок заново.",
   Copy: "Копировать",
   "Sound source": "Источник звука",
   "Phone over Wi-Fi": "Телефон по Wi-Fi",

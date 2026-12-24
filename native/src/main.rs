@@ -8,6 +8,7 @@ mod hand;
 mod health;
 mod install;
 mod keeper;
+mod keys;
 mod lang;
 mod models;
 mod overlay;
@@ -63,7 +64,7 @@ fn validate(mut v: V) -> Result<V> {
         }
     }
     ensure!(
-        MODELS.contains(&s(&v, "model")) || models::custom(s(&v, "model")).is_some(),
+        MODELS.contains(&s(&v, "model")) || keys::custom(s(&v, "model")).is_some(),
         "Неизвестная модель"
     );
     ensure!(
@@ -207,16 +208,23 @@ impl Runtime {
         self.emit("log", json!(tr(&msg.to_string())))
     }
     fn status(&self) -> V {
-        let (key, straight) = (direct::ready(), self.straight());
+        let (keys, straight) = (keys::state(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":key,"direct":straight,"speech":install::ready(),"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
         v.as_object_mut().unwrap().retain(|k, _| {
             !matches!(
                 k.as_str(),
-                "target" | "source" | "bridge" | "extension" | "session" | "usage"
+                "target"
+                    | "source"
+                    | "bridge"
+                    | "extension"
+                    | "session"
+                    | "usage"
+                    | "keys"
+                    | "speechSource"
             )
         });
         v
@@ -369,10 +377,10 @@ impl Runtime {
         let d = self.lock();
         match s(&d.options, "connection") {
             // Harness knows only the built-in models.
-            _ if models::custom(s(&d.options, "model")).is_some() => true,
+            _ if keys::custom(s(&d.options, "model")).is_some() => true,
             "direct" => true,
             "harness" => false,
-            _ => direct::ready(),
+            _ => keys::ready(),
         }
     }
     /// Facts for questions about Talking. Without them the model guesses.
@@ -771,11 +779,14 @@ impl Runtime {
                 return phone::ui(self, op, a)
             }
             "key" => {
-                direct::store(s(a, "key"))?;
+                let models = keys::store(s(a, "service"), s(a, "key"), s(a, "url"))?;
                 let mut d = self.lock();
                 if !d.busy {
                     Self::reset(&mut d)
                 }
+                drop(d);
+                self.sync();
+                return Ok(json!({ "models": models }));
             }
             "skin" => return Ok(skin::skin(s(a, "kind"))),
             "cursor" => {
@@ -786,7 +797,8 @@ impl Runtime {
             "models" => return Ok(models::list(self)),
             "modelImage" => return Ok(models::image(s(a, "model"))),
             "setModelImage" => return models::store(s(a, "model"), s(a, "data")),
-            "installSpeech" => install::toggle(self)?,
+            "installSpeech" => install::toggle(self, s(a, "source"))?,
+            "dropSpeech" => install::restore(self)?,
             "health" => return Ok(health::report(self)),
             "chrome" => return pc::chrome(json!({"action":"ping"})),
             "register" => return pc::register(),

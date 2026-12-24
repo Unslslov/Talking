@@ -168,6 +168,12 @@ fn number(v: &DynValue) -> Result<i64> {
 fn environment(dir: &Path) -> Result<Environment> {
     static ENV: OnceLock<Mutex<Option<Environment>>> = OnceLock::new();
     let mut env = ENV.get_or_init(Default::default).lock().unwrap();
+    let common = install::folder();
+    let dir = if dir.join("onnxruntime.dll").is_file() {
+        dir
+    } else {
+        &common
+    };
     if let Some(env) = &*env {
         return Ok(env.clone());
     }
@@ -314,6 +320,7 @@ impl Engine {
                 ],
             )?;
             let (_, scores) = out[0].try_extract_tensor::<f32>()?;
+            ensure!(scores.len() == end + 1, "Модель речи повреждена");
             let mut best = 0;
             for (i, v) in scores.iter().enumerate() {
                 if *v > scores[best] {
@@ -392,7 +399,7 @@ pub fn read(device: &str, pcm: &[i16]) -> Result<String> {
     match e.read(pcm) {
         // The video card may disappear, for example after sleep.
         Err(_) if e.gpu => {
-            *e = Engine::open(&install::folder(), false)?;
+            *e = Engine::open(&install::model(), false)?;
             e.read(pcm)
         }
         r => r,
@@ -408,7 +415,7 @@ pub fn engine(device: &str) -> Result<Shared> {
         }
     }
     *loaded = None;
-    let dir = install::folder();
+    let dir = install::model();
     ensure!(
         install::ready(),
         "Для голоса нужна модель речи. Скачай её в разделе «Подключения»"
@@ -442,6 +449,16 @@ fn choose(dir: &Path, device: &str) -> Result<Engine> {
             Ok(best)
         }
     }
+}
+pub fn unload() {
+    *LOADED.lock().unwrap_or_else(|e| e.into_inner()) = None
+}
+/// Checks that a new model works with this code, in parts and as a whole.
+pub fn try_out(dir: &Path) -> Result<()> {
+    let mut e = Engine::open(dir, false)?;
+    e.pace()?;
+    e.read(&[0; RATE as usize])?;
+    Ok(())
 }
 /// Frees the memory when nobody has spoken for ten minutes.
 pub fn rest() {
@@ -540,6 +557,7 @@ mod tests {
         }
         println!("pace {:?}", e.pace()?);
         drop(e);
+        try_out(&dir)?;
         // Without a suitable video card the choice is the processor.
         for device in ["auto", "gpu", "auto"] {
             let mut e = choose(&dir, device)?;

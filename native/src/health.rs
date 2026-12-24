@@ -10,7 +10,7 @@ fn wsl(script: &str) -> bool {
     .is_ok()
 }
 pub fn report(rt: &Runtime) -> V {
-    let key = direct::ready();
+    let key = keys::any();
     let (harness, machine, chrome) = thread::scope(|s| {
         let a = s.spawn(|| {
             wsl(r#"[[ -s "$HOME/.nvm/nvm.sh" ]] && source "$HOME/.nvm/nvm.sh"; command -v dsh"#)
@@ -29,7 +29,7 @@ pub fn report(rt: &Runtime) -> V {
     let adb = root().join("bin/scrcpy-win64-v5.0.1/adb.exe").is_file();
     let row = |name: &str, ok: bool, text: &str| json!({"name":tr(name),"ok":ok,"text":tr(text)});
     json!({"model":key || harness || rt.straight(),"rows":[
-        row("Прямое подключение", key, if key {"Ключ сохранён. WSL и Harness не нужны"} else {"Сохрани ключ OpenCode выше, и WSL с Harness не понадобятся"}),
+        row("Прямое подключение", key, if key {"Ключ сохранён. WSL и Harness не нужны"} else {"Сохрани ключ выше, и WSL с Harness не понадобятся"}),
         row("Harness в WSL", harness, "Другой способ связи с моделью. Не нужен, если есть ключ"),
         row("Chrome", chrome, "Работа с сайтами. Нужны расширение и регистрация"),
         row("Распознавание речи", install::ready(), match speech::gpu() {

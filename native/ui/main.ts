@@ -86,9 +86,10 @@ type State = {
   target: Target | null;
   session: string | null;
   usage: { used: number; size: number } | null;
-  key: boolean;
+  keys: { own: string; services: Service[] };
   direct: boolean;
   speech: boolean;
+  speechSource: string;
   bridge: string;
   extension: string;
 };
@@ -309,7 +310,12 @@ function render(next: State) {
         : tr("New session"),
   );
   const pct = usage?.size ? (usage.used * 100) / usage.size : 0;
-  text("context", tr("Context {}%", pct.toFixed(1)));
+  text(
+    "context",
+    usage?.used && !usage.size
+      ? tr("Context {} tokens", usage.used.toLocaleString(language()))
+      : tr("Context {}%", pct.toFixed(1)),
+  );
   $<HTMLProgressElement>("progress").value = pct;
   status();
 }
@@ -483,24 +489,92 @@ on(
   },
   "change",
 );
-async function setKey(value: string) {
-  await call("key", { key: value });
-  field("apiKey").value = "";
-  text("message", value ? tr("The key is saved") : tr("The key is removed"));
-  keyState();
+type Service = { id: string; name: string; saved: boolean };
+/** Beginnings of keys that tell which service has given them. */
+const PREFIXES: [RegExp, string][] = [
+  [/^sk-ant-/, "anthropic"],
+  [/^sk-or-/, "openrouter"],
+  [/^sk-(proj|svcacct|admin)-/, "openai"],
+  [/^AIza/, "google"],
+  [/^xai-/, "xai"],
+  [/^gsk_/, "groq"],
+];
+async function setKey(key: string, url = "") {
+  btn("saveKey").disabled = true;
+  text("keyText", key || url ? tr("Checking…") : "");
+  try {
+    const { models } = await call<{ models: number | null }>("key", {
+      service: select("service").value,
+      key,
+      url,
+    });
+    field("apiKey").value = "";
+    text(
+      "keyText",
+      !key && !url
+        ? tr("The key is removed")
+        : models
+          ? tr(
+              "Saved. Models found: {}. Choose one under the input field",
+              models,
+            )
+          : tr("Saved, but the service did not give a list of models"),
+    );
+  } catch (e) {
+    text("keyText", String(e));
+  } finally {
+    btn("saveKey").disabled = false;
+    keyState();
+  }
 }
 function keyState() {
-  field("apiKey").placeholder = state.key
+  const list = select("service"),
+    { services, own } = state.keys,
+    label = (v: Service) => v.name + (v.saved ? " ✓" : "");
+  if (list.options.length !== services.length)
+    list.replaceChildren(...services.map((v) => new Option(label(v), v.id)));
+  services.forEach((v, i) => (list.options[i].text = label(v)));
+  const now = services.find((v) => v.id === list.value)!,
+    mine = now.id === "own";
+  field("apiUrl").hidden = !mine;
+  if (mine && !field("apiUrl").value) field("apiUrl").value = own;
+  field("apiKey").placeholder = now.saved
     ? tr("The key is saved")
-    : tr("OpenCode key");
-  btn("dropKey").disabled = !state.key;
+    : mine
+      ? tr("Key, if the server needs one")
+      : tr("Key");
+  btn("dropKey").disabled = !now.saved;
 }
+on(
+  "service",
+  () => {
+    text("keyText", "");
+    keyState();
+  },
+  "change",
+);
+on(
+  "apiKey",
+  () => {
+    const v = field("apiKey").value.trim(),
+      id = PREFIXES.find(([start]) => start.test(v))?.[1];
+    // A key for the user's own server may look like any other.
+    if (!id || ["own", id].includes(select("service").value)) return;
+    select("service").value = id;
+    keyState();
+  },
+  "input",
+);
 on("saveKey", async () => {
-  const v = field("apiKey").value.trim();
-  if (!v) throw Error(tr("Paste a key"));
-  await setKey(v);
+  const v = field("apiKey").value.trim(),
+    url = select("service").value === "own" ? field("apiUrl").value.trim() : "";
+  if (!v && !url) return text("keyText", tr("Paste a key"));
+  await setKey(v, url);
 });
-on("dropKey", () => setKey(""));
+on("dropKey", () => {
+  field("apiUrl").value = "";
+  return setKey("");
+});
 type Health = { rows: { name: string; ok: boolean; text: string }[] };
 on("check", async () => {
   btn("check").disabled = true;
@@ -567,24 +641,58 @@ const wheel = new Wheel(
   () => btn("coinUse").click(),
 );
 const drawn = new Set<string>();
+let every: Model[] = [];
+/** A service may have hundreds of models, and that many coins are too heavy. */
+function found(): Model[] {
+  const words = field("find").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = every.filter((m) => {
+    const all = `${m.id} ${m.name} ${m.service}`.toLowerCase();
+    return words.every((w) => all.includes(w));
+  });
+  // The user's own server may know models that it does not list.
+  const id = field("find").value.trim();
+  if (
+    !list.length &&
+    /^[\w.\/:@+~-]+$/.test(id) &&
+    state.keys.services.some((v) => v.id === "own" && v.saved)
+  )
+    return [{ id: "own:" + id, name: id, service: tr("Your own server") }];
+  const at = list.findIndex((m) => m.id === state.settings.model);
+  return at < 60
+    ? list.slice(0, 60)
+    : [...list.slice(0, 3), list[at], ...list.slice(3, 59)];
+}
+function show(id?: string) {
+  drawn.clear();
+  const list = found();
+  wheel.fill(list, id ?? state.settings.model);
+  btn("coinUse").disabled = btn("coinImage").disabled = !list.length;
+  text("coinMessage", list.length ? "" : tr("Nothing found"));
+}
 on("model", async () => {
-  const show = (list: Model[]) => {
-    drawn.clear();
-    wheel.fill(list, wheel.current?.id ?? state.settings.model);
-  };
-  text("coinMessage", "");
+  every = state.models.map((m) => ({ id: m, name: m, service: "OpenCode" }));
+  field("find").value = "";
+  field("find").hidden = true;
   wheel.models = [];
-  show(state.models.map((m) => ({ id: m, name: m })));
+  show();
   models.showModal();
   wheel.run();
   el("wheel").focus();
   const all = await call<Model[]>("models");
   // The full list comes from the network, so it replaces the short one later.
-  if (models.open && all.length !== wheel.models.length) {
-    const moved = wheel.current?.id !== state.settings.model;
-    if (!moved || !wheel.current) wheel.models = [];
-    show(all);
+  if (models.open && all.length !== every.length) {
+    const id = wheel.current?.id;
+    every = all;
+    field("find").hidden = all.length < 12;
+    show(id === every[0].id ? undefined : id);
   }
+});
+on("find", () => show(), "input");
+field("find").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && wheel.current) btn("coinUse").click();
+  else if (e.key === "ArrowDown" || e.key === "ArrowUp") el("wheel").focus();
+  else return;
+  e.preventDefault();
 });
 models.addEventListener("close", () => wheel.stop());
 models.querySelector(".close")!.addEventListener("click", () => models.close());
@@ -719,7 +827,26 @@ function speechState() {
       : state.speech
         ? tr("Downloaded")
         : tr("Download");
+  btn("speechUse").disabled = loading >= 0;
+  btn("speechBack").hidden = !state.speechSource;
+  btn("speechBack").disabled = loading >= 0;
+  text(
+    "speechOwn",
+    state.speechSource ? tr("In use: {}", state.speechSource) : "",
+  );
 }
+on("speechUse", async () => {
+  const source = field("speechFrom").value.trim();
+  text("speechText", source ? "" : tr("Enter a link or a folder"));
+  if (source)
+    await call("installSpeech", { source }).catch((e) =>
+      text("speechText", String(e)),
+    );
+});
+on("speechBack", async () => {
+  await call("dropSpeech");
+  text("speechText", tr("The standard model is back"));
+});
 on("speech", () => {
   text("speechText", "");
   return call("installSpeech");
@@ -730,6 +857,7 @@ function connections() {
   keyState();
   speechState();
   text("speechText", "");
+  text("keyText", "");
   open("connections", tr("Connections"));
 }
 on("integrations", connections);

@@ -46,7 +46,7 @@ cd Talking
 ## Quick start
 
 1. Open **Settings** and set the model connection to **Direct**.
-2. Pick the **MiMo-V2.6-Flash Free** model, which works without a key. For the other models, save an OpenCode key in **Connections**.
+2. Pick the **MiMo-V2.6-Flash Free** model, which works without a key. For other models, save a key in **Connections**: OpenCode, OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, xAI, Groq, Mistral or [your own server](docs/models.md#keys-and-services).
 3. Leave **No confirmations** off, type "What is two plus two?" and press **Ctrl + Enter**.
 
 Model availability depends on the provider. Voice, Chrome, a phone microphone and Ubuntu are [optional extras](#optional-components).

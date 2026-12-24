@@ -1,5 +1,5 @@
 // A vertical loop of coins. The front one is the model being chosen.
-export type Model = { id: string; name: string };
+export type Model = { id: string; name: string; service?: string };
 export type Face = { src: string; own: boolean } | null;
 const METALS = [
   ["#ff8f7a", "#d23a2b", "#6d150f"],
@@ -24,7 +24,7 @@ const letters = (name: string) =>
 export function coin(model: Model, face: Face) {
   const el = document.createElement("div"),
     [light, mid, dark] =
-      METALS[hash(model.id.replace("go:", "")) % METALS.length];
+      METALS[hash(model.id.replace(/^\w+:(.*\/)?/, "")) % METALS.length];
   el.className = "coin";
   el.style.setProperty("--light", light);
   el.style.setProperty("--mid", mid);
@@ -111,6 +111,11 @@ export class Wheel {
       row.className = "slot";
       row.role = "option";
       name.textContent = m.name;
+      if (m.service) {
+        const from = document.createElement("small");
+        from.textContent = m.service;
+        name.append(from);
+      }
       row.append(c, name);
       row.onclick = () =>
         i === this.index

@@ -203,21 +203,30 @@
         <button class="primary">Save</button>
       </form>
       <div id="connections" hidden>
-        <h3>Model without WSL</h3>
+        <h3>Model</h3>
         <p>
-          Save an OpenCode key, and Talking will reach the model directly.
-          Windows encrypts it for your account.
+          Save a key of any service, and Talking will reach its models directly.
+          Windows encrypts keys for your account.
         </p>
+        <label>Service<select id="service"></select></label>
+        <input
+          id="apiUrl"
+          placeholder="http://localhost:11434/v1"
+          aria-label="Server address"
+          autocomplete="off"
+          hidden
+        />
         <div class="row">
           <input
             id="apiKey"
             type="password"
             autocomplete="off"
-            placeholder="OpenCode key"
-            aria-label="OpenCode key"
+            placeholder="Key"
+            aria-label="Key"
           /><button id="saveKey">Save</button
           ><button id="dropKey">Remove</button>
         </div>
+        <small id="keyText" role="status"></small>
         <hr />
         <h3>Voice</h3>
         <p id="speechNote">
@@ -228,6 +237,22 @@
           <button id="speech">Download</button
           ><progress id="speechPart" max="100" value="0" hidden></progress>
         </div>
+        <label
+          >Another model<input
+            id="speechFrom"
+            placeholder="Link to a .tar or a repository, or a folder on the disk"
+            autocomplete="off"
+        /></label>
+        <div class="row">
+          <button id="speechUse">Use</button
+          ><button id="speechBack" hidden>Return to GigaAM v4</button>
+        </div>
+        <small
+          >Fits newer GigaAM models exported to ONNX for streaming. Talking
+          tries the model first and keeps the current one if it does not
+          work.</small
+        >
+        <small id="speechOwn"></small>
         <small id="speechText" role="status"></small>
         <hr />
         <h3>Components</h3>
@@ -245,7 +270,8 @@
         <code id="ext"></code>
         <p>
           Registering replaces the Talking handler for the current Windows user.
-          Then reload the extension.
+          Then reload the extension. Do both again if you move the Talking
+          folder.
         </p>
         <div class="row">
           <button id="register">Register</button
@@ -255,7 +281,7 @@
         <h3>Talking MCP</h3>
         <p>
           Add this block to your client's configuration. Talking must be running
-          to connect.
+          to connect. If you move the Talking folder, copy the block again.
         </p>
         <div class="row">
           <select id="format">
@@ -337,6 +363,14 @@
         <h2>Model</h2>
         <button class="close" title="Close"><i data-lucide="x"></i></button>
       </div>
+      <input
+        id="find"
+        type="search"
+        placeholder="Find a model"
+        aria-label="Find a model"
+        autocomplete="off"
+        hidden
+      />
       <div
         id="wheel"
         tabindex="0"

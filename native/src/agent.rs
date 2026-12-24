@@ -179,7 +179,7 @@ fn send(
     if !link.as_mut().is_some_and(|c| c.fits(&model, &session)) {
         *link = None;
         *link = Some(acp::Client::open(&model, &session, &rt.stop).context(
-            "Harness в WSL не запустился. Можно обойтись без него: сохрани ключ OpenCode в разделе «Подключения»",
+            "Harness в WSL не запустился. Можно обойтись без него: сохрани ключ в разделе «Подключения»",
         )?);
     }
     let client = link.as_mut().unwrap();

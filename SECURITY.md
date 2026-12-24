@@ -16,4 +16,4 @@ Remove real user commands, addresses, screenshots, keys, PINs and logs from your
 
 ## Local files
 
-Keep the OpenCode key in the app's settings. In `account.yml`, specify only the names of environment variables. Do not commit `key.bin`, `server.pem`, `signing.p12`, `signpass`, SSH keys, virtual machine images, speech recordings or backups. Check `git diff --cached` before you push. If a secret has entered the history, revoke it with the provider and replace it.
+Keep the keys of model services in Connections. In `account.yml`, specify only the names of environment variables. Do not commit `key.bin`, `key-*.bin`, `server.pem`, `signing.p12`, `signpass`, SSH keys, virtual machine images, speech recordings or backups. Check `git diff --cached` before you push. If a secret has entered the history, revoke it with the provider and replace it.
