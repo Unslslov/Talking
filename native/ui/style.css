@@ -139,11 +139,11 @@ nav {
 /* The words light up when the drop is already on its way to them. */
 .top nav button,
 .top nav svg {
-  transition: color 0.6s ease;
+  transition: color 0.4s ease;
 }
 .top nav .selected,
 .top nav .selected svg {
-  transition-delay: 0.32s;
+  transition-delay: 0.21s;
 }
 .top nav .selected,
 .top nav .selected:hover:not(:disabled) {
@@ -880,6 +880,7 @@ pre {
 }
 #question {
   width: min(660px, 92vw);
+  outline: none;
 }
 #question pre {
   font: inherit;
@@ -895,6 +896,39 @@ pre {
   min-width: 110px;
   width: auto;
   margin: 0;
+}
+/* Speaking comes first, buttons and typing are below. */
+#aloud {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  margin: 0 0 14px;
+  padding: 0 14px;
+  border-radius: var(--field-radius);
+  background: var(--soft);
+}
+#aloud svg {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--muted);
+}
+#aloud span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#aloud.live svg {
+  color: var(--accent);
+  animation: aloud 1.4s ease-in-out infinite;
+}
+#aloud.heard span {
+  font-weight: 600;
+}
+@keyframes aloud {
+  50% {
+    opacity: 0.35;
+  }
 }
 #choices {
   display: flex;
@@ -924,6 +958,30 @@ dialog:has(#viewer:not([hidden])) {
   color: var(--accent);
   font-size: 12px;
   text-align: center;
+}
+/* A set of cursors shows all its pictures and takes a line of its own. */
+#options .row:has(> #cursorView.set) {
+  flex-wrap: wrap;
+}
+#options .row:has(> #cursorView.set) label {
+  flex: 1 1 60%;
+}
+#cursorSet {
+  order: 2;
+  flex: 1;
+  width: auto;
+  align-self: center;
+}
+#cursorView.set {
+  order: 1;
+  width: auto;
+  padding: 0 14px;
+  grid-auto-flow: column;
+  gap: 10px;
+}
+#cursorView.set img {
+  max-width: 32px;
+  max-height: 32px;
 }
 #cursorView img {
   max-width: 48px;

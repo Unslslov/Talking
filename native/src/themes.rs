@@ -170,6 +170,162 @@ pub fn create(name: &str) -> Result<String> {
     save(&dir.join("theme.css"), include_bytes!("../theme/theme.css"))?;
     Ok(id)
 }
+/// The agent makes themes itself: it writes the files, puts the theme on and
+/// learns from the window what is wrong with it.
+pub fn tool(rt: &Runtime, name: &str, a: &V, internal: bool) -> Result<V> {
+    let id = s(a, "id").trim();
+    match name {
+        "list_themes" => {
+            let mut all = list();
+            for v in all.as_array_mut().unwrap() {
+                v["own"] = json!(own().join(s(v, "id")).is_dir())
+            }
+            let now = s(&rt.lock().options, "theme").to_owned();
+            Ok(json!({"worn":now,"standard":STANDARD_ID,"themes":all}))
+        }
+        "read_theme" => {
+            let guide = include_str!("../../docs/themes.md");
+            if id.is_empty() || id == STANDARD_ID {
+                return Ok(json!({"guide":guide}));
+            }
+            let v = collect(id)?;
+            let files: Vec<_> = v["files"].as_object().into_iter().flatten().collect();
+            let files: Vec<_> = files.iter().map(|f| f.0).collect();
+            Ok(
+                json!({"id":id,"theme":v["meta"],"css":v["css"],"shader":v["shader"],"files":files,"guide":guide}),
+            )
+        }
+        "wear_theme" => {
+            ensure!(id == STANDARD_ID || folder(id).is_some(), "Тема не найдена");
+            if !internal {
+                rt.approve(&format!("Сменить оформление Talking?\n{id}"))?
+            }
+            put_on(rt, id)
+        }
+        "save_theme" => {
+            let title = s(a, "name").trim();
+            if !internal {
+                rt.approve(&format!("Сменить оформление Talking?\n{title} {id}"))?
+            }
+            let id = write(a)?;
+            rt.note(format!("Тема «{}» сохранена", id));
+            put_on(rt, &id)
+        }
+        _ => bail!("Неизвестный инструмент"),
+    }
+}
+/// Wears a theme and waits until the window tells how it went.
+fn put_on(rt: &Runtime, id: &str) -> Result<V> {
+    let old = {
+        let mut d = rt.lock();
+        d.worn = None;
+        d.options.clone()
+    };
+    if old["theme"] == id {
+        rt.dress()
+    } else {
+        let mut next = old;
+        next["theme"] = json!(id);
+        rt.apply(next)?;
+    }
+    for _ in 0..80 {
+        check(&rt.stop)?;
+        if let Some(wrong) = rt.lock().worn.take() {
+            return Ok(json!({"worn":id,"wrong":wrong}));
+        }
+        thread::sleep(Duration::from_millis(50))
+    }
+    Ok(json!({"worn":id}))
+}
+/// Writes a new theme or changes one. What is not given stays as it was, and a
+/// bundled theme is copied first.
+fn write(a: &V) -> Result<String> {
+    let (id, title) = (s(a, "id").trim(), s(a, "name").trim());
+    ensure!(title.chars().count() <= 60, "Название до 60 символов");
+    ensure!(
+        a["theme"].is_null() || a["theme"].is_object(),
+        "Ошибка в theme.json: {}",
+        "{ }"
+    );
+    for (key, most) in [("css", 200_000), ("shader", 100_000)] {
+        ensure!(s(a, key).len() <= most, "Файл темы слишком большой")
+    }
+    // Pictures come before anything is changed: a link may be wrong.
+    let mut pictures = vec![];
+    for (name, source) in a["pictures"].as_object().into_iter().flatten() {
+        let parts: Vec<_> = name.split('/').collect();
+        let plain = |p: &&str| {
+            !p.starts_with('.')
+                && p.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        ensure!(
+            parts.len() <= 2 && parts.iter().all(plain) && mime(name).is_some(),
+            "Недопустимое имя файла темы: {name}"
+        );
+        pictures.push((name, media(source.as_str().unwrap_or_default().trim())?))
+    }
+    let known = (!id.is_empty()).then(|| folder(id).context("Тема не найдена"));
+    let old = known.transpose()?;
+    let mut json = match (&a["theme"], &old) {
+        (V::Null, Some(dir)) => meta(dir)?,
+        (V::Null, None) => bail!("Нужны значения темы: {}", "theme"),
+        (v, _) => v.clone(),
+    };
+    if !title.is_empty() || s(&json, "name").is_empty() {
+        json["name"] = json!(if title.is_empty() { "My theme" } else { title })
+    }
+    let wanted = if id.is_empty() { title } else { id };
+    let (id, dir) = if !id.is_empty() && own().join(id).is_dir() {
+        // The version before this change can be put back by hand.
+        let dir = own().join(id);
+        for name in ["theme.json", "theme.css", "orb.glsl"] {
+            if let Ok(b) = fs::read(dir.join(name)) {
+                save(&dir.join("previous").join(name), &b)?
+            }
+        }
+        (id.to_owned(), dir)
+    } else {
+        let id = free(wanted);
+        let dir = own().join(&id);
+        for (name, path, _) in old.iter().flat_map(|d| files(d)) {
+            save(&dir.join(name), &fs::read(path)?)?
+        }
+        (id, dir)
+    };
+    for (name, body) in pictures {
+        save(&dir.join(name), &body)?
+    }
+    for (key, name) in [("css", "theme.css"), ("shader", "orb.glsl")] {
+        if let Some(text) = a[key].as_str() {
+            if text.trim().is_empty() {
+                let _ = fs::remove_file(dir.join(name));
+            } else {
+                save(&dir.join(name), text.as_bytes())?
+            }
+        }
+    }
+    save(&dir.join("theme.json"), &serde_json::to_vec_pretty(&json)?)?;
+    Ok(id)
+}
+/// A picture, a font or a video for a theme by a link or a path.
+fn media(source: &str) -> Result<Vec<u8>> {
+    let bytes = if source.starts_with("https://") {
+        direct::fetch(source, 12 << 20)?
+    } else {
+        let path = skin::local(source)?;
+        let size = fs::metadata(&path).context("Файл не найден")?.len();
+        ensure!(
+            size <= 12 << 20 && mime(&path.to_string_lossy()).is_some(),
+            "Файл не подходит для темы"
+        );
+        fs::read(path)?
+    };
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(300)]).to_lowercase();
+    let page = head.contains("<!doctype html") || head.contains("<html");
+    ensure!(!bytes.is_empty() && !page, "Файл не подходит для темы");
+    Ok(bytes)
+}
 /// Unpacks a theme from an archive. Only known kinds of files are taken.
 pub fn install(name: &str, data: &str) -> Result<String> {
     let zip = STANDARD.decode(data).context("Файл повреждён")?;
@@ -261,6 +417,42 @@ mod tests {
         assert_eq!(mime("run.js"), None);
         assert_eq!(free("Моя !! Night  Sky"), "night-sky");
         assert_ne!(free("dark"), "dark");
+    }
+    #[test]
+    fn written_by_the_agent() -> Result<()> {
+        let mine = own();
+        let made = write(
+            &json!({"name":"Agent test sky","theme":{"colors":{"bg":"#123"}},"css":"body{}"}),
+        )?;
+        let dir = mine.join(&made);
+        assert!(made.starts_with("agent-test-sky") && dir.is_dir());
+        // A part is changed, the rest stays, and the old version is kept.
+        let again = write(&json!({"id":made,"theme":{"name":"B","colors":{"bg":"#456"}}}))?;
+        assert_eq!(again, made);
+        let v = collect(&made)?;
+        assert_eq!((s(&v, "css"), s(&v["meta"], "name")), ("body{}", "B"));
+        assert_eq!(v["files"], json!({}));
+        assert!(read(&dir.join("previous/theme.json"))?.contains("#123"));
+        write(&json!({"id":made,"css":""}))?;
+        assert_eq!(collect(&made)?["css"], "");
+        // A bundled theme is copied, not changed.
+        let copy = write(&json!({"id":"terminal","name":"Agent test copy"}))?;
+        assert_ne!(copy, "terminal");
+        assert!(s(&collect(&copy)?, "shader").contains("radar"));
+        for bad in [
+            json!({"name":"x"}),
+            json!({"name":"x","theme":[]}),
+            json!({"id":"../x","theme":{}}),
+            json!({"name":"x","theme":{},"pictures":{"../a.png":"https://a.b"}}),
+            json!({"name":"x","theme":{},"pictures":{"a.exe":"https://a.b"}}),
+            json!({"name":"x","theme":{},"pictures":{"a.png":"c:/windows/win.ini"}}),
+            json!({"name":"x","theme":{},"pictures":{"a.png":r"\\\\h\\s\\a.png"}}),
+        ] {
+            assert!(write(&bad).is_err(), "{bad}")
+        }
+        fs::remove_dir_all(dir)?;
+        fs::remove_dir_all(mine.join(copy))?;
+        Ok(())
     }
     /// A zip archive with files as they are, without compression.
     fn zip(files: &[(&str, &str)]) -> String {

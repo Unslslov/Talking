@@ -199,16 +199,21 @@
             >Talking pointer<select name="cursor" id="cursorKind">
               <option value="system">Same as Windows</option>
               <option value="talking">Talking cursor</option>
-              <option value="file">Your own file</option>
+              <option value="file">Your own file or set</option>
               <option value="off">Hidden</option>
             </select></label
           >
           <div id="cursorView" aria-label="Cursor preview"></div>
           <button type="button" id="cursorPick">Choose a file</button>
+          <select
+            id="cursorSet"
+            aria-label="Variant of the set"
+            hidden
+          ></select>
           <input
             id="cursorFile"
             type="file"
-            accept=".cur,.ani,.png,.gif,.webp,.svg"
+            accept=".zip,.rar,.7z,.cur,.ani,.png,.gif,.webp,.svg"
             hidden
           />
         </div>
@@ -448,9 +453,14 @@
       />
       <div id="coinMessage" role="status"></div>
     </dialog>
-    <dialog id="question">
+    <dialog id="question" tabindex="-1">
       <h2></h2>
       <pre></pre>
+      <div id="aloud" hidden>
+        <i data-lucide="mic"></i>
+        <span aria-live="polite"></span>
+        <button type="button" id="speak">Answer by voice</button>
+      </div>
       <div id="choices"></div>
       <input id="answer" placeholder="Type your own option" />
       <div class="row">

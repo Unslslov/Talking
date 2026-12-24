@@ -657,6 +657,10 @@ fn control(rt: &Core, task: &str) -> Result<String> {
                 | "update_settings"
                 | "set_cursor"
                 | "show_cursor"
+                | "list_themes"
+                | "read_theme"
+                | "wear_theme"
+                | "save_theme"
                 | "list_sources"
                 | "read_source"
                 | "edit_source"
@@ -1169,8 +1173,13 @@ fn work(
             remember(&mut history, a)
         }
         if acts[0]["action"] == "cursor" {
-            carry = Some(match rt.set_cursor(s(&acts[0], "text")) {
-                Ok(_) => ("note", json!("Курсор Talking установлен")),
+            let a = json!({"source":acts[0]["text"],"set":acts[0]["set"]});
+            let obtain = |link: &str| pc::bring(rt, &sid, link);
+            carry = Some(match rt.set_cursor(&a, &obtain) {
+                Ok(v) => (
+                    "note",
+                    json!({"cursor":"Курсор Talking установлен","installed":v["installed"]}),
+                ),
                 Err(e) if ends(rt, &e) => return Err(e),
                 Err(e) => ("error", json!(format!("Курсор не установлен. {e:#}"))),
             });

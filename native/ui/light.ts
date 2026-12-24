@@ -8,7 +8,7 @@ void main(){
 const head = `#version 300 es
 precision highp float;
 uniform vec2 size,center;
-uniform float radius,clock,opening,flow,listen,plume,headline;
+uniform float radius,clock,time,opening,flow,listen,plume,headline,day;
 uniform vec3 violet,ice,lilac,pearl,core;
 out vec4 color;
 #line 1
@@ -98,6 +98,7 @@ vec3 vapor(vec2 p){
  return tint(2.6-x*1.55+f)*fade*(density+edge)*(.29+plume*.86+.15*flow);
 }
 void main(){
+ float solid=0.;
  vec2 uv=vec2(gl_FragCoord.x,size.y-gl_FragCoord.y);
  vec2 p=(uv-center)/radius;
  float d=length(p);
@@ -117,19 +118,24 @@ void main(){
    float edge=.008+swirl*.14;
    float a=1.-smoothstep(1.-edge,1.+edge,r);
    c=mix(c,orb,a);
+   solid=a;
   }
  }
  c*=smoothstep(0.,.16,opening);
  c*=smoothstep(0.,.15,uv.y/size.y)*(1.-smoothstep(.84,1.,uv.y/size.y));
  c+=(hash(gl_FragCoord.xy)-.5)/255.;
- color=vec4(clamp(c,0.,1.),clamp(max(c.r,max(c.g,c.b))*1.5,0.,1.));
+ color=vec4(clamp(c,0.,1.),0.);
+ // On a dark window the light also covers what is behind it. On a light one it
+ // may only tint, or a glow turns into a dirty shadow.
+ float bright=max(color.r,max(color.g,color.b));
+ color.a=mix(min(bright*1.5,1.),max(bright,solid*smoothstep(0.,.16,opening)),day);
 }`;
 
 let running: WebGLProgram | null = null;
 /** Compiles the orb. `fail` gets the reason why a shader does not work. */
 export function lens(
   canvas: HTMLCanvasElement,
-  look: { colors: number[][]; core: number[] },
+  look: { colors: number[][]; core: number[]; day: boolean },
   source = "",
   fail: (why: string) => void = console.warn,
 ) {
@@ -173,6 +179,7 @@ export function lens(
     center: loc("center"),
     r: loc("radius"),
     t: loc("clock"),
+    time: loc("time"),
     opening: loc("opening"),
     flow: loc("flow"),
     listen: loc("listen"),
@@ -183,10 +190,12 @@ export function lens(
     gl.uniform3fv(loc(name), look.colors[i]),
   );
   gl.uniform3fv(loc("core"), look.core);
+  gl.uniform1f(loc("day"), look.day ? 1 : 0);
   return (
     x: number,
     y: number,
     r: number,
+    clock: number,
     time: number,
     opening: number,
     flow: number,
@@ -198,7 +207,8 @@ export function lens(
     gl.uniform2f(u.size, canvas.width, canvas.height);
     gl.uniform2f(u.center, x, y);
     gl.uniform1f(u.r, r);
-    gl.uniform1f(u.t, time);
+    gl.uniform1f(u.t, clock);
+    gl.uniform1f(u.time, time);
     gl.uniform1f(u.opening, opening);
     gl.uniform1f(u.flow, flow);
     gl.uniform1f(u.listen, listen);

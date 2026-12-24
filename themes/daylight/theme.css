@@ -1,0 +1,60 @@
+/* The sky: three large lights drift over the gradient of the window. Only their
+   place changes, which costs the video card almost nothing. */
+html[data-window="main"] body {
+  isolation: isolate;
+}
+html[data-window="main"] body::before,
+html[data-window="main"] body::after {
+  content: "";
+  position: fixed;
+  inset: -35%;
+  z-index: -1;
+  pointer-events: none;
+  will-change: transform;
+}
+html[data-window="main"] body::before {
+  background:
+    radial-gradient(closest-side, #ffc24bd9, #ffc24b00) 12% 78% / 62% 66% no-repeat,
+    radial-gradient(closest-side, #ff8f6bb3, #ff8f6b00) 88% 70% / 58% 62% no-repeat;
+  animation: dawn 38s ease-in-out infinite alternate;
+}
+html[data-window="main"] body::after {
+  background:
+    radial-gradient(closest-side, #ff9fb299, #ff9fb200) 78% 20% / 60% 56% no-repeat,
+    radial-gradient(closest-side, #fff3b8e6, #fff3b800) 40% 40% / 48% 48% no-repeat;
+  animation: dusk 53s ease-in-out infinite alternate;
+}
+@keyframes dawn {
+  from {
+    transform: translate(-7%, 5%) rotate(-7deg);
+  }
+  to {
+    transform: translate(9%, -6%) rotate(9deg);
+  }
+}
+@keyframes dusk {
+  from {
+    transform: translate(8%, -5%) rotate(8deg) scale(1.05);
+  }
+  to {
+    transform: translate(-9%, 7%) rotate(-8deg) scale(0.95);
+  }
+}
+/* The same colours run along the caption and the main button. */
+#status span,
+#send {
+  animation: sheen 14s ease-in-out infinite alternate;
+}
+@keyframes sheen {
+  to {
+    background-position: 100% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-window="main"] body::before,
+  html[data-window="main"] body::after,
+  #status span,
+  #send {
+    animation: none;
+  }
+}

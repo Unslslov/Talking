@@ -407,6 +407,9 @@ fn activate(wake: &str, text: &str, ready: bool, busy: bool) -> Action {
         _ => Action::Task(command.into()),
     }
 }
+/// Speech recognition hears one of these as the other, so the word alone does not
+/// confirm anything.
+const MIXED: [&str; 2] = ["WSL", "Excel"];
 fn choice(text: &str, options: &[String]) -> Option<String> {
     let x = text
         .to_lowercase()
@@ -426,10 +429,17 @@ fn choice(text: &str, options: &[String]) -> Option<String> {
     if options.is_empty() {
         return Some(text.trim().to_owned());
     }
+    // The option itself comes before its number: "3" may be the second one.
+    let same = |v: &str| squash(v) == squash(&x);
+    // The user may read the options in another language.
+    let listed = options.iter().find(|v| same(v) || same(&tr(v)));
+    if let Some(v) = listed.filter(|_| options != MIXED) {
+        return Some(v.clone());
+    }
     for (i, words) in [
-        "один первый первое раз 1 one first",
-        "два второй второе 2 two second",
-        "три третий третье 3 three third",
+        "один первый первое первую первая раз 1 one first",
+        "два второй второе вторую вторая 2 two second",
+        "три третий третье третью третья 3 three third",
     ]
     .into_iter()
     .enumerate()
@@ -443,7 +453,7 @@ fn choice(text: &str, options: &[String]) -> Option<String> {
             return options.get(i).cloned();
         }
     }
-    if options == ["WSL", "Excel"] {
+    if options == MIXED {
         return match x.replace(' ', "").as_str() {
             "wsl"
             | "даблюэсэл"
@@ -460,14 +470,51 @@ fn choice(text: &str, options: &[String]) -> Option<String> {
             _ => None,
         };
     }
-    options
-        .iter()
-        // The user may read the options in another language.
-        .find(|v| {
-            let same = |v: &str| v.to_lowercase().replace('ё', "е") == x;
-            same(v) || same(&tr(v))
-        })
-        .cloned()
+    None
+}
+/// Only letters and digits: "18 24" is the same as "1824".
+fn squash(text: &str) -> String {
+    let text = text.to_lowercase().replace('ё', "е");
+    text.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+/// An option inside a longer answer: "let it be 18 24". Two different options in
+/// one phrase, or a "not", are for the model to understand.
+fn within(text: &str, options: &[String]) -> Option<String> {
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .map(squash)
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.len() > 12
+        || words
+            .iter()
+            .any(|w| matches!(w.as_str(), "не" | "not" | "кроме" | "except"))
+    {
+        return None;
+    }
+    let holds = |option: &str| {
+        let whole = squash(option);
+        !whole.is_empty()
+            && (0..words.len())
+                .any(|i| (i + 1..=words.len()).any(|j| words[i..j].concat() == whole))
+    };
+    let mut found = options.iter().filter(|v| holds(v) || holds(&tr(v)));
+    found.next().filter(|_| found.next().is_none()).cloned()
+}
+/// The question has just been asked and Talking listens for the answer, so the
+/// next words are the answer whatever they are.
+fn expects(d: &State, asked: Instant) -> bool {
+    chatting(d) || d.mic == "answer" || d.aloud && asked.elapsed() < Duration::from_secs(30)
+}
+/// A reply in any words, except for humming.
+fn reply(wake: &str, text: &str, options: &[String]) -> Option<String> {
+    if let Some(v) = answer(wake, text, options) {
+        return Some(v);
+    }
+    if options == MIXED {
+        return None;
+    }
+    within(text, options).or_else(|| remark(text))
 }
 /// Nearby talk must not become an answer: a listed option is accepted as is,
 /// anything else needs the wake word.
@@ -508,6 +555,7 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
         None
     };
     let start = Instant::now();
+    let mut spoke = start;
     let device = speech::device(&rt.lock().options);
     load(rt, device.clone());
     let mut phrases = Phrases::new();
@@ -526,6 +574,10 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
                 drop(d);
                 rt.sync()
             }
+        }
+        // A question left alone must not listen to the room for hours.
+        if rt.lock().mic == "answer" && spoke.elapsed() > Duration::from_secs(40) {
+            return Ok(());
         }
         if record && (rt.finish.load(SeqCst) || start.elapsed().as_secs() >= 90) {
             rt.emit("listening", json!(tr("Распознаю локально…")));
@@ -573,6 +625,7 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
                     h.drop(rt)
                 }
             } else {
+                spoke = Instant::now();
                 let h = hearing.get_or_insert_with(|| {
                     agent::forget(rt);
                     Hearing::new(&device)
@@ -819,12 +872,10 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
     if let Some(p) = &d.ask {
         if let Some(options) = &p.choices {
             if began >= p.since {
-                let reply = if p.free {
-                    // In a conversation the question has just been asked, so
-                    // the next words are the answer.
-                    answer(s(&d.options, "wake"), text, options).or_else(|| {
-                        (chatting(&d) && !word(text, &HUM)).then(|| text.trim().to_owned())
-                    })
+                let reply = if expects(&d, p.since) {
+                    reply(s(&d.options, "wake"), text, options)
+                } else if p.free {
+                    answer(s(&d.options, "wake"), text, options)
                 } else {
                     choice(text, options)
                 };
@@ -915,11 +966,22 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
         rt.finish.store(true, SeqCst);
         return Ok(());
     }
+    // For one answer the microphone may be turned on in the middle of a task.
+    let answer = mode == "answer";
+    let fits = d.ask.as_ref().is_some_and(|p| p.choices.is_some());
     ensure!(
-        d.mic.is_empty() && d.ask.is_none() && !d.busy,
+        d.mic.is_empty()
+            && if answer {
+                fits
+            } else {
+                d.ask.is_none() && !d.busy
+            },
         "Заверши текущую операцию"
     );
-    ensure!(matches!(mode, "record" | "voice"), "Режим записи");
+    ensure!(
+        matches!(mode, "record" | "voice" | "answer"),
+        "Режим записи"
+    );
     ensure!(
         speech::ready(&d.options),
         "Для голоса нужна модель речи. Скачай её в разделе «Подключения»"
@@ -987,6 +1049,37 @@ mod tests {
         );
         assert_eq!(activate("Дипсик", "Dipsic.", false, false), Action::Ready);
         assert_eq!(choice("Эксель", &["WSL".into(), "Excel".into()]), None);
+    }
+    #[test]
+    fn free_answers() {
+        let tasks = ["1824".to_owned(), "18 и 24".into()];
+        for (text, expected) in [
+            ("18 24.", "1824"),
+            ("Давай 18 24", "1824"),
+            ("1824", "1824"),
+            ("18 и 24", "18 и 24"),
+            ("ну, 18 и 24, пожалуйста", "18 и 24"),
+            ("вторую", "18 и 24"),
+            ("другую", "другую"),
+            ("не 1824, а 1830", "не 1824, а 1830"),
+            ("Дипсик, 18 24", "1824"),
+            ("Открой 1830.", "Открой 1830"),
+        ] {
+            assert_eq!(
+                reply("Дипсик", text, &tasks).as_deref(),
+                Some(expected),
+                "{text}"
+            )
+        }
+        assert!(reply("Дипсик", "Ну…", &tasks).is_none());
+        let mixed = MIXED.map(str::to_owned);
+        assert!(reply("Дипсик", "Excel", &mixed).is_none());
+        assert_eq!(reply("Дипсик", "первый", &mixed).as_deref(), Some("WSL"));
+        // The number of an option is not its place.
+        let list = ["2".to_owned(), "3".into()];
+        assert_eq!(choice("2", &list).as_deref(), Some("2"));
+        assert_eq!(choice("первый", &list).as_deref(), Some("2"));
+        assert_eq!(answer("Дипсик", "давай 18 24", &tasks), None);
     }
     #[test]
     fn answers() {

@@ -77,7 +77,7 @@ Model availability depends on the provider. Voice, Chrome, a phone microphone an
 - **Changes on the go.** Correct a running task by voice or text. The model's reply is interrupted at once.
 - **A real conversation.** Turn on Conversation and just talk, without the wake word, even while it works. The model tells what is meant for it from talk nearby.
 - **Call it any time.** Say the wake word to pause the agent and give it new instructions.
-- **Your own look.** Themes change every part of the app, down to the orb and the drawings on the screen. [Make one](docs/themes.md) from a few text files, without building the app.
+- **Your own look.** Themes change every part of the app, down to the orb and the drawings on the screen. Ask Talking for a new one and it makes and puts it on by itself, or [write one](docs/themes.md) from a few text files, without building the app.
 
 **Speed**
 

@@ -55,6 +55,44 @@ pub fn chrome_step(rt: &Runtime, q: V) -> Result<V> {
         }
     }
 }
+/// Downloads a cursor or a set with the user's sign-ins, as the page itself would
+/// do it. Sites often refuse a file to anyone else.
+pub fn bring(rt: &Runtime, sid: &str, link: &str) -> Result<skin::Found> {
+    if !link.starts_with("https://") {
+        return skin::obtain(link);
+    }
+    let file = || -> Result<Vec<u8>> {
+        let mut bytes = vec![];
+        loop {
+            let q = json!({"session":sid,"action":"file","text":link,"from":bytes.len()});
+            let part = chrome_step(rt, q)?;
+            let size = part["size"].as_u64().context("Обнови расширение")? as usize;
+            ensure!(size <= pack::MOST, "Архив с курсорами до 30 МБ");
+            let next = skin::decode(s(&part, "data"))?;
+            ensure!(!next.is_empty(), "Файл не скачался");
+            bytes.extend(next);
+            if bytes.len() >= size {
+                return Ok(bytes);
+            }
+        }
+    };
+    let refused = match file() {
+        Ok(b) if pack::archive(&b) => return Ok(skin::Found::One(b)),
+        Ok(b) => match skin::sniff(&b) {
+            Ok(_) => return Ok(skin::Found::One(b)),
+            Err(e) => e,
+        },
+        Err(e) => e,
+    };
+    check(&rt.stop)?;
+    // The reason that Chrome gives says more than the one of a bare request.
+    skin::obtain(link)
+        .and_then(|v| match &v {
+            skin::Found::One(b) if !pack::archive(b) => skin::sniff(b).map(|_| v),
+            _ => Ok(v),
+        })
+        .map_err(|_| refused)
+}
 /// Makes sure that Chrome runs the version of the extension from the project.
 /// Since 1.4.0 it reloads itself, an older one needs the user.
 pub fn refresh(rt: &Runtime) -> Result<()> {

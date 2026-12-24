@@ -13,6 +13,7 @@ mod keys;
 mod lang;
 mod models;
 mod overlay;
+mod pack;
 mod pc;
 mod phone;
 mod policy;
@@ -203,6 +204,10 @@ struct State {
     paused: bool,
     /// Until then the user may speak without the wake word.
     open: Option<Instant>,
+    /// The running task was given by voice, so its questions are answered by voice.
+    aloud: bool,
+    /// What the window found wrong with the theme it has just put on.
+    worn: Option<V>,
     /// Phrases in a row that were not meant for Talking.
     strays: u8,
     /// The running task began without the wake word and may turn out to be one.
@@ -261,6 +266,7 @@ impl Runtime {
             )
         });
         v["monitors"] = screens::describe(&screens::list());
+        v["cursor_set"] = pack::info();
         v
     }
     fn sync(&self) {
@@ -276,6 +282,28 @@ impl Runtime {
     fn help(&self, message: &str, choices: Vec<String>) -> Result<String> {
         self.note(format!("Жду твоего ответа · {message}"));
         self.question(message, Some(choices), false, "Нужна твоя помощь", None)
+    }
+    /// The answer to a spoken task is spoken too. The microphone is on only until
+    /// it is given, if the user did not turn it on before.
+    fn hear(&self) {
+        // The microphone of the previous question may be still closing.
+        for _ in 0..100 {
+            if self.lock().mic != "answer" {
+                break;
+            }
+            thread::sleep(Duration::from_millis(20))
+        }
+        let (source, fits) = {
+            let d = self.lock();
+            let fits = d.aloud && d.mic.is_empty() && speech::ready(&d.options);
+            (d.source.clone(), fits)
+        };
+        if fits {
+            if let Err(e) = audio::toggle(&self.app.state::<Core>(), "answer", &source) {
+                self.note(e)
+            }
+            self.sync()
+        }
     }
     fn question(
         &self,
@@ -322,6 +350,10 @@ impl Runtime {
         }
         keeper::REST.store(true, SeqCst);
         self.hide();
+        // A confirmation is given only by a button: any voice could say "yes".
+        if choices.is_some() && limit.is_none() {
+            self.hear()
+        }
         let main = self.app.get_webview_window("main");
         let away = main
             .as_ref()
@@ -338,7 +370,15 @@ impl Runtime {
                 } else {
                     title
                 };
-                let text: String = message.chars().take(400).collect();
+                let mut text: String = tr(message).chars().take(400).collect();
+                if let Some(list) = &choices {
+                    for v in list {
+                        text += &format!("\n· {}", tr(v))
+                    }
+                    if !self.lock().mic.is_empty() {
+                        text += &format!("\n{}", tr("Скажи ответ, я слушаю"))
+                    }
+                }
                 self.notice(head, &text, "open")
             } else {
                 self.popup(message, &key)
@@ -368,6 +408,9 @@ impl Runtime {
             let mut d = self.lock();
             d.ask = None;
             d.ignore = Instant::now();
+            if d.mic == "answer" {
+                self.listen_stop.store(true, SeqCst)
+            }
         }
         self.hide();
         self.emit("dismiss", json!(key));
@@ -678,6 +721,7 @@ impl Runtime {
         d.notes.clear();
         d.paused = false;
         d.stray = stray;
+        d.aloud = voice;
         self.stop.store(false, SeqCst);
         if d.jobs.len() >= 20 {
             d.jobs.pop_front();
@@ -816,7 +860,10 @@ impl Runtime {
                 ensure!(self.lock().options == old, "Настройки уже изменились");
                 Ok(json!({"applied":true,"settings":self.apply(next)?}))
             }
-            "set_cursor" => self.set_cursor(s(args, "source")),
+            "set_cursor" => self.set_cursor(args, &skin::obtain),
+            "list_themes" | "read_theme" | "wear_theme" | "save_theme" => {
+                themes::tool(self, name, args, internal)
+            }
             "show_cursor" => Ok(json!({"shown_on": self.present(args)?})),
             "edit_source" | "restore_source" => {
                 ensure!(old["no_edit"] != true, "Изменение файлов запрещено");
@@ -826,22 +873,44 @@ impl Runtime {
         }
     }
     /// Changes the look of the virtual pointer, also from a link or a file.
-    fn set_cursor(&self, source: &str) -> Result<V> {
-        let source = source.trim();
-        let ready = matches!(source, "system" | "talking" | "off");
+    fn set_cursor(&self, a: &V, obtain: &dyn Fn(&str) -> Result<skin::Found>) -> Result<V> {
+        let (source, set) = (s(a, "source").trim(), s(a, "set").trim());
+        // The picture or the set that is already here.
+        let same = source == "file";
+        let ready = same || matches!(source, "system" | "talking" | "off");
         ensure!(
             ready || !source.is_empty() && source.chars().count() <= 2000,
             "Укажи ссылку или файл"
         );
-        self.approve(&format!("Сменить курсор Talking?\n{source}"))?;
+        let what = format!("{source} {set}");
+        self.approve(&format!("Сменить курсор Talking?\n{}", what.trim()))?;
         if !ready {
-            skin::store(&skin::obtain(source)?)?
+            skin::store(&obtain(source)?)?
         }
+        if !set.is_empty() && !matches!(source, "system" | "talking" | "off") {
+            pack::choose(set)?
+        }
+        ensure!(
+            !same || !skin::skin("file").is_null(),
+            "Своего курсора ещё нет"
+        );
         let mut next = self.lock().options.clone();
         next["cursor"] = json!(if ready { source } else { "file" });
         self.apply(next)?;
-        self.note("Курсор Talking изменён");
-        Ok(json!({"applied":true,"cursor":source}))
+        let pack = if ready && !same {
+            V::Null
+        } else {
+            pack::info()
+        };
+        match pack["pictures"].as_array() {
+            Some(list) => self.note(format!(
+                "Установлен набор курсоров «{}», видов: {}",
+                s(&pack, "set"),
+                list.len()
+            )),
+            None => self.note("Курсор Talking изменён"),
+        }
+        Ok(json!({"applied":true,"cursor":source,"installed":pack}))
     }
     fn ui(self: &Arc<Self>, op: &str, a: &V) -> Result<V> {
         match op {
@@ -908,10 +977,21 @@ impl Runtime {
             "installTheme" => {
                 return Ok(json!({"id": themes::install(s(a, "name"), s(a, "data"))?}))
             }
+            "worn" => {
+                let mut d = self.lock();
+                if d.options["theme"] == a["id"] {
+                    d.worn = Some(a["wrong"].clone())
+                }
+            }
             "openThemes" => themes::open(s(a, "id"))?,
             "skin" => return Ok(skin::skin(s(a, "kind"))),
             "cursor" => {
-                skin::store(&skin::decode(s(a, "data"))?)?;
+                skin::store(&skin::Found::One(skin::decode(s(a, "data"))?))?;
+                self.lock().skin = false;
+                return Ok(skin::skin("file"));
+            }
+            "cursorSet" => {
+                pack::choose(s(a, "name"))?;
                 self.lock().skin = false;
                 return Ok(skin::skin("file"));
             }
@@ -1056,6 +1136,8 @@ fn main() {
                     open: None,
                     strays: 0,
                     stray: false,
+                    aloud: false,
+                    worn: None,
                     ignore: Instant::now(),
                     download: None,
                     notes: vec![],

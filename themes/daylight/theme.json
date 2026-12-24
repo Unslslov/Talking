@@ -1,19 +1,52 @@
 {
   "name": "Daylight",
   "author": "Talking",
-  "description": "A light look.",
+  "description": "A light look in the colours of a sunrise. They slowly flow into each other.",
   "colors": {
-    "bg": "#f6f5fb",
-    "panel": "#ffffff",
-    "fg": "#1b1a2b",
-    "muted": "#5e5d75",
-    "accent": "#5a48e0",
-    "good": "#177a4c",
+    "bg": "#fff8ee",
+    "panel": "#fffdf9",
+    "fg": "#33190f",
+    "muted": "#6b3f2e",
+    "accent": "#d9480f",
+    "good": "#1c7a45",
     "bad": "#b3261e",
-    "warn": "#9a5200"
+    "warn": "#7d4206"
   },
   "style": {
     "scheme": "light",
-    "caption": "linear-gradient(108deg, #3b2fa8, #1b1a2b 50%, #2b4a9e)"
-  }
+    "window": "linear-gradient(180deg, #ffe9e4, #fff0d6 42%, #ffe3b8 78%, #ffd3a6)",
+    "backdrop": "linear-gradient(transparent, transparent)",
+    "top": "linear-gradient(180deg, #ffeee699, transparent)",
+    "nav": "#ffffff8c",
+    "nav-line": "#ff9d5c59",
+    "tab": "linear-gradient(110deg, #ffd98a, #ffb07a 60%, #ff9f9a)",
+    "tab-line": "#f0803c99",
+    "tab-fg": "#3d1a0a",
+    "tab-icon": "#a8330a",
+    "caption": "linear-gradient(100deg, #b45309, #d9480f 28%, #c2255c 55%, #d9480f 78%, #b45309) 0 0 / 240% 100%",
+    "composer": "linear-gradient(150deg, #fffefb, #fff7ea)",
+    "composer-line": "#ff9d5c80",
+    "composer-shadow": "0 18px 50px #e8793a33, inset 0 1px #ffffff",
+    "send": "linear-gradient(110deg, #c2410c, #c92a4b 60%, #b45309) 0 0 / 220% 100%",
+    "send-fg": "#ffffff",
+    "send-hover": "linear-gradient(110deg, #a8330a, #b0213f)",
+    "switch": "#e8590c",
+    "record": "#ffb37a4d",
+    "record-hover": "#ffa25e80",
+    "record-live": "#d9480f",
+    "record-live-fg": "#ffffff",
+    "chips": "#5c3423",
+    "card": "#fffdf9e6",
+    "hint": "#7a4a30",
+    "orb-shadow": "0 0 90px #ff9d5c80"
+  },
+  "orb": {
+    "colors": ["#ff8a3c", "#ffd36b", "#ff7f8f", "#fff4d6"],
+    "core": "#4a1708"
+  },
+  "coins": [
+    ["#fff1c9", "#e8a53a", "#5c3208"],
+    ["#ffe0cc", "#e8743c", "#571f0a"],
+    ["#ffdcd9", "#d9596a", "#511521"]
+  ]
 }

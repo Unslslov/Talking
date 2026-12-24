@@ -24,7 +24,7 @@ export function flow(nav: HTMLElement) {
       // In motion the drop is lower and its feet are longer.
       haste = Math.min(
         1,
-        (Math.abs(left.speed) + Math.abs(right.speed)) / 1100,
+        (Math.abs(left.speed) + Math.abs(right.speed)) / 1650,
       ),
       top = 4 + haste * 4,
       l = left.at,
@@ -46,9 +46,9 @@ export function flow(nav: HTMLElement) {
   /** The edge in front hurries, the one behind lags: this is what looks liquid. */
   function pull(e: Edge, quick: boolean, dt: number) {
     // Critical damping: it slows down by itself and never swings past the button.
-    const k = quick ? 46 : 21;
+    const k = quick ? 104 : 47;
     // The aim itself moves off gently, so there is no jerk at the start.
-    e.goal += (e.to - e.goal) * (1 - Math.exp(-dt / 0.11));
+    e.goal += (e.to - e.goal) * (1 - Math.exp(-dt / 0.073));
     e.speed += ((e.goal - e.at) * k - e.speed * 2 * Math.sqrt(k)) * dt;
     e.at += e.speed * dt;
   }

@@ -152,13 +152,17 @@ void listen<Mark[] | null>("marks", ({ payload }) => {
   if (!payload) rest();
 });
 // The virtual pointer. Without a picture Talking draws its own arrow.
-type Skin = {
+type Look = {
   src: string[];
+  /** How long every frame stays, in milliseconds. */
+  ms?: number[];
   x: number;
   y: number;
   w: number;
   h: number;
-} | null;
+};
+/** A set of cursors has pictures for other states too. */
+type Skin = (Look & { roles?: Record<string, Look> }) | null;
 const pointer = document.querySelector<HTMLElement>("#pointer")!,
   face = pointer.querySelector("span")!;
 /** Where the pointer is, in parts of the monitor. */
@@ -167,33 +171,55 @@ function settle() {
   pointer.style.transform = `translate(${spot[0] * innerWidth}px, ${spot[1] * innerHeight}px)`;
 }
 let frames = 0,
-  idle = 0;
-function wear(skin: Skin) {
-  clearInterval(frames);
-  if (!skin) {
+  idle = 0,
+  pause = 0,
+  skin: Skin = null,
+  worn: Look | null | undefined;
+/** The state of the pointer that suits a step. */
+const ROLES: Record<string, string> = {
+  click: "hand",
+  point: "hand",
+  double: "hand",
+  fill: "text",
+  type: "text",
+  drag: "move",
+};
+/** Puts on the picture for the state, or the arrow if the set has none. */
+function wear(...roles: string[]) {
+  const role = roles.find((v) => skin?.roles?.[v]);
+  const look = role ? skin!.roles![role] : skin;
+  if (look === worn) return;
+  worn = look;
+  clearTimeout(frames);
+  if (!look) {
     face.innerHTML =
       '<svg width="30" height="34" viewBox="0 0 30 34"><path d="M2 2v25l7-6 4 10 5-2-4-10h9z" style="fill:var(--pointer)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
     return;
   }
   const img = new Image();
   img.alt = "";
-  img.src = skin.src[0];
   // Cursor files are made in pixels of the screen, not of the page.
   const k = 1 / devicePixelRatio;
-  if (skin.w) img.style.width = skin.w * k + "px";
+  if (look.w) img.style.width = look.w * k + "px";
   else img.style.maxWidth = img.style.maxHeight = "64px";
-  img.style.left = -skin.x * k + "px";
-  img.style.top = -skin.y * k + "px";
+  img.style.left = -look.x * k + "px";
+  img.style.top = -look.y * k + "px";
   face.replaceChildren(img);
-  let i = 0;
-  if (skin.src.length > 1)
-    frames = window.setInterval(
-      () => (img.src = skin.src[++i % skin.src.length]),
-      100,
-    );
+  const step = (i: number) => {
+    img.src = look.src[i];
+    if (look.src.length > 1)
+      frames = window.setTimeout(
+        () => step((i + 1) % look.src.length),
+        look.ms?.[i] ?? 100,
+      );
+  };
+  step(0);
 }
 function hidePointer() {
   clearTimeout(idle);
+  clearTimeout(pause);
+  clearTimeout(frames);
+  worn = undefined;
   pointer.hidden = true;
   rest();
 }
@@ -202,9 +228,12 @@ function rest() {
   if (!marks.length && pointer.hidden)
     void invoke("command", { op: "clearMarks", args: {} });
 }
-wear(null);
+wear();
 dressed(() => {});
-void listen<Skin>("skin", ({ payload }) => wear(payload));
+void listen<Skin>("skin", ({ payload }) => {
+  skin = payload;
+  wear();
+});
 void listen<{ x: number; y: number; op: string; stay?: number } | null>(
   "pointer",
   ({ payload }) => {
@@ -212,6 +241,11 @@ void listen<{ x: number; y: number; op: string; stay?: number } | null>(
     pointer.hidden = false;
     spot = [payload.x, payload.y];
     settle();
+    wear(ROLES[payload.op]);
+    clearTimeout(pause);
+    // The step is over, and the model is choosing the next one.
+    if (payload.op !== "present")
+      pause = window.setTimeout(() => wear("work", "wait"), 1300);
     pointer.classList.remove("press", "present");
     void pointer.offsetWidth;
     if (payload.op === "present") pointer.classList.add("present");

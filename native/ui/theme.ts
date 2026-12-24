@@ -35,6 +35,8 @@ export type Look = {
   picture: boolean;
   speed: number;
   vapor: boolean;
+  /** The window is light. */
+  day: boolean;
   coins?: string[][];
   /** Sounds in place of the standard ones. An empty one is silence. */
   sounds?: Record<string, string>;
@@ -51,6 +53,7 @@ const STANDARD: Look = {
   picture: false,
   speed: 1,
   vapor: true,
+  day: false,
 };
 export let look = STANDARD;
 /** Colours from which the others follow. */
@@ -280,6 +283,7 @@ function dress(theme: NonNullable<Theme>, wrong: Wrong) {
     picture: !!image || !!orb.hidden,
     speed: Number(orb.speed ?? 1) || 0,
     vapor: orb.vapor !== false,
+    day: light,
     coins: meta.coins?.filter(
       (c) => Array.isArray(c) && c.length === 3 && c.every((v) => rgb(v)),
     ),

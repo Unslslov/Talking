@@ -126,11 +126,17 @@ async function interact({action,id,text,stamp}) {
     const add=(src,name,size)=>{
       if (/^https:/.test(src) && src.length<1500 && !files.some(f=>f[0]===src)) files.push([src,name.trim().slice(0,90),size])
     }
+    // A whole set or its download comes before pictures that only show it.
+    for (const a of document.querySelectorAll('a[href]')) {
+      const title=(a.innerText||a.title||a.getAttribute('aria-label')||'').replace(/\s+/g,' ')
+      if (/\.(zip|rar|7z)([?#]|$)/i.test(a.href)) add(a.href,title,'архив')
+      else if (a.hasAttribute('download') || /download|скачать|загрузить/i.test(title) || /[/=?](download|getfile|dl)\b/i.test(a.href)) add(a.href,title,'скачать')
+    }
     for (const a of document.querySelectorAll('a[href]'))
       if (/\.(cur|ani|png|gif|webp|svg)([?#]|$)/i.test(a.href)) add(a.href,a.innerText||a.title||'','файл')
     for (const e of document.images)
       if (e.naturalWidth>=16) add(e.currentSrc||e.src,e.alt||e.title||'',e.naturalWidth+'x'+e.naturalHeight)
-    return {images:files.slice(0,40)}
+    return {images:files.slice(0,50)}
   }
   if (action==='scroll') {
     // Many pages scroll a part of themselves, not the window.
@@ -369,6 +375,41 @@ async function follow(link) {
   const created=await chrome.tabs.create({windowId:tab.windowId,url:web(link).href,active:false})
   owned.add(created.id);current=created.id
 }
+// Reads a file with the user's cookies and gives it out in parts: one message to
+// Talking cannot be large.
+let parcel={}
+async function grab(link,most) {
+  const r=await fetch(link,{credentials:'include',signal:AbortSignal.timeout(30000)})
+  if (!r.ok) throw Error('Сайт не отдал файл, ошибка '+r.status)
+  if (Number(r.headers.get('content-length'))>most) throw Error('Архив с курсорами до 30 МБ')
+  const bytes=new Uint8Array(await r.arrayBuffer())
+  if (bytes.length>most) throw Error('Архив с курсорами до 30 МБ')
+  let text=''
+  for (let i=0;i<bytes.length;i+=30000) text+=String.fromCharCode(...bytes.subarray(i,i+30000))
+  return btoa(text)
+}
+async function file(q) {
+  const MOST=30*1024*1024, PART=600000
+  if (!q.from || parcel.link!==q.text) {
+    const url=web(q.text)
+    let data
+    // The page asks for its own file as a person would: sites check where the
+    // request comes from.
+    const tab=current===undefined ? undefined : await check(current).catch(()=>{})
+    if (tab && new URL(tab.url).origin===url.origin) {
+      const [r]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:grab,args:[url.href,MOST]}).catch(()=>[])
+      data=r?.result
+    }
+    data??=await grab(url.href,MOST)
+    parcel={link:q.text,data}
+  }
+  // Four letters of base64 are three bytes, and a part must not break them.
+  const all=parcel.data, start=q.from/3*4
+  const size=all.length/4*3-(all.endsWith('==')?2:all.endsWith('=')?1:0)
+  const data=all.slice(start,start+PART/3*4)
+  if (start+data.length>=all.length) parcel={}
+  return {size,data}
+}
 async function run(q) {
   if (q.action==='ping') return {connected:true,groups:!!chrome.tabGroups,version:chrome.runtime.getManifest().version}
   // Chrome reads the files of an unpacked extension again.
@@ -378,6 +419,7 @@ async function run(q) {
   if (q.session!==session) {
     reset();session=q.session
   }
+  if (q.action==='file') return await file(q)
   let status='', note='', images, others, found, play=false
   if (q.action==='open') {
     const url=web(q.text)

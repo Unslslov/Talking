@@ -226,8 +226,25 @@ async function syncFrame() {
 }
 void win.onResized(syncFrame);
 void syncFrame();
+/** The line of a question that offers to answer by voice. */
+function aloud() {
+  const on = state.mic === "voice" || state.mic === "answer";
+  const box = el("aloud");
+  // A confirmation is given by a button only.
+  box.hidden = field("answer").hidden || !state.speech;
+  box.classList.toggle("live", on);
+  box.classList.toggle("heard", on && !!words);
+  box.querySelector("span")!.textContent = !on
+    ? tr("You can answer by voice")
+    : words || message || tr("Say your answer, I’m listening");
+  btn("speak").hidden = on;
+  field("answer").placeholder = box.hidden
+    ? tr("Type your own option")
+    : tr("Or type your own option");
+}
 function status() {
   if (!state) return;
+  if (question.open) aloud();
   const phrase =
     words ||
     message ||
@@ -446,6 +463,9 @@ on("reset", async () => {
 document.addEventListener("keydown", (e) => {
   if (question.open) {
     if (e.key === "Enter" && e.target === field("answer")) btn("allow").click();
+    // Any letter goes to the field, though the caret is not there at first.
+    else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.altKey)
+      if (!field("answer").hidden) field("answer").focus();
     return;
   }
   if (panel.open || models.open || e.repeat) return;
@@ -474,6 +494,11 @@ function problems(list: Wrong) {
 dressed((wrong, theme) => {
   worn = theme;
   problems(wrong);
+  // An agent that has made this theme corrects it by these words.
+  void call("worn", {
+    id: theme?.id ?? "dark",
+    wrong: wrong.map((v) => tr(...v)),
+  }).catch(() => {});
   if (state) void badge();
 });
 async function looks(id: string) {
@@ -521,7 +546,6 @@ on(
   async () => {
     const file = field("themeFile").files?.[0];
     if (!file) return;
-    if (file.size > 24 << 20) throw Error(tr("The file must be up to 24 MB"));
     const data = await encode(file, 24 << 20);
     field("themeFile").value = "";
     await added(
@@ -592,40 +616,62 @@ async function settings() {
   open("options", tr("Settings"));
   void preview();
 }
-type Skin = { src: string[]; w: number } | null;
-let shown = 0;
+type Look = { src: string[]; ms?: number[]; w: number };
+type Skin =
+  | (Look & { roles?: Record<string, Look>; sets?: string[]; set?: string })
+  | null;
+let shown: number[] = [];
 function drawSkin(skin: Skin) {
-  clearInterval(shown);
-  const box = el("cursorView");
+  shown.forEach(clearTimeout);
+  shown = [];
+  const box = el("cursorView"),
+    sets = select("cursorSet");
   box.replaceChildren();
+  box.classList.toggle("set", !!skin?.roles);
+  sets.hidden = (skin?.sets?.length ?? 0) < 2;
+  options(sets, skin?.sets ?? []);
+  if (skin?.set) sets.value = skin.set;
   if (select("cursorKind").value === "off") return;
   if (!skin) {
     box.textContent =
       select("cursorKind").value === "file" ? tr("No file") : "➤";
     return;
   }
-  const img = new Image();
-  img.alt = "";
-  img.src = skin.src[0];
-  box.append(img);
-  let i = 0;
-  if (skin.src.length > 1)
-    shown = window.setInterval(
-      () => (img.src = skin.src[++i % skin.src.length]),
-      100,
-    );
+  for (const look of [skin, ...Object.values(skin.roles ?? {})]) {
+    const img = new Image(),
+      n = shown.push(0) - 1;
+    img.alt = "";
+    box.append(img);
+    const step = (i: number) => {
+      img.src = look.src[i];
+      if (look.src.length > 1)
+        shown[n] = window.setTimeout(
+          () => step((i + 1) % look.src.length),
+          look.ms?.[i] ?? 100,
+        );
+    };
+    step(0);
+  }
 }
 async function preview() {
   drawSkin(await call<Skin>("skin", { kind: select("cursorKind").value }));
 }
 on("cursorKind", preview, "change");
+on(
+  "cursorSet",
+  async () =>
+    drawSkin(
+      await call<Skin>("cursorSet", { name: select("cursorSet").value }),
+    ),
+  "change",
+);
 on("cursorPick", () => field("cursorFile").click());
 on(
   "cursorFile",
   async () => {
     const file = field("cursorFile").files?.[0];
     if (!file) return;
-    const data = await encode(file);
+    const data = await encode(file, 30 << 20);
     field("cursorFile").value = "";
     const skin = await call<Skin>("cursor", {
       name: file.name,
@@ -940,7 +986,8 @@ async function setFace(data: string) {
   }
 }
 async function encode(file: File, most = 2_000_000) {
-  if (file.size > most) throw Error(tr("The file must be up to 2 MB"));
+  if (file.size > most)
+    throw Error(tr("The file must be up to {} MB", Math.round(most / 1e6)));
   let data = "";
   for (const b of new Uint8Array(await file.arrayBuffer()))
     data += String.fromCharCode(b);
@@ -1281,6 +1328,15 @@ on("allow", () => {
 });
 on("deny", () => reply(""));
 on("always", () => reply("always"));
+on("speak", () => audio("answer"));
+/** The user types instead of speaking, so the microphone is not needed. */
+on(
+  "answer",
+  () => {
+    if (state.mic === "answer") return audio("off");
+  },
+  "input",
+);
 question.oncancel = (e) => {
   e.preventDefault();
   btn("deny").click();
@@ -1416,9 +1472,12 @@ async function init() {
         );
         question.showModal();
         void play("ask");
+        words = message = "";
         status();
-        if (data.choices) field("answer").focus();
-        else btn("deny").focus();
+        // Voice comes first. The caret would say "type here".
+        if (!data.choices) btn("deny").focus();
+        else if (el("aloud").hidden) field("answer").focus();
+        else question.focus();
         break;
       }
       case "dismiss":

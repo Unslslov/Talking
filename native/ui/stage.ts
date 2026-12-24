@@ -20,6 +20,7 @@ status.replaceChildren(text);
 let started = 0,
   previous = 0,
   phase = 0,
+  steady = 0,
   energy = 0,
   hearing = 0,
   dirty = true;
@@ -242,6 +243,7 @@ function frame(now: number) {
     ({ idle: 0.1, listen: 0.48, work: 1, wait: 0 }[mood] - energy) *
     (1 - Math.exp(-dt * 2.7));
   hearing += ((mood === "listen" ? 1 : 0) - hearing) * (1 - Math.exp(-dt * 3));
+  if (!reduced) steady += dt * look.speed;
   if (!reduced) phase += dt * (0.24 + 0.52 * energy) * look.speed;
   if (reduced) {
     phase = 0.82;
@@ -306,9 +308,11 @@ function frame(now: number) {
     }
   }
   const scale = stage.width / stage.clientWidth;
-  const breathe = reduced
-    ? 1
-    : 1 + 0.012 * Math.sin(phase * 2.8) + 0.018 * energy;
+  // A shader of a theme gets a still size: it moves as it likes by itself.
+  const breathe =
+    reduced || look.shader
+      ? 1
+      : 1 + 0.012 * Math.sin(phase * 2.8) + 0.018 * energy;
   if (draw) {
     hero.classList.add("shader");
     draw(
@@ -316,6 +320,7 @@ function frame(now: number) {
       my * scale,
       radius * scale * breathe,
       phase,
+      steady,
       reduced ? 1 : ease(elapsed / 2320),
       energy,
       hearing,

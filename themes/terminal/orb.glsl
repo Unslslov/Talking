@@ -7,9 +7,10 @@ void main() {
   vec2 inside = fract(p * cell) - 0.5;
   float far = length(grid);
 
-  float beam = fract(atan(grid.y, grid.x) / 6.28318 - clock * 0.35);
-  float glow = pow(beam, 4.0) + 0.16;
-  glow += 0.5 * exp(-pow((far - fract(clock * 0.4)) * 7.0, 2.0)) * (flow + listen);
+  // One turn takes seven seconds whatever the agent does. The edge in front is
+  // soft, so the cells light up one after another without a jerk.
+  float beam = fract(atan(grid.y, grid.x) / 6.28318 - time / 7.0);
+  float glow = pow(beam, 4.0) * smoothstep(1.0, 0.975, beam) + 0.16;
   glow *= step(far, 1.0) * step(max(abs(inside.x), abs(inside.y)), 0.38);
 
   float ring = exp(-pow((length(p) - 1.09) * 60.0, 2.0));

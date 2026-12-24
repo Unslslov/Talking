@@ -91,7 +91,7 @@ pub fn fetch(url: &str, limit: usize) -> Result<Vec<u8>> {
         .with_config()
         .limit(limit as u64)
         .read_to_vec()
-        .context("Файл не скачался или больше 2 МБ")
+        .with_context(|| format!("Файл не скачался или больше {} МБ", limit >> 20))
 }
 /// A large file from byte `from`. There is no limit for the whole time, only
 /// for silence of the server.
@@ -284,7 +284,7 @@ fn exchange(
         let mut messages = talk.clone();
         messages.push(json!({"role":"user","content":content}));
         let mut body = if other {
-            json!({"model":name,"messages":messages,"stream":true,"max_tokens":4000})
+            json!({"model":name,"messages":messages,"stream":true,"max_tokens":8000})
         } else {
             json!({"model":name,"messages":messages,"stream":true,"stream_options":{"include_usage":true},"temperature":0})
         };

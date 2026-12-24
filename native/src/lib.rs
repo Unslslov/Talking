@@ -232,13 +232,33 @@ pub fn tools() -> V {
         ),
         (
             "set_cursor",
-            "Change the look of Talking's virtual pointer. source is system, talking, off, a direct https link to a .cur .ani .png .gif .webp .svg file up to 2 MB, or a full Windows path to such a file",
-            "source",
+            "Change the look of Talking's virtual pointer. source is system, talking, off, file for what is already installed, or a direct https link or a full Windows path to a whole set (.zip .rar .7z archive or a folder with .ani and .cur files) or to one .cur .ani .png .gif .webp .svg picture. Prefer the whole set. set is the name of a variant, if the set has several",
+            "source set",
         ),
         (
             "show_cursor",
             "Show Talking's virtual pointer to the user on a monitor for a few seconds. monitor is a number from status.monitors, x and y are percent of the screen, the middle by default",
             "monitor x y",
+        ),
+        (
+            "list_themes",
+            "List the looks of Talking and tell which one is on. own means that it is in the user's folder",
+            "",
+        ),
+        (
+            "read_theme",
+            "Read the files of a theme and the guide to making themes. With an empty id only the guide",
+            "id",
+        ),
+        (
+            "wear_theme",
+            "Put on a theme by its id, dark is the standard look",
+            "id",
+        ),
+        (
+            "save_theme",
+            "Create a theme and put it on at once. With the id of the user's own theme change that one, with the id of a bundled theme start from its copy. theme is the whole theme.json, css is theme.css, shader is orb.glsl, pictures is an object of file names in the theme and https links or full Windows paths. What is left out stays as it was. wrong in the result lists mistakes to fix",
+            "name id theme css shader pictures",
         ),
         ("list_sources", "List editable project sources", ""),
         (
@@ -262,11 +282,12 @@ pub fn tools() -> V {
         for k in fields.split_whitespace() {
             let t = match k {
                 "start" | "lines" | "monitor" | "x" | "y" => "integer",
-                "changes" => "object",
+                "changes" | "theme" | "pictures" => "object",
                 _ => "string",
             };
             properties[k] = json!({"type":t});
-            if t != "integer" {
+            let free = k == "set" || name == "save_theme" && k != "name";
+            if t != "integer" && !free {
                 required.push(k)
             }
         }

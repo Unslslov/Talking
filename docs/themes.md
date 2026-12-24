@@ -12,6 +12,12 @@ Open **Settings** and pick one under **Look**. It is shown at once and stays aft
 
 If a theme makes the window unusable, press **Ctrl + Alt + T** in it. The standard look comes back and is saved.
 
+## Asking the agent
+
+Say or type what you want: "Make a theme like a night city in the rain", "Make the background warmer and the buttons square", "Put the standard look back". Talking writes the files itself, puts the theme on at once, reads what is wrong with it and corrects that. It can take your picture by its full path or an https link.
+
+A theme made this way is an ordinary folder in `%LOCALAPPDATA%\Talking\themes`, so you can go on by hand. When the agent changes your theme, the last version of its three files stays in the folder `previous` inside it. Bundled themes are never changed: the agent works on a copy.
+
 ## Making your own
 
 1. In Settings press **New theme**. Talking creates a folder in `%LOCALAPPDATA%\Talking\themes` and opens it.
@@ -25,7 +31,7 @@ The project has three examples in [`themes`](../themes):
 | Theme                                     | What it shows                                        |
 | ----------------------------------------- | ---------------------------------------------------- |
 | [Ember](../themes/ember/theme.json)       | Three colours, and everything else follows from them |
-| [Daylight](../themes/daylight/theme.json) | A light look                                         |
+| [Daylight](../themes/daylight)            | A light look with a sky that moves                   |
 | [Terminal](../themes/terminal)            | Its own font, corners, icon, styles and shader       |
 
 ## Files
@@ -260,11 +266,13 @@ A fragment shader for WebGL 2 that replaces the orb and the mist. Write `main` a
 uniform vec2 size, center;  // the canvas and the middle of the orb, in pixels
 uniform float radius;       // of the orb, in pixels
 uniform float clock;        // time, faster while the agent works
+uniform float time;         // seconds that always go at the same speed
 uniform float opening;      // from 0 to 1 when the window appears
 uniform float flow;         // how busy the agent is, from 0 to 1
 uniform float listen;       // 1 while the microphone hears you
 uniform float plume;        // from 0 to 1 while the words change
 uniform float headline;     // the height of the caption, in radii from the centre
+uniform float day;          // 1 in a light theme, otherwise 0
 uniform vec3 violet, ice, lilac, pearl, core;  // colours of the theme
 out vec4 color;             // multiply the colour by the alpha yourself
 ```

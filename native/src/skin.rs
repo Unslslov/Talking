@@ -4,7 +4,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use windows::{
     core::{w, HSTRING},
     Win32::{
-        Foundation::HANDLE, Graphics::Gdi::*, System::Registry::*, UI::WindowsAndMessaging::*,
+        Foundation::HANDLE,
+        Graphics::Gdi::*,
+        System::{Com::CoTaskMemFree, Registry::*},
+        UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
 const TYPES: [(&str, &str); 6] = [
@@ -16,6 +19,11 @@ const TYPES: [(&str, &str); 6] = [
     ("svg", "image/svg+xml"),
 ];
 const LIMIT: usize = 2_000_000;
+/// What a link, a file or a folder gives.
+pub enum Found {
+    One(Vec<u8>),
+    Many(pack::Files),
+}
 fn stored() -> Option<(PathBuf, &'static str)> {
     TYPES
         .iter()
@@ -23,7 +31,7 @@ fn stored() -> Option<(PathBuf, &'static str)> {
         .find(|(p, _)| p.is_file())
 }
 /// The type is taken from the content: names and links are often wrong.
-fn sniff(b: &[u8]) -> Result<&'static str> {
+pub fn sniff(b: &[u8]) -> Result<&'static str> {
     let head = String::from_utf8_lossy(&b[..b.len().min(400)]).to_lowercase();
     let head = head.trim_start_matches('\u{feff}').trim_start();
     Ok(match b {
@@ -32,18 +40,33 @@ fn sniff(b: &[u8]) -> Result<&'static str> {
         [0, 0, 2, 0, ..] => "cur",
         _ if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"ACON") => "ani",
         _ if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WEBP") => "webp",
-        [b'P', b'K', ..] | [b'R', b'a', b'r', ..] => {
-            bail!("Это архив. Распакуй его и укажи сам файл курсора")
-        }
         _ if head.starts_with("<!doctype html") || head.starts_with("<html") => {
-            bail!("По ссылке открывается страница, а не файл. Нужна прямая ссылка на изображение")
+            bail!(
+                "По ссылке открывается страница, а не файл. Нужна прямая ссылка на файл или архив"
+            )
         }
         _ if head.contains("<svg") => "svg",
-        _ => bail!("Подойдёт файл .cur, .ani, .png, .gif, .webp или .svg"),
+        _ => bail!("Подойдёт архив с курсорами или файл .cur, .ani, .png, .gif, .webp, .svg"),
     })
 }
-/// Keeps a copy, so the original file may be moved or deleted.
-pub fn store(bytes: &[u8]) -> Result<()> {
+/// Keeps a copy, so the original may be moved or deleted. A set replaces a
+/// single picture and the other way round.
+pub fn store(found: &Found) -> Result<()> {
+    let files = match found {
+        Found::Many(files) => files,
+        Found::One(b) if pack::archive(b) => &pack::unpack(b)?,
+        Found::One(b) => {
+            single(b)?;
+            return pack::clear();
+        }
+    };
+    pack::store(files)?;
+    while let Some((old, _)) = stored() {
+        fs::remove_file(old)?
+    }
+    Ok(())
+}
+fn single(bytes: &[u8]) -> Result<()> {
     ensure!(
         !bytes.is_empty() && bytes.len() <= LIMIT,
         "Файл курсора до 2 МБ"
@@ -66,11 +89,8 @@ pub fn store(bytes: &[u8]) -> Result<()> {
 pub fn decode(data: &str) -> Result<Vec<u8>> {
     STANDARD.decode(data).context("Файл повреждён")
 }
-/// Reads a picture from a direct link or from a file on this computer.
-pub fn obtain(source: &str) -> Result<Vec<u8>> {
-    if source.starts_with("https://") {
-        return direct::fetch(source, LIMIT);
-    }
+/// The full path to something on this computer.
+pub fn local(source: &str) -> Result<PathBuf> {
     ensure!(!source.contains("://"), "Нужна ссылка https");
     let path = PathBuf::from(source.trim_matches('"'));
     // A network path would send the user's Windows login to another computer.
@@ -78,9 +98,63 @@ pub fn obtain(source: &str) -> Result<Vec<u8>> {
         path.is_absolute() && !source.starts_with(['\\', '/']),
         "Нужен полный путь к файлу на этом компьютере"
     );
-    let size = fs::metadata(&path).context("Файл не найден")?.len();
-    ensure!(size <= LIMIT as u64, "Файл курсора до 2 МБ");
-    Ok(fs::read(path)?)
+    Ok(path)
+}
+/// Reads a picture or a set from a direct link, a file or a folder on this
+/// computer. "download" is what the browser has just saved.
+pub fn obtain(source: &str) -> Result<Found> {
+    if source.starts_with("https://") {
+        return direct::fetch(source, pack::MOST).map(Found::One);
+    }
+    if source == "download" {
+        return Ok(Found::One(fs::read(downloaded()?)?));
+    }
+    let path = local(source)?;
+    let info = fs::metadata(&path).context("Файл не найден")?;
+    if info.is_dir() {
+        return pack::folder_files(&path).map(Found::Many);
+    }
+    ensure!(
+        info.len() <= pack::MOST as u64,
+        "Архив с курсорами до 30 МБ"
+    );
+    Ok(Found::One(fs::read(path)?))
+}
+/// The newest archive or cursor in Downloads that has come in the last minutes.
+/// A site that starts the download by a button gives no link to it.
+fn downloaded() -> Result<PathBuf> {
+    let place = unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None)?;
+        let text = p.to_string();
+        CoTaskMemFree(Some(p.0.cast()));
+        PathBuf::from(text?)
+    };
+    for _ in 0..20 {
+        if let Some(p) = newest(&place)? {
+            return Ok(p);
+        }
+        thread::sleep(Duration::from_millis(500))
+    }
+    bail!("В папке загрузок нет свежего архива с курсорами")
+}
+fn newest(place: &std::path::Path) -> Result<Option<PathBuf>> {
+    let fresh = |p: &PathBuf| {
+        let info = fs::metadata(p).ok()?;
+        let age = info.modified().ok()?.elapsed().unwrap_or_default();
+        let fits = info.is_file() && info.len() <= pack::MOST as u64;
+        (fits && age < Duration::from_secs(300)).then_some(age)
+    };
+    let known = ["zip", "rar", "7z", "ani", "cur"];
+    Ok(fs::read_dir(place)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let ext = p.extension().unwrap_or_default().to_string_lossy();
+            known.contains(&ext.to_lowercase().as_str())
+        })
+        .filter_map(|p| Some((fresh(&p)?, p)))
+        .min()
+        .map(|v| v.1))
 }
 fn scheme() -> Option<PathBuf> {
     let mut b = [0u16; 1024];
@@ -101,7 +175,43 @@ fn scheme() -> Option<PathBuf> {
         .then(|| PathBuf::from(text))
         .filter(|p| p.is_file())
 }
-fn load(path: &std::path::Path) -> Result<V> {
+/// How long every step of an animated cursor is shown, in milliseconds.
+fn rates(b: &[u8]) -> Vec<u32> {
+    let number = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+    };
+    // The time is counted in sixtieths of a second.
+    let ms = |v: u32| (v.clamp(1, 600) * 1000 / 60).max(20);
+    let (mut at, mut steps, mut every) = (12, 1, vec![]);
+    let mut same = 6;
+    while let Some(size) = number(at + 4) {
+        match &b[at..at + 4] {
+            b"anih" => {
+                steps = number(at + 16).unwrap_or(1).clamp(1, STEPS);
+                same = number(at + 36).unwrap_or(6)
+            }
+            b"rate" => {
+                every = (0..STEPS)
+                    .map_while(|i| number(at + 8 + i as usize * 4))
+                    .collect()
+            }
+            _ => (),
+        }
+        at += 8 + size.next_multiple_of(2) as usize
+    }
+    (0..steps as usize)
+        .map(|i| ms(every.get(i).copied().unwrap_or(same)))
+        .collect()
+}
+/// The most steps of an animation that are shown.
+const STEPS: u32 = 120;
+pub fn load(path: &std::path::Path) -> Result<V> {
+    let bytes = fs::read(path)?;
+    let steps = if bytes.starts_with(b"RIFF") {
+        rates(&bytes)
+    } else {
+        vec![0]
+    };
     unsafe {
         let h = LoadImageW(
             None,
@@ -112,7 +222,7 @@ fn load(path: &std::path::Path) -> Result<V> {
             LR_LOADFROMFILE,
         )
         .context("Windows не открыла этот курсор")?;
-        let r = render(h);
+        let r = render(h, steps);
         let _ = DestroyCursor(HCURSOR(h.0));
         r
     }
@@ -121,11 +231,11 @@ fn system() -> Result<V> {
     if let Some(v) = scheme().and_then(|p| load(&p).ok()) {
         return Ok(v);
     }
-    render(HANDLE(unsafe { LoadCursorW(None, IDC_ARROW)? }.0))
+    render(HANDLE(unsafe { LoadCursorW(None, IDC_ARROW)? }.0), vec![0])
 }
 /// Draws every frame on black and on white. The difference gives transparency,
 /// which works for old cursors with a mask and for new ones alike.
-fn render(cursor: HANDLE) -> Result<V> {
+fn render(cursor: HANDLE, mut ms: Vec<u32>) -> Result<V> {
     unsafe {
         let icon = HICON(cursor.0);
         let mut info = ICONINFO::default();
@@ -176,7 +286,7 @@ fn render(cursor: HANDLE) -> Result<V> {
             Some(std::slice::from_raw_parts(bits.cast::<u8>(), size).to_vec())
         };
         let mut frames: Vec<String> = vec![];
-        for step in 0..60 {
+        for step in 0..ms.len() as u32 {
             let (Some(black), Some(white)) = (draw(0, step), draw(255, step)) else {
                 break;
             };
@@ -201,7 +311,8 @@ fn render(cursor: HANDLE) -> Result<V> {
         if frames.iter().all(|f| *f == frames[0]) {
             frames.truncate(1)
         }
-        Ok(json!({"src":frames,"x":info.xHotspot,"y":info.yHotspot,"w":w,"h":h}))
+        ms.truncate(frames.len());
+        Ok(json!({"src":frames,"ms":ms,"x":info.xHotspot,"y":info.yHotspot,"w":w,"h":h}))
     }
 }
 fn unmix(black: &[u8], white: &[u8]) -> Vec<u8> {
@@ -226,11 +337,11 @@ pub fn skin(kind: &str) -> V {
     match kind {
         "system" => system().unwrap_or(V::Null),
         "file" => match stored() {
+            None => pack::skin().unwrap_or(V::Null),
             Some((p, "")) => load(&p).unwrap_or(V::Null),
             Some((p, mime)) => fs::read(p).map_or(V::Null, |b| {
                 json!({"src":[format!("data:{mime};base64,{}",STANDARD.encode(b))],"x":0,"y":0,"w":0,"h":0})
             }),
-            _ => V::Null,
         },
         _ => V::Null,
     }
@@ -268,7 +379,8 @@ mod tests {
     }
     #[test]
     fn arrow() {
-        let v = render(HANDLE(unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap().0)).unwrap();
+        let arrow = HANDLE(unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap().0);
+        let v = render(arrow, vec![0]).unwrap();
         assert!(v["src"][0].as_str().unwrap().len() > 100);
         assert!(v["w"].as_i64().unwrap() >= 16);
     }

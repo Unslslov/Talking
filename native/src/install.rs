@@ -375,6 +375,18 @@ fn unzip(path: &Path, files: &[(&str, u64)], dir: &Path) -> Result<()> {
         },
     )
 }
+/// Russian names in archives made by Windows itself.
+fn old(name: &[u8]) -> String {
+    let letter = |b: &u8| match b {
+        0x80..=0xaf => char::from_u32(0x410 + u32::from(*b) - 0x80).unwrap(),
+        0xe0..=0xef => char::from_u32(0x440 + u32::from(*b) - 0xe0).unwrap(),
+        0xf0 => 'Ё',
+        0xf1 => 'ё',
+        0..=0x7f => *b as char,
+        _ => '\u{fffd}',
+    };
+    name.iter().map(letter).collect()
+}
 type Taker<'a> = dyn FnMut(&str, &mut dyn Read) -> Result<()> + 'a;
 /// Gives every file of a zip archive to `take`.
 pub fn each(zip: &[u8], take: &mut Taker) -> Result<()> {
@@ -396,7 +408,7 @@ pub fn each(zip: &[u8], take: &mut Taker) -> Result<()> {
         );
         let head = number(at + 42, 4)?;
         let title = zip.get(at + 46..at + 46 + name).context(broken)?;
-        let title = String::from_utf8_lossy(title);
+        let title = String::from_utf8(title.to_vec()).unwrap_or_else(|_| old(title));
         if !title.ends_with('/') {
             let from = head + 30 + number(head + 26, 2)? + number(head + 28, 2)?;
             let mut data = zip.get(from..from + packed).context(broken)?;
