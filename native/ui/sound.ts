@@ -10,11 +10,7 @@ const LEVEL = {
   /** The agent has finished. */
   done: 1,
   error: 0.8,
-  /** The agent needs an answer. */
-  ask: 0.9,
   stop: 0.6,
-  /** The agent has heard its name. */
-  hear: 0.55,
   /** My Computer, Window or Ubuntu. */
   mode: 0.22,
   on: 0.6,

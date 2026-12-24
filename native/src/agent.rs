@@ -158,7 +158,9 @@ fn send(
         {
             let mut d = rt.lock();
             d.talk = talk;
-            d.usage = v["usage"].clone()
+            if d.options["model"] == model.as_str() {
+                d.usage = v["usage"].clone()
+            }
         }
         rt.sync();
         return Ok(s(&v, "answer").into());
@@ -192,9 +194,12 @@ fn send(
     }
     {
         let mut d = rt.lock();
-        d.session = sid;
-        if let Ok(v) = &result {
-            d.usage = v["usage"].clone()
+        // Another model may have been chosen meanwhile, and it starts anew.
+        if d.options["model"] == model.as_str() {
+            d.session = sid;
+            if let Ok(v) = &result {
+                d.usage = v["usage"].clone()
+            }
         }
     }
     rt.sync();
@@ -354,6 +359,8 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
                         | "tab"
                         | "images"
                         | "cursor"
+                        | "files"
+                        | "reveal"
                 ),
                 _ => true,
             },
@@ -648,7 +655,12 @@ fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
         resolved.push(reply);
     }
 }
-fn control(rt: &Core, task: &str) -> Result<String> {
+/// How the work with Talking itself ends: with an answer, or in another tool.
+enum After {
+    Said(String),
+    Go(String),
+}
+fn control(rt: &Core, task: &str) -> Result<After> {
     let mut tools = talking::tools();
     tools.as_array_mut().unwrap().retain(|v| {
         matches!(
@@ -667,18 +679,28 @@ fn control(rt: &Core, task: &str) -> Result<String> {
                 | "restore_source"
         )
     });
+    let text = json!({"type":"object","properties":{"text":{"type":"string"}}});
+    for name in ["files", "reveal"] {
+        let list = tools.as_array_mut().unwrap();
+        list.push(json!({"name":name,"inputSchema":text}))
+    }
     let mut result = rt.agent_status();
     let mut last = (V::Null, 0);
+    let mut failed = 0;
     for _ in 0..350 {
         let prompt = format!(
-            "{}{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
+            "{}{}{}{tools}\nЗапрос: {}\nРезультат MCP: {result}",
             lang::speech(),
+            include_str!("../prompts/files.txt"),
             include_str!("../prompts/self.txt"),
             json!(task)
         );
         let a = turn(rt, &prompt, None, None)?;
         if a["action"] == "done" {
-            return Ok(s(&a, "text").into());
+            return Ok(After::Said(s(&a, "text").into()));
+        }
+        if a["action"] == "switch" && matches!(s(&a, "text"), "chrome" | "computer") {
+            return Ok(After::Go(s(&a, "text").into()));
         }
         let name = s(&a, "tool");
         ensure!(
@@ -695,7 +717,19 @@ fn control(rt: &Core, task: &str) -> Result<String> {
         ensure!(last.1 < 3, "Не получается: {}", name);
         rt.note(format!("Talking MCP · {name}"));
         check(&rt.stop)?;
-        result = rt.tool(name, &a["arguments"], true)?;
+        // A wrong path or value is a reason to correct it, not to give up.
+        result = match rt.tool(name, &a["arguments"], true) {
+            Err(e) if ends(rt, &e) || failed >= 5 => return Err(e),
+            Err(e) => {
+                failed += 1;
+                rt.note(format!("Не вышло, пробую иначе · {e:#}"));
+                json!({"error":format!("{e:#}")})
+            }
+            Ok(v) => {
+                failed = 0;
+                v
+            }
+        };
     }
     bail!("Достигнут предел шагов")
 }
@@ -787,7 +821,11 @@ pub fn run(
         "talking" => loop {
             match control(rt, &task) {
                 Err(e) => rescue(rt, &mut task, e)?,
-                r => return r,
+                Ok(After::Said(text)) => return Ok(text),
+                Ok(After::Go(to)) => {
+                    mode = to;
+                    break;
+                }
             }
         },
         "web" | "discord" if unified => mode = "chrome".into(),
@@ -801,15 +839,7 @@ pub fn run(
     };
     // A failure does not end the task. The user answers and the work goes on.
     loop {
-        match work(
-            rt,
-            &mut task,
-            &mut mode,
-            unified,
-            &target,
-            &options,
-            first.take(),
-        ) {
+        match work(rt, &mut task, &mut mode, unified, &target, first.take()) {
             Err(e) => rescue(rt, &mut task, e)?,
             r => return r,
         }
@@ -877,9 +907,9 @@ fn work(
     mode: &mut String,
     unified: bool,
     target: &Option<pc::Target>,
-    options: &V,
     first: Option<V>,
 ) -> Result<String> {
+    let mut options = rt.lock().options.clone();
     let mut pc: Option<pc::Computer> = None;
     let mut desktop = None;
     let mut history = VecDeque::new();
@@ -899,6 +929,16 @@ fn work(
         if rt.steered() {
             // The prepared steps belong to the previous wording.
             acts = vec![json!({"action":"inspect"})]
+        }
+        // Settings may be changed in the middle of a task, and the rules that
+        // follow from them are told again.
+        let now = rt.lock().options.clone();
+        if now != options {
+            if let Some(pc) = &mut pc {
+                pc.tune(&options, &now)
+            }
+            options = now;
+            fresh = true
         }
         let began = Instant::now();
         // Only around the actions: at other times the user may be opening a
@@ -939,7 +979,7 @@ fn work(
                 if pc.is_none() {
                     pc = Some(pc::Computer::new(
                         target.clone().filter(|_| !unified),
-                        options,
+                        &options,
                     )?)
                 }
                 let engine = pc.as_mut().unwrap();
@@ -989,11 +1029,13 @@ fn work(
             "chrome"
         };
         // The session remembers the rules, so they are repeated only sometimes.
-        let intro = if fresh || step % 12 == 0 {
-            let mut limits = policy::rules(options, mode);
+        let swapped = rt.lock().options["model"] != options["model"];
+        let intro = if fresh || swapped || step % 12 == 0 {
+            let mut limits = policy::rules(&options, mode);
             if unified {
                 limits += &format!(
-                    r#" Сейчас {mode}. Для перехода к другому инструменту верни {{"action":"switch","text":"{other}"}}. Для сайтов используй Chrome, для Windows computer. Не переноси данные между приложениями без запроса. "#
+                    r#"{} Сейчас {mode}. Для перехода к другому инструменту верни {{"action":"switch","text":"{other}"}}. Для сайтов используй Chrome, для Windows computer. Не переноси данные между приложениями без запроса. "#,
+                    include_str!("../prompts/files.txt")
                 )
             }
             let batch = if *mode == "ubuntu" {
@@ -1020,7 +1062,9 @@ fn work(
             let mut wrong = None;
             let mut broken = None;
             let mut early = |head: &V, raw: &str| -> bool {
-                let a = match single(raw, mode, &state, options) {
+                // A ban works from the moment it is saved.
+                let limits = rt.lock().options.clone();
+                let a = match single(raw, mode, &state, &limits) {
                     Err(e) if live.is_none() => {
                         wrong = Some(e);
                         return false;
@@ -1108,8 +1152,9 @@ fn work(
             let result = answer.and_then(|v| {
                 let mut list = steps(&v, mode)?;
                 bind(&mut list, mode, &state)?;
+                let limits = rt.lock().options.clone();
                 for a in &list {
-                    policy::allowed(options, mode, a, &state)?
+                    policy::allowed(&limits, mode, a, &state)?
                 }
                 if mode == "chrome" && !reminded && list[0]["action"] == "done" && silent(task, &state) {
                     reminded = true;
@@ -1171,6 +1216,30 @@ fn work(
         }
         for a in &acts {
             remember(&mut history, a)
+        }
+        if unified && matches!(s(&acts[0], "action"), "files" | "reveal") {
+            let text = s(&acts[0], "text").to_owned();
+            let found = if acts[0]["action"] == "files" {
+                files::look(rt, &text)
+            } else {
+                files::reveal(rt, &text)
+            };
+            carry = Some(match found {
+                Ok(v) => {
+                    // The state is soon forgotten, but the paths are needed later.
+                    let paths = v["found"].as_array().into_iter().flatten().take(3);
+                    let paths: Vec<_> = paths.filter_map(|f| f[0].as_str()).collect();
+                    if !paths.is_empty() {
+                        *task +=
+                            &format!("\nНайдено на компьютере по «{text}»: {}", paths.join(", "))
+                    }
+                    ("files", v)
+                }
+                Err(e) if ends(rt, &e) => return Err(e),
+                Err(e) => ("error", json!(format!("{e:#}"))),
+            });
+            acts = vec![json!({"action":"inspect"})];
+            continue;
         }
         if acts[0]["action"] == "cursor" {
             let a = json!({"source":acts[0]["text"],"set":acts[0]["set"]});

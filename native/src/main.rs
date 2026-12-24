@@ -4,6 +4,7 @@ mod agent;
 mod audio;
 mod direct;
 mod draw;
+mod files;
 mod hand;
 mod health;
 mod hex;
@@ -473,7 +474,7 @@ impl Runtime {
         let d = self.lock();
         let own = d.options["background"] == true;
         format!(
-            " Факты о тебе для ответов на вопросы о себе: ты Talking, приложение для Windows. {} {} Ты также умеешь работать с сайтами в Chrome: сначала ищешь уже открытую вкладку, а если её нет, открываешь новую в фоне, показывать подсказки поверх экрана, принимать уточнения во время задачи и менять вид своей мыши. Не утверждай о себе того, чего нет в фактах, и не обещай изменить поведение: оно меняется в настройках. Язык интерфейса выбирается там же, поле language: en или ru. ",
+            " Факты о тебе для ответов на вопросы о себе: ты Talking, приложение для Windows. {} {} Ты также умеешь работать с сайтами в Chrome: сначала ищешь уже открытую вкладку, а если её нет, открываешь новую в фоне, показывать подсказки поверх экрана, принимать уточнения во время задачи, менять вид своей мыши и своё оформление. У тебя есть доступ к этому компьютеру: ты сам ищешь файлы и папки на всех дисках, смотришь, что в папках, открываешь программы и работаешь в них. Никогда не говори, что доступа нет или что путь должен дать пользователь. Не утверждай о себе того, чего нет в фактах, и не обещай изменить поведение: оно меняется в настройках. Язык интерфейса выбирается там же, поле language: en или ru. ",
             if own {
                 "Настройка «Своя мышь» включена: у тебя отдельная виртуальная мышь и ввод, мышь и фокус пользователя ты не трогаешь, а если программа сама выходит вперёд, Talking сразу возвращает фокус. На экране она отмечена подписью Talking."
             } else {
@@ -651,7 +652,13 @@ impl Runtime {
             &serde_json::to_vec_pretty(&values)?,
         )?;
         if d.options["model"] != values["model"] {
-            Self::reset(&mut d)
+            if d.busy {
+                // The task goes on with what it knows, only with another model.
+                d.session = V::Null;
+                d.usage = V::Null
+            } else {
+                Self::reset(&mut d)
+            }
         }
         lang::set(&values);
         let dress = d.options["theme"] != values["theme"];
@@ -861,6 +868,9 @@ impl Runtime {
                 Ok(json!({"applied":true,"settings":self.apply(next)?}))
             }
             "set_cursor" => self.set_cursor(args, &skin::obtain),
+            // Only for the agent inside: another program looks at files by itself.
+            "files" if internal => files::look(self, s(args, "text")),
+            "reveal" if internal => files::reveal(self, s(args, "text")),
             "list_themes" | "read_theme" | "wear_theme" | "save_theme" => {
                 themes::tool(self, name, args, internal)
             }
@@ -1021,18 +1031,21 @@ impl Runtime {
             "chrome" => return pc::chrome(json!({"action":"ping"})),
             "register" => return pc::register(),
             "save" => {
-                ensure!(
-                    {
-                        let d = self.lock();
-                        !d.busy && d.ask.is_none()
-                    },
-                    "Talking занят"
-                );
+                ensure!(self.lock().ask.is_none(), "Сначала ответь на вопрос");
                 self.apply(a.clone())?;
             }
             "workspace" => {
                 let mut d = self.lock();
-                ensure!(!d.busy && d.ask.is_none(), "Talking занят");
+                ensure!(d.ask.is_none(), "Сначала ответь на вопрос");
+                if d.busy {
+                    // The task stays where it is, but confirmations may be
+                    // turned on and off at any moment.
+                    ensure!(d.mode == s(a, "mode"), "Среду можно сменить после задачи");
+                    d.auto = a["auto"] == true;
+                    drop(d);
+                    self.sync();
+                    return Ok(V::Null);
+                }
                 ensure!(
                     matches!(s(a, "mode"), "computer" | "window" | "ubuntu"),
                     "Режим"

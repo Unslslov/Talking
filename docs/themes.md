@@ -225,8 +225,6 @@ A file of yours in place of a standard sound, or `false` for silence. Files can 
 | ------------------------------ | ------------------------------------------------------- |
 | `launch`                       | Talking has started                                     |
 | `run`, `done`, `error`, `stop` | A task has started, finished, failed or was stopped     |
-| `ask`                          | The agent needs your answer                             |
-| `hear`                         | The agent has heard its name                            |
 | `mode`                         | The environment is switched                             |
 | `on`, `off`, `select`          | A switch is turned, a choice is made in a list          |
 | `open`, `close`                | Settings and other windows inside the app               |

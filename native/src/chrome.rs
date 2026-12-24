@@ -58,6 +58,18 @@ pub fn chrome_step(rt: &Runtime, q: V) -> Result<V> {
 /// Downloads a cursor or a set with the user's sign-ins, as the page itself would
 /// do it. Sites often refuse a file to anyone else.
 pub fn bring(rt: &Runtime, sid: &str, link: &str) -> Result<skin::Found> {
+    if link == "download" {
+        // Chrome knows the file. Without it the usual folder is looked through.
+        return match chrome_step(rt, json!({"session":sid,"action":"download"})) {
+            Ok(v) if v["path"].is_string() => skin::obtain(s(&v, "path")),
+            Ok(v) if s(&v, "link").starts_with("https://") => bring(rt, sid, s(&v, "link")),
+            Ok(_) => skin::obtain(link),
+            Err(e) => {
+                check(&rt.stop)?;
+                skin::obtain(link).map_err(|_| e)
+            }
+        };
+    }
     if !link.starts_with("https://") {
         return skin::obtain(link);
     }

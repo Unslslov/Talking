@@ -279,6 +279,13 @@ Windows не открыла этот архив. Распакуй его и ук
 Файл темы слишком большой => The file of the theme is too large
 Недопустимое имя файла темы: {} => A file of the theme cannot have this name: {}
 Файл не подходит для темы => The file does not suit a theme
+Посмотреть файлы на этом компьютере?\n{} => Look at the files on this computer?\n{}
+Показать в Проводнике?\n{} => Show in Explorer?\n{}
+Ищу на компьютере · {} => Searching the computer · {}
+Папка не открывается => The folder does not open
+Сначала ответь на вопрос => Answer the question first
+Среду можно сменить после задачи => The environment can be changed after the task
+Сайт не начал скачивание. Если на странице идёт отсчёт, дождись его и нажми кнопку снова, или возьми адрес файла через images. => The site has not started the download. If the page counts down, wait and press the button again, or take the address of the file through images.
 Своего курсора ещё нет => There is no cursor of your own yet
 Установлен набор курсоров «{}», видов: {} => The set of cursors “{}” is on, pictures: {}
 Скажи ответ, я слушаю => Say your answer, I’m listening

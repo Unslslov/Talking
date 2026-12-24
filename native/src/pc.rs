@@ -785,6 +785,17 @@ impl Computer {
             said: None,
         })
     }
+    /// Takes settings that have changed during the task.
+    pub fn tune(&mut self, old: &V, new: &V) {
+        if old["background"] != new["background"] {
+            self.bg = new["background"] == true
+        }
+        self.images = new["no_image"] != true;
+        self.live = new["live"] == true && self.images;
+        if !self.live {
+            self.eyes = None
+        }
+    }
     fn spot(&self, h: HWND, a: &V, x: &str, y: &str) -> Result<POINT> {
         if x == "x" && !a["id"].is_null() {
             let r = area(&self.items.get(&choose(a)?).context("Устаревший ID")?.e)?;

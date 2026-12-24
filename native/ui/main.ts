@@ -248,7 +248,7 @@ function status() {
   const phrase =
     words ||
     message ||
-    (state.busy
+    (state.busy && state.mic !== "record"
       ? state.paused
         ? tr("Listening to you")
         : state.stray
@@ -326,28 +326,15 @@ function render(next: State) {
   text("dockText", paused ? tr("Listening to you") : tr("Working"));
   text("holdLabel", paused ? tr("Resume") : tr("Pause"));
   btn("record").classList.toggle("live", !!mic);
-  btn("record").disabled = busy && !mic;
   btn("record").ariaLabel = btn("record").title =
     mic === "voice"
       ? tr("Stop listening")
       : mic === "record"
         ? tr("Finish dictation (F8)")
         : tr("Dictate (F8)");
-  for (const id of [
-    "reset",
-    "model",
-    "settings",
-    "micSetup",
-    "integrations",
-    "editWake",
-  ])
-    // Only the source of the sound needs the microphone to be off.
-    btn(id).disabled =
-      busy ||
-      (id === "micSetup" && !!mic) ||
-      (id === "reset" && mic === "record");
-  field("auto").disabled = busy;
-  field("voice").disabled = mic === "record" || (busy && !mic);
+  // Everything else may be opened and changed while Talking works.
+  btn("reset").disabled = busy || mic === "record";
+  field("voice").disabled = mic === "record";
   text(
     "session",
     state.direct
@@ -437,7 +424,8 @@ on(
 on("voice", () => audio(field("voice").checked ? "voice" : "off"), "change");
 on("record", () => audio(state.mic === "voice" ? "off" : "record"));
 on("stop", () =>
-  state.busy || state.mic === "record" ? call("cancel") : audio("off"),
+  // Dictation during a task is dropped alone, the task goes on.
+  state.busy && state.mic !== "record" ? call("cancel") : audio("off"),
 );
 on("hold", () => call(state.paused ? "resume" : "hold"));
 on("dockStop", () => call("cancel"));
@@ -605,7 +593,10 @@ for (const [k, v] of Object.entries({
   l.append(c);
   el("limits").append(l);
 }
+/** The settings as they were when the window with them was opened. */
+let before: Options;
 async function settings() {
+  before = { ...state.settings };
   await looks(String(state.settings.theme));
   for (const [k, v] of Object.entries(state.settings)) {
     const node = form.elements.namedItem(k) as HTMLInputElement;
@@ -1028,9 +1019,11 @@ form.onsubmit = async (e) => {
       node instanceof HTMLInputElement && node.type === "checkbox"
         ? node.checked
         : node.value;
+  // Talking may have changed something itself while Settings were open.
+  const changed = Object.entries(values).filter(([k, v]) => v !== before[k]);
   try {
-    await call("save", values);
-    if (values.theme !== (worn?.id ?? "dark")) worn = tried;
+    await call("save", { ...state.settings, ...Object.fromEntries(changed) });
+    if (values.theme !== before.theme) worn = tried;
     panel.close();
     log(tr("Settings are saved"));
   } catch (e) {
@@ -1302,8 +1295,15 @@ on("use", async () => {
         ? "Android · ADB"
         : tr("Phone · Wi-Fi"),
   );
+  const on = state.mic;
   panel.close();
-  if (type === "wifi") await audio("voice");
+  // Listening goes on from the new place.
+  if (on === "voice") {
+    await audio("off");
+    for (let i = 0; i < 60 && state.mic; i++)
+      await new Promise((r) => setTimeout(r, 50));
+  }
+  if (type === "wifi" || on === "voice") await audio("voice");
 });
 on("preview", () => open("viewer", "Ubuntu"));
 on("saveFile", () => {
@@ -1350,7 +1350,6 @@ type EventData = {
   hearing: string;
   install: { part?: number; done?: boolean; ok?: boolean; text?: string };
   ready: null;
-  heard: null;
   dictation: string;
   frame: { saved: string | null; image: string };
   pin: { pin: string; host: string };
@@ -1379,8 +1378,11 @@ async function init() {
         break;
       case "task":
         log(data, "task");
-        void play("run");
-        if (!/^(Change|Уточнение) · /.test(data)) doing = "";
+        // What is added to a running task is not a new start.
+        if (!/^(Change|Уточнение) · /.test(data)) {
+          doing = "";
+          void play("run");
+        }
         ready = 0;
         if (state.mode === "ubuntu") el("preview").hidden = true;
         break;
@@ -1420,9 +1422,6 @@ async function init() {
           if (dialog === "connections") text("speechText", v);
           else log(v, data.ok ? "" : "error");
         }
-        break;
-      case "heard":
-        void play("hear");
         break;
       case "ready":
         ready = Date.now() + 8000;
@@ -1471,7 +1470,6 @@ async function init() {
           }),
         );
         question.showModal();
-        void play("ask");
         words = message = "";
         status();
         // Voice comes first. The caret would say "type here".

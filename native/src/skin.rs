@@ -6,7 +6,7 @@ use windows::{
     Win32::{
         Foundation::HANDLE,
         Graphics::Gdi::*,
-        System::{Com::CoTaskMemFree, Registry::*},
+        System::Registry::*,
         UI::{Shell::*, WindowsAndMessaging::*},
     },
 };
@@ -123,13 +123,8 @@ pub fn obtain(source: &str) -> Result<Found> {
 /// The newest archive or cursor in Downloads that has come in the last minutes.
 /// A site that starts the download by a button gives no link to it.
 fn downloaded() -> Result<PathBuf> {
-    let place = unsafe {
-        let p = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None)?;
-        let text = p.to_string();
-        CoTaskMemFree(Some(p.0.cast()));
-        PathBuf::from(text?)
-    };
-    for _ in 0..20 {
+    let place = files::known(&FOLDERID_Downloads).context("Папка не открывается")?;
+    for _ in 0..6 {
         if let Some(p) = newest(&place)? {
             return Ok(p);
         }

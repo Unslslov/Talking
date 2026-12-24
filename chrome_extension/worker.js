@@ -120,12 +120,26 @@ async function interact({action,id,text,stamp}) {
     return {media:media(),title:document.title.slice(0,180),body,
       controls:names.map((name,i)=>[i,near.has(items[i])?name:name+' [не на виду]'])}
   }
+  if (action==='went')
+    return {went:(globalThis.__talkingWent||[]).filter(v=>Date.now()-v[0]<300000).map(v=>v[1]).reverse().slice(0,5)}
   if (!cache || stamp!==cache.stamp || cache.href!==location.href) return {stale:true}
   if (action==='images') {
     const files=[]
     const add=(src,name,size)=>{
       if (/^https:/.test(src) && src.length<1500 && !files.some(f=>f[0]===src)) files.push([src,name.trim().slice(0,90),size])
     }
+    // Many download buttons are not links: the address is in their attributes or
+    // in a script of the page.
+    const hidden=(value,name)=>{
+      for (const [found] of String(value).matchAll(/(?:https?:)?\/[^\s"'`<>()\\]+/g)) try {
+        const url=new URL(found,location.href)
+        if (/\.(zip|rar|7z)$/i.test(url.pathname)) add(url.href,name,'архив')
+        else if (/\/(download|getfile|dl)\b|[?&](do|action)=download\b/i.test(url.pathname+url.search) && !/\.(js|css|png|svg|jpe?g|webp)$/i.test(url.pathname)) add(url.href,name,'скачать')
+      } catch {}
+    }
+    for (const e of document.querySelectorAll('[onclick],[data-href],[data-url],[data-link],[data-file],[data-download],form[action]'))
+      for (const a of e.attributes) if (/^(onclick|action|data-)/.test(a.name)) hidden(a.value,squeeze(e.innerText||'')||a.name)
+    for (const e of document.scripts) if (!e.src && e.text.length<200000) hidden(e.text,'в коде страницы')
     // A whole set or its download comes before pictures that only show it.
     for (const a of document.querySelectorAll('a[href]')) {
       const title=(a.innerText||a.title||a.getAttribute('aria-label')||'').replace(/\s+/g,' ')
@@ -151,8 +165,17 @@ async function interact({action,id,text,stamp}) {
   if (!Number.isInteger(id) || !e?.isConnected || !visible(e) || lasting(e)!==cache.keys[id]) return {stale:true}
   if (action==='click') {
     const a=e.closest('a[href]')
-    if (a && a.target && a.target!=='_self') return {link:a.href}
-    if (a && (!/^https?:/.test(a.protocol) || a.hasAttribute('download'))) return {error:'Ссылка недоступна.'}
+    if (a && !a.hasAttribute('download') && a.target && a.target!=='_self') return {link:a.href}
+    if (a && !/^https?:/.test(a.protocol)) return {error:'Ссылка недоступна.'}
+    // Where the page wants to go. If it stays, that address was a file.
+    if (!globalThis.__talkingWent) {
+      const went=globalThis.__talkingWent=[]
+      const note=url=>{if (/^https?:/.test(url)) went.push([Date.now(),url])}
+      globalThis.navigation?.addEventListener('navigate',n=>{if (!n.hashChange) note(n.destination.url)})
+      new MutationObserver(list=>{
+        for (const m of list) for (const n of m.type==='attributes'?[m.target]:m.addedNodes) if (n.tagName==='IFRAME') note(n.src)
+      }).observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['src']})
+    }
     if (!reached(e)) e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
     // Menus and lists often react to the press itself, not to the click.
     const [x,y]=middle(e), inner=reached(e), spot=inner && e.contains(inner) ? inner : e
@@ -410,6 +433,26 @@ async function file(q) {
   if (start+data.length>=all.length) parcel={}
   return {size,data}
 }
+// The file that the last click on a page has brought. Chrome knows where it is,
+// whatever folder the user keeps downloads in.
+async function brought() {
+  const fits=d=>/\.(zip|rar|7z|ani|cur)$/i.test(d.filename||'') || /zip|rar|7z/i.test(d.mime||'')
+  let last
+  for (let i=0;i<36;i++) {
+    const list=(await chrome.downloads.search({orderBy:['-startTime'],limit:8})).filter(d=>Date.now()-Date.parse(d.startTime)<300000 && fits(d))
+    const ready=list.find(d=>d.state==='complete' && d.exists!==false)
+    if (ready) return {path:ready.filename}
+    last=list[0]
+    // A download that stands still waits for the user: where to save, or whether to keep.
+    if (last && last.state==='interrupted' || last?.danger && !['safe','accepted'].includes(last.danger) && i>3) break
+    if (!last && i>11) break
+    await sleep(500)
+  }
+  if (last) return {link:last.finalUrl||last.url}
+  const went=current===undefined ? [] : (await inject(current,{action:'went'}).catch(()=>({}))).went||[]
+  if (went.length) return {link:went[0]}
+  throw Error('Сайт не начал скачивание. Если на странице идёт отсчёт, дождись его и нажми кнопку снова, или возьми адрес файла через images.')
+}
 async function run(q) {
   if (q.action==='ping') return {connected:true,groups:!!chrome.tabGroups,version:chrome.runtime.getManifest().version}
   // Chrome reads the files of an unpacked extension again.
@@ -420,6 +463,7 @@ async function run(q) {
     reset();session=q.session
   }
   if (q.action==='file') return await file(q)
+  if (q.action==='download') return await brought()
   let status='', note='', images, others, found, play=false
   if (q.action==='open') {
     const url=web(q.text)

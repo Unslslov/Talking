@@ -206,15 +206,46 @@ fn stem(path: &str) -> String {
     let file = file.rsplit_once('.').map_or(file, |v| v.0).to_lowercase();
     file.replace(|c: char| !c.is_alphanumeric(), " ")
 }
-/// Without Install.inf only the names of files tell what they are for.
-fn guess(paths: &[&str]) -> BTreeMap<&'static str, String> {
+fn rules() -> &'static [(&'static str, Regex)] {
     static RE: std::sync::OnceLock<Vec<(&str, Regex)>> = std::sync::OnceLock::new();
-    let rules = RE.get_or_init(|| {
+    RE.get_or_init(|| {
         NAMES
             .iter()
-            .map(|(role, words)| (*role, Regex::new(words).unwrap()))
+            .map(|(role, words)| (*role, Regex::new(&format!("(?i){words}")).unwrap()))
             .collect()
-    });
+    })
+}
+/// Two variants may lie in one folder: "Frieren link.ani" and "FrierenW link.ani".
+/// What is left of a name without the word for its state tells them apart.
+fn variants<'a>(paths: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
+    let mut groups: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut arrows = BTreeMap::new();
+    for path in paths {
+        let file = path.rsplit('/').next().unwrap_or_default();
+        let file = file.rsplit_once('.').map_or(file, |v| v.0);
+        let file = file.replace(|c: char| !c.is_alphanumeric(), " ");
+        let Some((role, re)) = rules().iter().find(|(_, re)| re.is_match(&file)) else {
+            continue;
+        };
+        let rest = re.replace_all(&file, " ");
+        let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+        let rest = rest.trim_end_matches(|c: char| c.is_ascii_digit() || c == ' ');
+        if *role == "arrow" {
+            arrows.insert(rest.to_lowercase(), rest.to_owned());
+        }
+        groups.entry(rest.to_lowercase()).or_default().push(path)
+    }
+    groups.retain(|k, list| arrows.contains_key(k) && list.len() > 2);
+    if groups.len() < 2 {
+        return vec![(String::new(), paths.to_vec())];
+    }
+    groups
+        .into_iter()
+        .map(|(k, list)| (arrows[&k].clone(), list))
+        .collect()
+}
+/// Without Install.inf only the names of files tell what they are for.
+fn guess(paths: &[&str]) -> BTreeMap<&'static str, String> {
     let stems: Vec<_> = paths.iter().map(|p| stem(p)).collect();
     // The name of the set itself is not a hint: "Cross hearts normal.ani".
     let shared = |n: usize| {
@@ -230,7 +261,7 @@ fn guess(paths: &[&str]) -> BTreeMap<&'static str, String> {
     let mut spare = None;
     for (path, stem) in paths.iter().zip(&stems) {
         let stem = stem.split(' ').skip(skip).collect::<Vec<_>>().join(" ");
-        match rules.iter().find(|(_, re)| re.is_match(&stem)) {
+        match rules().iter().find(|(_, re)| re.is_match(&stem)) {
             Some((role, _)) if !role.is_empty() => {
                 // "hand" is a link in one set and handwriting in another, where
                 // the link has a file of its own.
@@ -298,9 +329,12 @@ fn sets(files: &Files) -> Vec<Set> {
         }
     }
     for (name, list) in rest {
-        let files = guess(&list);
-        if files.contains_key("arrow") {
-            found.push(Set { name, files })
+        for (own, list) in variants(&list) {
+            let files = guess(&list);
+            if files.contains_key("arrow") {
+                let name = if own.is_empty() { name.clone() } else { own };
+                found.push(Set { name, files })
+            }
         }
     }
     found.truncate(12);
@@ -488,6 +522,18 @@ mod tests {
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].files["hand"], "Frieren/Frieren link.ani");
         assert_eq!(found[0].files.len(), 6, "{:?}", found[0].files);
+        // Both variants in one folder, one after another.
+        let mut flat: Files = bare
+            .iter()
+            .map(|f| (f.0.rsplit('/').next().unwrap().to_owned(), f.1.clone()))
+            .collect();
+        flat.sort_by_key(|f| f.0.replace("W ", " "));
+        let found = sets(&flat);
+        assert_eq!(found.len(), 2);
+        for (set, x) in found.iter().zip(["Frieren", "FrierenW"]) {
+            assert_eq!((set.name.as_str(), set.files.len()), (x, 6));
+            assert!(set.files.values().all(|f| f.starts_with(&format!("{x} "))))
+        }
     }
     #[test]
     fn names_of_files() {
@@ -509,6 +555,23 @@ mod tests {
         assert_eq!(
             g(&["up_arrow.cur", "arrow.cur", "app-starting.cur"])["arrow"],
             "arrow.cur"
+        );
+        // Names from a real set, where the second variant is not complete.
+        let mut real = vec![];
+        for part in ["normal", "busy", "text", "hand", "link", "move", "dgn1"] {
+            real.push(format!("Frieren Cursor-Frieren {part}.ani"));
+            if part != "move" && part != "dgn1" {
+                real.push(format!("Frieren Winter Cursor-FrierenW {part}.ani"))
+            }
+        }
+        let real: Vec<&str> = real.iter().map(|v| v.as_str()).collect();
+        let both = variants(&real);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[1].0, "Frieren Winter Cursor FrierenW");
+        assert_eq!(guess(&both[0].1).len(), 5);
+        assert_eq!(
+            guess(&both[1].1)["hand"],
+            "Frieren Winter Cursor-FrierenW link.ani"
         );
         // Old encodings of Install.inf.
         assert_eq!(words(b"\xcc\xe8\xf2\xe0"), "Мита");
