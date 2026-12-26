@@ -100,7 +100,7 @@ test("every window opens", async () => {
   const windows = {
     settings: "#panel",
     integrations: "#panel",
-    editWake: "#panel",
+
     micSetup: "#panel",
     model: "#models",
   };
@@ -135,6 +135,7 @@ test("Settings show and save every value", async () => {
   assert.equal(await box("no_delete").isChecked(), true);
   assert.equal(await box("volume").inputValue(), "35");
   assert.equal(await box("talk").count(), 0, "it has a switch of its own");
+  await page.click("[data-section=permissions]");
   await page.locator("#panel label:has([name=no_send])").click();
   await page.locator("#options button.primary").click();
   await page.waitForFunction(() => calls.some((c) => c[0] === "save"));
@@ -203,8 +204,49 @@ test("Russian has no English left in Settings", async () => {
   await push({ settings: { ...defaults(), language: "ru", wake: "Дипсик" } });
   await page.locator("#settings").click();
   await page.locator("#panel[open]").waitFor();
-  const labels = await page.locator("#limits label").allTextContents();
+  const labels = await page
+    .locator("#limits label, #controls label")
+    .allTextContents();
   assert.ok(labels.length > 7);
   for (const text of labels) assert.match(text, /[а-я]/i);
+  await healthy();
+});
+
+test("compact toolbar and settings categories at minimum window size", async () => {
+  await page.setViewportSize({ width: 810, height: 600 });
+  await push({ auto: true, settings: { ...defaults(), language: "ru" } });
+  await page.evaluate(() => push("say", "Длинный ответ ".repeat(80)));
+  assert.equal(await page.textContent("#autoLabel"), "Сам");
+  assert.match(await page.textContent("#latest time"), /^\d\d:\d\d$/);
+  assert.ok(
+    await page
+      .locator("#latest span")
+      .evaluate((e) => e.scrollWidth > e.clientWidth),
+  );
+  await page.click("#micSetup");
+  await page.click("#editWake");
+  await page.locator("#wakeInput").waitFor();
+  await page.keyboard.press("Escape");
+  await page.click("#settings");
+  for (const [section, field] of Object.entries({
+    general: "#look",
+    voice: "#engine",
+    models: "#service",
+    control: "#cursorKind",
+    permissions: "#trust",
+    connections: "#check",
+    memory: "#emptyMemory",
+  })) {
+    const tab = page.locator('[data-section="' + section + '"]');
+    await tab.click();
+    assert.equal(await tab.getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator(field).isVisible(), true, section);
+    assert.ok(
+      await page
+        .locator(".settingsBody")
+        .evaluate((e) => e.scrollWidth <= e.clientWidth),
+      section,
+    );
+  }
   await healthy();
 });

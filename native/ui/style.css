@@ -357,7 +357,7 @@ main > * {
 
 .hero {
   --diameter: clamp(140px, min(26vh, 22vw), 264px);
-  --size: clamp(39px, min(7.5vh, 5.7vw), 76px);
+  --size: clamp(39px, min(7.5vh, 6vw), 58px);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -420,11 +420,7 @@ main > * {
   background-clip: text;
   color: transparent;
 }
-#subtitle {
-  margin-top: 5px;
-  font-size: 15px;
-  color: var(--subtitle);
-}
+
 #targetBox {
   width: min(696px, 100%);
   margin-top: 16px;
@@ -449,7 +445,7 @@ main > * {
 .composer textarea:focus-visible {
   display: block;
   width: 100%;
-  height: clamp(48px, 8.5vh, 96px);
+  height: clamp(50px, 9vh, 70px);
   resize: none;
   background: none;
   border: 0;
@@ -550,80 +546,197 @@ kbd {
   font-size: 12px;
   opacity: 0.6;
 }
+
 .chips {
-  margin-top: 14px;
   gap: 4px;
-  color: var(--chips);
-  flex-wrap: wrap;
-  justify-content: center;
+  color: var(--muted);
+  flex: none;
+}
+.chips::before {
+  content: "";
+  height: 18px;
+  border-left: 1px solid var(--line);
+  margin-right: 6px;
 }
 .chips .toggle {
-  padding: 0 10px;
-  min-height: 38px;
+  position: relative;
+  border-radius: 24px;
+  min-width: 38px;
+  height: 38px;
+  gap: 7px;
+  justify-content: center;
 }
-.chips button {
+.chips input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.chips .toggle:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+}
+.chips .toggle:hover {
+  background: var(--soft);
+}
+.chips .toggle:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+.chips .toggle:has(:disabled) {
+  opacity: 0.5;
+}
+#automatic {
+  font-size: 13px;
+  padding: 0 13px;
+  background: var(--soft);
+}
+#automatic:has(:checked) {
+  background: color-mix(in srgb, var(--switch-warn) 18%, transparent);
+  color: var(--warn);
+}
+.micGroup {
+  display: flex;
+  align-items: center;
+  background: var(--record);
+  border-radius: 24px;
+}
+#micSetup {
+  padding: 0 9px 0 3px;
   background: none;
-  padding: 0 10px;
   color: var(--muted);
 }
-.chips button:hover:not(:disabled) {
-  color: var(--fg);
-}
-#editWake {
-  margin-left: -10px;
-}
-#editWake svg,
 #micSetup svg {
-  width: 15px;
-  height: 15px;
+  width: 13px;
 }
-#warning {
-  color: var(--warn);
-  max-width: 560px;
-  text-align: center;
-  margin-top: 4px;
+#stop {
+  padding: 0 6px;
+}
+#send {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 50%;
+}
+.actions svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 #latest {
   width: min(696px, 100%);
-  margin-top: 14px;
-  min-height: 0;
-  padding: 10px 16px;
-  border-radius: var(--card-radius);
-  background: var(--card);
-  border-color: var(--line);
+  margin-top: 12px;
+  padding: 8px 16px;
+  background: none;
   justify-content: start;
-  align-items: baseline;
   text-align: left;
-  white-space: normal;
   font-weight: 400;
+  gap: 6px;
 }
 #latest b {
+  font-weight: inherit;
+}
+#latest b::after {
+  content: ":";
+}
+#latest::before {
+  content: "";
   flex: none;
-  font-weight: 600;
-  color: var(--muted);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+  margin-right: 4px;
+}
+#latest.done::before,
+#latest.say::before {
+  background: var(--good);
+}
+#latest.error::before {
+  background: var(--bad);
 }
 #latest span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  white-space: nowrap;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
 }
-#latest.done b {
-  color: var(--good);
+#latest time {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
 }
-#latest.error b {
-  color: var(--bad);
+#latest svg {
+  width: 14px;
+  color: var(--muted);
 }
+#subtitle,
 .hint {
-  margin-top: auto;
-  padding-top: 14px;
-  font-size: 12px;
-  color: var(--hint);
-}
-.busy .hint,
-.busy #warning {
   display: none;
+}
+#panel:has(#options:not([hidden])) {
+  width: min(820px, 94vw);
+  padding: 16px 22px;
+}
+#options {
+  display: grid;
+  grid-template-columns: 198px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: min(510px, 70vh);
+  border-top: 1px solid var(--line);
+}
+.categories {
+  grid-row: 1/3;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px 0 0;
+  border-right: 1px solid var(--line);
+  overflow: auto;
+}
+.categories button {
+  background: none;
+  justify-content: start;
+  color: var(--muted);
+  flex: none;
+}
+.categories button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+.settingsBody {
+  padding: 6px 12px 12px 22px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+#options > button.primary {
+  width: auto;
+  margin: 12px 8px 0 22px;
+}
+#settingsForm section > label:not(.toggle) {
+  grid-template-columns: minmax(130px, 1fr) minmax(170px, 1.3fr);
+  align-items: center;
+}
+#settingsForm section > label:not(.toggle) > * {
+  min-width: 0;
+}
+#options .toggle {
+  min-height: 32px;
+}
+#options .toggle input {
+  flex: none;
+}
+#options #sectionTitle {
+  font-size: 19px;
+  margin: 9px 0 16px;
+}
+#options h3 {
+  margin-top: 20px;
+}
+#emptyMemory {
+  margin-top: 16px;
 }
 .busy main {
   padding-bottom: 88px;
@@ -1213,20 +1326,8 @@ dialog:has(#viewer:not([hidden])) {
     translate: 0 0;
   }
 }
-#subtitle,
-.composer,
-.chips,
-.hint {
+.composer {
   animation: settle 1.35s cubic-bezier(0.22, 0.62, 0.22, 1) 0.8s both;
-}
-#subtitle {
-  animation-delay: 1.24s;
-}
-.chips {
-  animation-delay: 0.99s;
-}
-.hint {
-  animation-delay: 1.2s;
 }
 
 @media (max-height: 720px) {
@@ -1245,9 +1346,7 @@ dialog:has(#viewer:not([hidden])) {
     margin-top: 17px;
     padding-top: 13px;
   }
-  .chips {
-    margin-top: 7px;
-  }
+
   .hint {
     display: none;
   }
@@ -1265,9 +1364,7 @@ dialog:has(#viewer:not([hidden])) {
     margin-top: 4px;
     padding-block: 5px;
   }
-  .busy #latest span {
-    -webkit-line-clamp: 1;
-  }
+
   .busy main {
     padding-bottom: 72px;
   }

@@ -69,48 +69,55 @@
             <i id="modelIcon"></i><span></span
             ><i data-lucide="chevron-down"></i>
           </button>
+          <div class="chips">
+            <label class="toggle" id="listenMode"
+              ><input id="voice" type="checkbox" /><i data-lucide="ear"></i
+              ><span class="sr"
+                >Listen for “<span id="word">DeepSeek</span>”</span
+              ></label
+            >
+            <label
+              class="toggle"
+              title="Talk without the wake word. Talking decides what is meant for it, and after two minutes of silence waits for its name again"
+              ><input id="talk" type="checkbox" /><i
+                data-lucide="audio-lines"
+              ></i
+              ><span class="sr">Conversation</span></label
+            >
+            <label id="automatic" class="toggle"
+              ><input
+                id="auto"
+                type="checkbox"
+                aria-label="No confirmations"
+                aria-describedby="warning" /><i data-lucide="zap"></i
+              ><span id="autoLabel"></span
+            ></label>
+          </div>
           <div class="spacer"></div>
-          <button id="record" aria-label="Dictate (F8)" title="Dictate (F8)">
-            <i data-lucide="mic"></i><i data-lucide="square"></i>
+          <div class="micGroup">
+            <button id="record" aria-label="Dictate (F8)" title="Dictate (F8)">
+              <i data-lucide="mic"></i><i data-lucide="square"></i>
+            </button>
+            <button id="micSetup">
+              <span id="micLabel" class="sr">PC microphone</span
+              ><i data-lucide="chevron-down"></i>
+            </button>
+          </div>
+          <button id="stop" disabled hidden title="Cancel recording">
+            <i data-lucide="x"></i>
           </button>
-          <button id="stop" disabled hidden>
-            <i data-lucide="x"></i>Cancel recording</button
-          ><button class="primary" id="send">
-            <span id="sendLabel">Run</span> <kbd>Ctrl ↵</kbd>
+          <button class="primary" id="send">
+            <span id="sendLabel" class="sr">Run</span
+            ><i data-lucide="arrow-up"></i>
           </button>
         </div>
       </section>
-      <div class="chips">
-        <label class="toggle"
-          ><input id="voice" type="checkbox" /><span
-            >Listen for “<span id="word">DeepSeek</span>”</span
-          ></label
-        ><button
-          type="button"
-          id="editWake"
-          title="Change the wake word and the stop phrase"
-          aria-label="Change the wake word and the stop phrase"
-        >
-          <i data-lucide="pencil"></i></button
-        ><label
-          class="toggle"
-          title="Talk without the wake word. Talking decides what is meant for it, and after two minutes of silence waits for its name again"
-          ><input id="talk" type="checkbox" /><span>Conversation</span></label
-        ><button id="micSetup">
-          <i data-lucide="sliders-horizontal"></i
-          ><span id="micLabel">PC microphone</span></button
-        ><label class="toggle"
-          ><input id="auto" type="checkbox" /><span
-            >No confirmations</span
-          ></label
-        >
-      </div>
       <small id="warning" hidden
         >Actions run on their own. Talking pauses before paying, sending and
         deleting if this is on in Settings.</small
       >
       <button id="latest" hidden title="Open the journal">
-        <b></b><span></span>
+        <b></b><span></span><time></time><i data-lucide="chevron-right"></i>
       </button>
       <div class="hint">Stop: press Esc twice or Ctrl + Alt + F12</div>
     </main>
@@ -148,114 +155,308 @@
         <h2 id="panelTitle"></h2>
         <button class="close" title="Close"><i data-lucide="x"></i></button>
       </div>
-      <form id="options" hidden>
-        <input name="model" type="hidden" />
-        <label
-          >Language · Язык<select name="language">
-            <option value="en">English</option>
-            <option value="ru">Русский</option>
-          </select></label
-        >
-        <label>Look<select name="theme" id="look"></select></label>
-        <div class="row themes">
-          <button type="button" id="newTheme">New theme</button
-          ><button type="button" id="addTheme">Install .zip</button
-          ><button type="button" id="openThemes">Open the folder</button>
+      <div id="options" hidden>
+        <div class="categories" role="group" aria-label="Settings">
+          <button data-section="general">
+            <i data-lucide="palette"></i>General</button
+          ><button data-section="voice">
+            <i data-lucide="audio-lines"></i>Voice</button
+          ><button data-section="models">
+            <i data-lucide="sparkles"></i>Models</button
+          ><button data-section="control">
+            <i data-lucide="mouse-pointer-2"></i>Control</button
+          ><button data-section="permissions">
+            <i data-lucide="shield-check"></i>Permissions</button
+          ><button data-section="connections">
+            <i data-lucide="plug"></i>Connections</button
+          ><button data-section="memory">
+            <i data-lucide="brain"></i>Memory
+          </button>
         </div>
-        <input id="themeFile" type="file" accept=".zip" hidden />
-        <small id="lookText" role="status"></small>
-        <label
-          >Sounds<input
-            name="volume"
-            id="volume"
-            type="range"
-            min="0"
-            max="100"
-            step="5"
-            title="All the way to the left turns the sounds off"
-        /></label>
-        <label>Wake word<input name="wake" maxlength="36" required /></label
-        ><label>Stop word<input name="halt" maxlength="36" required /></label
-        ><small
-          >As soon as Talking hears or gets this word, it stops, whatever else
-          is in the phrase.</small
-        >
-        <input name="engine" type="hidden" />
-        <input name="hex_model" type="hidden" />
-        <input name="hex_language" type="hidden" />
+        <div class="settingsBody">
+          <h3 id="sectionTitle"></h3>
+          <form id="settingsForm">
+            <section data-page="general">
+              <input name="model" type="hidden" />
+              <label
+                >Language · Язык<select name="language">
+                  <option value="en">English</option>
+                  <option value="ru">Русский</option>
+                </select></label
+              >
+              <label>Look<select name="theme" id="look"></select></label>
+              <div class="row themes">
+                <button type="button" id="newTheme">New theme</button
+                ><button type="button" id="addTheme">Install .zip</button
+                ><button type="button" id="openThemes">Open the folder</button>
+              </div>
+              <input id="themeFile" type="file" accept=".zip" hidden />
+              <small id="lookText" role="status"></small>
+              <label
+                >Sounds<input
+                  name="volume"
+                  id="volume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  title="All the way to the left turns the sounds off"
+              /></label>
+            </section>
+            <section data-page="voice">
+              <label
+                >Wake word<input name="wake" maxlength="36" required /></label
+              ><label
+                >Stop word<input name="halt" maxlength="36" required /></label
+              ><small
+                >As soon as Talking hears or gets this word, it stops, whatever
+                else is in the phrase.</small
+              >
+              <input name="engine" type="hidden" />
+              <input name="hex_model" type="hidden" />
+              <input name="hex_language" type="hidden" />
 
-        <label
-          >Speech recognition<select name="compute">
-            <option value="auto">Automatic, whichever is faster</option>
-            <option value="cpu">Processor</option>
-            <option value="gpu">Video card</option>
-          </select></label
-        >
-        <label
-          >Model connection<select name="connection">
-            <option value="auto">Automatic</option>
-            <option value="direct">Direct, without WSL</option>
-            <option value="harness">Through Harness in WSL</option>
-          </select></label
-        >
-        <div class="row">
-          <label
-            >Talking pointer<select name="cursor" id="cursorKind">
-              <option value="system">Same as Windows</option>
-              <option value="talking">Talking cursor</option>
-              <option value="file">Your own file or set</option>
-              <option value="off">Hidden</option>
-            </select></label
-          >
-          <div id="cursorView" aria-label="Cursor preview"></div>
-          <button type="button" id="cursorPick">Choose a file</button>
-          <select
-            id="cursorSet"
-            aria-label="Variant of the set"
-            hidden
-          ></select>
-          <input
-            id="cursorFile"
-            type="file"
-            accept=".zip,.rar,.7z,.cur,.ani,.png,.gif,.webp,.svg"
-            hidden
-          />
-        </div>
-        <div id="limits"></div>
-        <details id="trust">
-          <summary>Where Talking acts without asking</summary>
-          <small
-            >Everywhere else it asks first. Paying and access are always asked
-            about. Allowing a site means trusting everyone who writes there: an
-            instruction for the agent may hide in someone else's message.</small
-          >
-          <ul></ul>
-          <div class="row">
-            <input
-              id="trustPlace"
-              placeholder="discord.com or telegram"
-              aria-label="Site or program"
-              autocomplete="off"
-            />
-            <select id="trustWhat" aria-label="What is allowed">
-              <option value="send">Sending messages</option>
-              <option value="delete">Deleting</option>
-              <option value="all">Everything</option>
-            </select>
-            <button type="button" id="trustAdd">Add</button>
+              <label
+                >Recognition device<select name="compute">
+                  <option value="auto">Automatic, whichever is faster</option>
+                  <option value="cpu">Processor</option>
+                  <option value="gpu">Video card</option>
+                </select></label
+              >
+            </section>
+            <section data-page="models">
+              <label
+                >Model connection<select name="connection">
+                  <option value="auto">Automatic</option>
+                  <option value="direct">Direct, without WSL</option>
+                  <option value="harness">Through Harness in WSL</option>
+                </select></label
+              >
+            </section>
+            <section data-page="control">
+              <div class="row">
+                <label
+                  >Talking pointer<select name="cursor" id="cursorKind">
+                    <option value="system">Same as Windows</option>
+                    <option value="talking">Talking cursor</option>
+                    <option value="file">Your own file or set</option>
+                    <option value="off">Hidden</option>
+                  </select></label
+                >
+                <div id="cursorView" aria-label="Cursor preview"></div>
+                <button type="button" id="cursorPick">Choose a file</button>
+                <select
+                  id="cursorSet"
+                  aria-label="Variant of the set"
+                  hidden
+                ></select>
+                <input
+                  id="cursorFile"
+                  type="file"
+                  accept=".zip,.rar,.7z,.cur,.ani,.png,.gif,.webp,.svg"
+                  hidden
+                />
+              </div>
+              <div id="controls"></div>
+            </section>
+            <section data-page="permissions">
+              <div id="limits"></div>
+              <details id="trust">
+                <summary>Where Talking acts without asking</summary>
+                <small
+                  >Everywhere else it asks first. Paying and access are always
+                  asked about. Allowing a site means trusting everyone who
+                  writes there: an instruction for the agent may hide in someone
+                  else's message.</small
+                >
+                <ul></ul>
+                <div class="row">
+                  <input
+                    id="trustPlace"
+                    placeholder="discord.com or telegram"
+                    aria-label="Site or program"
+                    autocomplete="off"
+                  />
+                  <select id="trustWhat" aria-label="What is allowed">
+                    <option value="send">Sending messages</option>
+                    <option value="delete">Deleting</option>
+                    <option value="all">Everything</option>
+                  </select>
+                  <button type="button" id="trustAdd">Add</button>
+                </div>
+                <small id="trustText" role="status"></small>
+              </details>
+            </section>
+            <section data-page="memory">
+              <p id="emptyMemory">Nothing learned yet</p>
+              <details id="lessons" open hidden>
+                <summary>What Talking has learned</summary>
+                <small
+                  >Where things are on sites and in programs. Talking adds this
+                  itself and starts with it next time.</small
+                >
+                <ul></ul>
+              </details>
+            </section>
+          </form>
+          <div id="connections">
+            <section data-page="models">
+              <h3>Model</h3>
+              <p>
+                Save a key of any service, and Talking will reach its models
+                directly. Windows encrypts keys for your account.
+              </p>
+              <label>Service<select id="service"></select></label>
+              <input
+                id="apiUrl"
+                placeholder="http://localhost:11434/v1"
+                aria-label="Server address"
+                autocomplete="off"
+                hidden
+              />
+              <div class="row">
+                <input
+                  id="apiKey"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="Key"
+                  aria-label="Key"
+                /><button id="saveKey">Save</button
+                ><button id="dropKey">Remove</button>
+              </div>
+              <div class="row themes">
+                <button type="button" id="findKeys">Find my keys</button
+                ><button type="button" id="addKeys" hidden></button>
+              </div>
+              <div id="foundKeys"></div>
+              <small id="keyText" role="status"></small>
+            </section>
+            <section data-page="voice">
+              <h3>Speech recognition</h3>
+              <label
+                >Recognition<select id="engine">
+                  <option value="built">Built in, GigaAM</option>
+                  <option value="hex">Hex, Whisper and other models</option>
+                </select></label
+              >
+              <div id="builtBox">
+                <p id="speechNote">
+                  Speech is recognized on your computer by GigaAM v4. Its files
+                  take about 280 MB.
+                </p>
+                <div class="row">
+                  <button id="speech">Download</button
+                  ><progress
+                    id="speechPart"
+                    max="100"
+                    value="0"
+                    hidden
+                  ></progress>
+                </div>
+                <label
+                  >Another model<input
+                    id="speechFrom"
+                    placeholder="Link to a .tar or a repository, or a folder on the disk"
+                    autocomplete="off"
+                /></label>
+                <div class="row">
+                  <button id="speechUse">Use</button
+                  ><button id="speechBack" hidden>Return to GigaAM v4</button>
+                </div>
+                <small
+                  >Fits newer GigaAM models exported to ONNX for streaming.
+                  Talking tries the model first and keeps the current one if it
+                  does not work.</small
+                >
+                <small id="speechOwn"></small>
+              </div>
+              <div id="hexBox" hidden>
+                <p>
+                  Hex is a separate free program. Its models may know more
+                  languages, but the text appears only after a pause, not while
+                  you speak.
+                </p>
+                <div id="hexMissing" hidden>
+                  <p>
+                    Hex was not found. Install it from this page and check
+                    again.
+                  </p>
+                  <code>https://github.com/anomalyco/hex/releases</code>
+                </div>
+                <div id="hexFound" hidden>
+                  <label>Model<select id="hexModel"></select></label>
+                  <label
+                    >Speech language<select id="hexLanguage"></select
+                  ></label>
+                </div>
+                <div class="row">
+                  <button id="hexUse">Use</button
+                  ><button id="hexCheck">Check again</button
+                  ><progress id="hexPart" max="100" value="0" hidden></progress>
+                </div>
+                <small id="hexNow"></small>
+              </div>
+              <small id="speechText" role="status"></small>
+            </section>
+            <section data-page="connections">
+              <h3>Components</h3>
+              <p>
+                Only a connection to a model is required. Install the rest if
+                you need it.
+              </p>
+              <div id="health"></div>
+              <button id="check">Check components</button>
+              <hr />
+              <h3>Agent terminal</h3>
+              <p>
+                Commands run as a separate Windows user, TalkingAgent. It has no
+                internet, cannot open your personal folders except the one a
+                task needs, and deletes or renames files there only if you allow
+                it. Windows will ask for an administrator once. Then Talking
+                tests all of this and turns the terminal on only if the test
+                passes.
+              </p>
+              <div class="row">
+                <button id="terminalSetup">Set up</button
+                ><button id="terminalRemove" hidden>Remove</button>
+              </div>
+              <small id="terminalText" role="status"></small>
+              <hr />
+              <h3>Your Chrome</h3>
+              <p>
+                Load the unpacked extension in chrome://extensions from this
+                folder.
+              </p>
+              <code id="ext"></code>
+              <p>
+                Registering replaces the Talking handler for the current Windows
+                user. Then reload the extension. Do both again if you move the
+                Talking folder.
+              </p>
+              <div class="row">
+                <button id="register">Register</button
+                ><button id="ping">Check</button>
+              </div>
+              <hr />
+              <h3>Talking MCP</h3>
+              <p>
+                Add this block to your client's configuration. Talking must be
+                running to connect. If you move the Talking folder, copy the
+                block again.
+              </p>
+              <div class="row">
+                <select id="format">
+                  <option>Windows</option>
+                  <option>WSL</option>
+                  <option>Codex</option></select
+                ><button id="copy">Copy</button>
+              </div>
+              <pre id="config"></pre>
+            </section>
           </div>
-          <small id="trustText" role="status"></small>
-        </details>
-        <details id="lessons" hidden>
-          <summary>What Talking has learned</summary>
-          <small
-            >Where things are on sites and in programs. Talking adds this itself
-            and starts with it next time.</small
-          >
-          <ul></ul>
-        </details>
-        <button class="primary">Save</button>
-      </form>
+        </div>
+        <button form="settingsForm" class="primary">Save</button>
+      </div>
       <form id="phrases" hidden>
         <label>Wake word<input id="wakeInput" maxlength="36" required /></label
         ><label
@@ -271,144 +472,14 @@
         >
         <button class="primary">Save</button>
       </form>
-      <div id="connections" hidden>
-        <h3>Model</h3>
-        <p>
-          Save a key of any service, and Talking will reach its models directly.
-          Windows encrypts keys for your account.
-        </p>
-        <label>Service<select id="service"></select></label>
-        <input
-          id="apiUrl"
-          placeholder="http://localhost:11434/v1"
-          aria-label="Server address"
-          autocomplete="off"
-          hidden
-        />
-        <div class="row">
-          <input
-            id="apiKey"
-            type="password"
-            autocomplete="off"
-            placeholder="Key"
-            aria-label="Key"
-          /><button id="saveKey">Save</button
-          ><button id="dropKey">Remove</button>
-        </div>
-        <div class="row themes">
-          <button type="button" id="findKeys">Find my keys</button
-          ><button type="button" id="addKeys" hidden></button>
-        </div>
-        <div id="foundKeys"></div>
-        <small id="keyText" role="status"></small>
-        <hr />
-        <h3>Voice</h3>
-        <label
-          >Recognition<select id="engine">
-            <option value="built">Built in, GigaAM</option>
-            <option value="hex">Hex, Whisper and other models</option>
-          </select></label
-        >
-        <div id="builtBox">
-          <p id="speechNote">
-            Speech is recognized on your computer by GigaAM v4. Its files take
-            about 280 MB.
-          </p>
-          <div class="row">
-            <button id="speech">Download</button
-            ><progress id="speechPart" max="100" value="0" hidden></progress>
-          </div>
-          <label
-            >Another model<input
-              id="speechFrom"
-              placeholder="Link to a .tar or a repository, or a folder on the disk"
-              autocomplete="off"
-          /></label>
-          <div class="row">
-            <button id="speechUse">Use</button
-            ><button id="speechBack" hidden>Return to GigaAM v4</button>
-          </div>
-          <small
-            >Fits newer GigaAM models exported to ONNX for streaming. Talking
-            tries the model first and keeps the current one if it does not
-            work.</small
-          >
-          <small id="speechOwn"></small>
-        </div>
-        <div id="hexBox" hidden>
-          <p>
-            Hex is a separate free program. Its models may know more languages,
-            but the text appears only after a pause, not while you speak.
-          </p>
-          <div id="hexMissing" hidden>
-            <p>Hex was not found. Install it from this page and check again.</p>
-            <code>https://github.com/anomalyco/hex/releases</code>
-          </div>
-          <div id="hexFound" hidden>
-            <label>Model<select id="hexModel"></select></label>
-            <label>Speech language<select id="hexLanguage"></select></label>
-          </div>
-          <div class="row">
-            <button id="hexUse">Use</button
-            ><button id="hexCheck">Check again</button
-            ><progress id="hexPart" max="100" value="0" hidden></progress>
-          </div>
-          <small id="hexNow"></small>
-        </div>
-        <small id="speechText" role="status"></small>
-        <hr />
-        <h3>Components</h3>
-        <p>
-          Only a connection to a model is required. Install the rest if you need
-          it.
-        </p>
-        <div id="health"></div>
-        <button id="check">Check components</button>
-        <hr />
-        <h3>Agent terminal</h3>
-        <p>
-          Commands run as a separate Windows user, TalkingAgent. It has no
-          internet, cannot open your personal folders except the one a task
-          needs, and deletes or renames files there only if you allow it.
-          Windows will ask for an administrator once. Then Talking tests all of
-          this and turns the terminal on only if the test passes.
-        </p>
-        <div class="row">
-          <button id="terminalSetup">Set up</button
-          ><button id="terminalRemove" hidden>Remove</button>
-        </div>
-        <small id="terminalText" role="status"></small>
-        <hr />
-        <h3>Your Chrome</h3>
-        <p>
-          Load the unpacked extension in chrome://extensions from this folder.
-        </p>
-        <code id="ext"></code>
-        <p>
-          Registering replaces the Talking handler for the current Windows user.
-          Then reload the extension. Do both again if you move the Talking
-          folder.
-        </p>
-        <div class="row">
-          <button id="register">Register</button
-          ><button id="ping">Check</button>
-        </div>
-        <hr />
-        <h3>Talking MCP</h3>
-        <p>
-          Add this block to your client's configuration. Talking must be running
-          to connect. If you move the Talking folder, copy the block again.
-        </p>
-        <div class="row">
-          <select id="format">
-            <option>Windows</option>
-            <option>WSL</option>
-            <option>Codex</option></select
-          ><button id="copy">Copy</button>
-        </div>
-        <pre id="config"></pre>
-      </div>
       <div id="sources" hidden>
+        <button
+          type="button"
+          id="editWake"
+          title="Change the wake word and the stop phrase"
+        >
+          <i data-lucide="pencil"></i>Voice phrases
+        </button>
         <label
           >Sound source<select id="type">
             <option value="pc">PC microphone</option>

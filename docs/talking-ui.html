@@ -1,0 +1,914 @@
+﻿<!doctype html>
+<html lang="ru">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Talking · Макет</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(ellipse at 50% 22%, #211c39, transparent 50%), #0e0e17;
+      color: #f4f3fc;
+      font:
+        15px "Segoe UI",
+        sans-serif;
+    }
+    header,
+    footer,
+    .row,
+    button,
+    label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    header {
+      padding: 18px 4%;
+      font-size: 18px;
+    }
+    b {
+      font-weight: 600;
+    }
+    small,
+    p,
+    footer {
+      color: #aaa8be;
+      font-size: 13px;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      border: 0;
+      border-radius: 11px;
+      background: #272735;
+      padding: 10px;
+    }
+    button {
+      cursor: pointer;
+      background: transparent;
+      font-size: 14px;
+      min-height: 38px;
+      justify-content: center;
+    }
+    button:hover,
+    button.on {
+      background: #302b48;
+      color: #d4c8ff;
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      flex: none;
+    }
+    button.primary,
+    header > i {
+      background: #d6caff;
+      color: #171428;
+      padding: 10px 18px;
+      font-weight: 600;
+    }
+    header > i {
+      display: flex;
+      padding: 7px;
+      border-radius: 11px;
+    }
+    .push {
+      margin-left: auto;
+    }
+    main {
+      max-width: 720px;
+      width: 94%;
+      margin: clamp(22px, 12vh, 160px) auto;
+    }
+    h1 {
+      text-align: center;
+      letter-spacing: -1.6px;
+      font-size: clamp(30px, 5vw, 46px);
+      margin: 0 0 24px;
+    }
+    .card {
+      background: #181824;
+      border: 1px solid #444156;
+      border-radius: 21px;
+      padding: 12px;
+      box-shadow: 0 16px 48px #05050c55;
+    }
+    .card:focus-within {
+      border-color: #a496e2;
+    }
+    textarea {
+      background: none;
+      width: 100%;
+      height: 90px;
+      resize: vertical;
+      outline: none;
+      font-size: 17px;
+    }
+    textarea::placeholder {
+      color: #aba9bd;
+    }
+    .row {
+      flex-wrap: wrap;
+    }
+    .bar {
+      margin: 10px 0;
+      color: #c9c7d9;
+      gap: 2px;
+    }
+    .bar button {
+      font-size: 13px;
+    }
+    button.warn {
+      color: #ffc991;
+      background: #382921;
+    }
+    #latest {
+      width: 100%;
+      padding: 16px 10px;
+      border-top: 1px solid #333142;
+      border-radius: 0;
+      color: #c9c8d7;
+      text-align: left;
+    }
+    #latest svg:first-child {
+      color: #78dcc5;
+    }
+    footer {
+      justify-content: center;
+      margin-top: 16px;
+    }
+    dialog {
+      border: 1px solid #383747;
+      border-radius: 22px;
+      background: #15151f;
+      color: inherit;
+      width: min(820px, 96%);
+      padding: 0;
+    }
+    dialog::backdrop {
+      background: #060611aa;
+      backdrop-filter: blur(7px);
+    }
+    dialog header {
+      padding: 15px 22px;
+      border-bottom: 1px solid #31313f;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 215px 1fr;
+      height: min(455px, 65vh);
+    }
+    nav {
+      background: #12121b;
+      padding: 12px;
+      overflow: auto;
+    }
+    nav button {
+      width: 100%;
+      justify-content: start;
+      padding: 12px;
+      gap: 12px;
+      margin: 2px 0;
+    }
+    article {
+      padding: 16px 26px;
+      overflow: auto;
+    }
+    h2 {
+      font-size: 21px;
+      margin: 4px 0 14px;
+    }
+    label {
+      justify-content: space-between;
+      border-top: 1px solid #2b2b39;
+      min-height: 58px;
+      padding: 8px 0;
+      flex-wrap: wrap;
+    }
+    input:not([type="checkbox"]),
+    select {
+      width: 180px;
+    }
+    input {
+      accent-color: #ad97ff;
+    }
+    input[type="checkbox"] {
+      width: 19px;
+      height: 19px;
+    }
+    p {
+      line-height: 1.55;
+    }
+    .sub {
+      color: #b6a4ff;
+      font-size: 12px;
+      font-weight: 600;
+      margin: 18px 0 7px;
+    }
+    dialog footer {
+      justify-content: space-between;
+      padding: 12px 24px;
+      border-top: 1px solid #31313f;
+    }
+    #env {
+      background: #191925;
+      font-size: 14px;
+      width: auto;
+    }
+    #history {
+      max-width: 510px;
+    }
+    pre {
+      white-space: pre-wrap;
+      font: inherit;
+    }
+    @media (max-width: 680px) {
+      .grid {
+        display: flex;
+        flex-direction: column;
+      }
+      nav {
+        display: flex;
+        flex: none;
+      }
+      nav button {
+        white-space: nowrap;
+      }
+      article {
+        padding: 12px 18px;
+      }
+      .bar .push {
+        margin-left: 0;
+      }
+      button {
+        padding: 8px;
+      }
+      header {
+        gap: 3px;
+      }
+      header small {
+        display: none;
+      }
+      .card .row {
+        gap: 1px;
+      }
+      .card button {
+        font-size: 13px;
+      }
+    }
+
+    @font-face {
+      font-family: Onest;
+      src: url("../native/node_modules/@fontsource-variable/onest/files/onest-cyrillic-wght-normal.woff2");
+      font-weight: 100 900;
+      unicode-range: U+0400-052F;
+    }
+    @font-face {
+      font-family: Onest;
+      src: url("../native/node_modules/@fontsource-variable/onest/files/onest-latin-wght-normal.woff2");
+      font-weight: 100 900;
+    }
+    body {
+      min-height: 100vh;
+      background:
+        radial-gradient(
+          ellipse 500px 320px at 50% -60px,
+          #302758 0%,
+          #111122 38%,
+          transparent 100%
+        ),
+        #0a0a13;
+    }
+    main {
+      width: min(696px, 94%);
+      margin: 0 auto;
+      padding: clamp(42px, calc(50vh - 156px), 240px) 0 32px;
+      font-family: Onest, "Segoe UI", sans-serif;
+    }
+    .tools {
+      position: absolute;
+      top: 0;
+      width: 100%;
+      z-index: 2;
+    }
+    summary {
+      list-style: none;
+      cursor: pointer;
+      height: 34px;
+      width: 110px;
+      margin: auto;
+      background: radial-gradient(
+        ellipse 56px 35px at 50% -30px,
+        #695f9b,
+        #504977 98%,
+        transparent
+      );
+    }
+    summary:hover,
+    summary:focus-visible {
+      background: #282638;
+      border-radius: 0 0 18px 18px;
+    }
+    summary:is(:hover, :focus-visible)::after {
+      content: "Меню";
+      display: block;
+      text-align: center;
+      padding: 6px;
+    }
+    .tools header {
+      margin: auto;
+      max-width: 696px;
+      background: #1a1928;
+      border-radius: 18px;
+      box-shadow: 0 12px 40px #0008;
+      padding: 12px;
+      flex-wrap: wrap;
+    }
+    h1 {
+      font-size: clamp(36px, 7.5vw, 58px);
+      font-weight: 650;
+      line-height: 1.2;
+      letter-spacing: -0.05em;
+      margin: 0 0 35px;
+      background: linear-gradient(110deg, #d9d4fa, #f3f4ff 56%, #b5d6ff);
+      color: transparent;
+      background-clip: text;
+    }
+    .card {
+      background: linear-gradient(110deg, #1b1b2b, #13131f 80%);
+      padding: 13px 14px 12px;
+      border-radius: 26px;
+      border-color: #39394f;
+    }
+    textarea {
+      display: block;
+      height: 76px;
+      resize: none;
+      padding: 6px 8px;
+      font-size: 16px;
+    }
+    textarea::placeholder {
+      color: #abaec9;
+    }
+    .row {
+      gap: 4px;
+      color: #b1b1cb;
+    }
+    .row button {
+      padding: 0 9px;
+      border-radius: 22px;
+      height: 38px;
+      min-width: 38px;
+    }
+    .row button[aria-pressed="true"] {
+      background: #373250;
+      color: #d9ceff;
+      box-shadow: inset 0 0 0 1px #8574d0;
+    }
+    .row .model {
+      color: white;
+      font-weight: 550;
+      padding-left: 5px;
+    }
+    .orb {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle at 30% 23%,
+        #ddd8ff,
+        #8171ee 43%,
+        #35258d
+      );
+    }
+    .divider {
+      height: 18px;
+      width: 1px;
+      background: #343449;
+      margin: 0 6px;
+    }
+    #policy {
+      padding: 0 13px;
+      font-size: 13px;
+    }
+    #policy.warn {
+      background: #39241f;
+      color: #ffc487;
+    }
+    .mic {
+      display: flex;
+      background: #202032;
+      border-radius: 22px;
+      gap: 0;
+    }
+    .mic #source {
+      padding: 0 10px 0 4px;
+      min-width: 28px;
+    }
+    .model svg,
+    .mic #source svg,
+    #latest svg {
+      width: 13px;
+    }
+    #send {
+      height: 40px;
+      width: 40px;
+      background: linear-gradient(145deg, #fff, #dcd9ff);
+      color: #171727;
+      margin-left: 5px;
+    }
+    #send:hover,
+    .mic:hover {
+      filter: brightness(1.15);
+    }
+    #latest {
+      margin-top: 13px;
+      border: 0;
+      padding: 9px 16px;
+      font-size: 14px;
+      color: #dbe5ff;
+      border-radius: 14px;
+    }
+    #latest::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #71dfb6;
+      flex: none;
+    }
+    #result {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    time {
+      color: #acaecb;
+      font-size: 13px;
+    }
+    @media (max-width: 565px) {
+      .row .model {
+        width: 100%;
+        justify-content: start;
+      }
+      .divider {
+        display: none;
+      }
+      .card .row {
+        gap: 1px;
+      }
+      .row button {
+        min-width: 33px;
+        padding: 0 6px;
+      }
+      #policy {
+        padding: 0 7px;
+      }
+      .card {
+        padding: 10px;
+      }
+      #send {
+        margin-left: 2px;
+      }
+    }
+  </style>
+  <details class="tools">
+    <summary title="Меню и настройки" aria-label="Меню и настройки"></summary>
+    <header>
+      <i
+        ><svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M2 10v3" />
+          <path d="M6 6v11" />
+          <path d="M10 3v18" />
+          <path d="M14 8v7" />
+          <path d="M18 5v13" />
+          <path d="M22 10v3" /></svg></i
+      ><b>Talking</b><small>Макет</small
+      ><select class="push" id="env" aria-label="Рабочая среда">
+        <option>Мой компьютер</option>
+        <option>Окно Windows</option>
+        <option>Ubuntu</option></select
+      ><button title="Журнал" onclick="showLog()">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M12 7v5l4 2" />
+        </svg></button
+      ><button title="Настройки" onclick="panel(0)">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+          />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+    </header>
+  </details>
+  <main>
+    <h1>Чем займёмся?</h1>
+    <div class="card">
+      <textarea
+        id="task"
+        placeholder="Напиши команду или нажми F8…"
+        aria-label="Команда"
+      ></textarea>
+
+      <div class="row">
+        <button class="model" onclick="panel(2)">
+          <i class="orb"></i><span id="modelName"></span
+          ><svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+        <i class="divider"></i>
+        <button id="listen" onclick="toggleMode(0)">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"
+            />
+            <path d="M15 8.5a2.5 2.5 0 0 0-5 0v1a2 2 0 1 1 0 4" />
+          </svg>
+        </button>
+        <button
+          id="chat"
+          title="Разговор без слова обращения"
+          onclick="toggleMode(1)"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M2 10v3" />
+            <path d="M6 6v11" />
+            <path d="M10 3v18" />
+            <path d="M14 8v7" />
+            <path d="M18 5v13" />
+            <path d="M22 10v3" />
+          </svg>
+        </button>
+        <button id="policy" onclick="panel(4)">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z"
+            />
+          </svg>
+          <span></span>
+        </button>
+        <div class="mic push">
+          <button
+            id="recording"
+            title="Разовая диктовка · F8"
+            onclick="demo('Диктовка · в макете микрофон отключён')"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M12 19v3" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <rect x="9" y="2" width="6" height="13" rx="3" />
+            </svg></button
+          ><button id="source" onclick="panel(1)">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+        </div>
+        <button id="send" title="Выполнить · Ctrl + Enter" onclick="runDemo()">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="m5 12 7-7 7 7" />
+            <path d="M12 19V5" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    <button id="latest" onclick="showLog()">
+      <span id="result">Готово: фикс и тесты сделаны, ревью пройдено</span
+      ><time class="push">10:35</time
+      ><svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="m9 18 6-6-6-6" />
+      </svg>
+    </button>
+  </main>
+  <dialog id="prefs">
+    <header>
+      <b>Настройки</b
+      ><button
+        class="push"
+        title="Закрыть без сохранения"
+        onclick="prefs.close()"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </svg>
+      </button>
+    </header>
+    <div class="grid">
+      <nav></nav>
+      <article></article>
+    </div>
+    <footer>
+      Изменения только в макете<button class="primary" onclick="saveDemo()">
+        Сохранить
+      </button>
+    </footer>
+  </dialog>
+  <dialog id="history">
+    <header>
+      Журнал<button
+        class="push"
+        onclick="this.closest('dialog').close()"
+        title="Закрыть"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </svg>
+      </button>
+    </header>
+    <article>
+      <pre id="logText">Готово: фикс и тесты сделаны, ревью пройдено.</pre>
+    </article>
+  </dialog>
+  <script>
+    const groups = [
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></svg>',
+        "Общие",
+        [
+          ["Язык", ["Русский", "English"]],
+          ["Тема", ["Talking", "Системная"]],
+          ["Громкость звуков", 32],
+        ],
+      ],
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>',
+        "Голос",
+        [
+          ["Микрофон", ["Микрофон ПК", "Телефон"]],
+          ["Слово обращения", "дед"],
+          ["Стоп-слово", "стоп"],
+          "Распознавание",
+          ["Движок", ["GigaAM", "Hex"]],
+          ["Устройство", ["Автоматически", "CPU", "GPU"]],
+        ],
+      ],
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/></svg>',
+        "Модели",
+        [
+          ["Модель", ["DeepSeek V4.1 Flash", "MiMo Flash"]],
+          ["Подключение", ["Автоматически", "WSL", "Windows"]],
+          "Доступ к модели",
+          ["Провайдер", ["OpenCode Go", "Другой"]],
+        ],
+      ],
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"/></svg>',
+        "Управление",
+        [
+          ["Своя мышь без перехвата фокуса", true],
+          ["Следить за рабочим окном", true],
+          ["Вид курсора", ["Стандартный", "Frieren Cursor"]],
+        ],
+      ],
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>',
+        "Разрешения",
+        [
+          ["Выполнение", ["С подтверждением", "Автоматически"]],
+          "Когда спрашивать дополнительно",
+          ["Оплата, удаление и смена доступа", true],
+          ["Отправка сообщений", true],
+          "Что запрещено всегда",
+          ["Удаление файлов", true],
+          ["Изменение файлов", false],
+          ["Отправка сообщений", false],
+          ["Запуск программ", false],
+          ["Снимки окон Windows", false],
+        ],
+      ],
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5"/><path d="M15 8V2"/><path d="M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z"/><path d="M9 8V2"/></svg>',
+        "Подключения",
+        [
+          "Личный Chrome",
+          "Терминал агента",
+          "Talking MCP",
+          "Проверка компонентов",
+        ],
+      ],
+      [
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18V5"/><path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"/><path d="M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294"/><path d="M17.996 5.125a4 4 0 0 1 2.526 5.77"/><path d="M18 18a4 4 0 0 0 2-7.465"/><path d="M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517"/><path d="M6 18a4 4 0 0 1-2-7.465"/><path d="M6.004 5.125a4 4 0 0 0-2.526 5.77"/></svg>',
+        "Память",
+        ["Чему научился Talking"],
+      ],
+    ];
+    const $ = (s) => document.querySelector(s),
+      modes = [false, false],
+      state = Object.fromEntries(
+        groups
+          .flatMap((g) => g[2])
+          .filter(Array.isArray)
+          .map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
+      );
+    state["Выполнение"] = "Автоматически";
+    let draft;
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("summary, #env")) $(".tools").open = false;
+    });
+    function panel(i) {
+      draft = { ...state };
+      prefs.showModal();
+      section(i);
+    }
+    function section(i) {
+      $("nav").innerHTML = groups
+        .map(
+          ([ico, name], j) =>
+            '<button class="' +
+            (i === j ? "on" : "") +
+            '" onclick="section(' +
+            j +
+            ')">' +
+            ico +
+            name +
+            "</button>",
+        )
+        .join("");
+      $("nav .on").scrollIntoView({ block: "nearest", inline: "nearest" });
+      const a = $("article");
+      a.innerHTML = "<h2>" + groups[i][1] + "</h2>";
+      a.scrollTop = 0;
+      if (i === 4)
+        a.innerHTML +=
+          "<p>Автоматический режим пропускает обычные подтверждения. Дополнительные вопросы и запреты остаются в силе.</p>";
+      if (i > 4)
+        a.innerHTML += "<p>В этом разделе показана только структура меню.</p>";
+      for (const item of groups[i][2]) {
+        if (typeof item === "string") {
+          const h = document.createElement("div");
+          h.className = "sub";
+          h.textContent = item;
+          a.append(h);
+          continue;
+        }
+        const [key, v] = item,
+          l = document.createElement("label"),
+          e = document.createElement(Array.isArray(v) ? "select" : "input");
+        l.textContent = key;
+        if (Array.isArray(v)) v.forEach((x) => e.add(new Option(x, x)));
+        else
+          e.type =
+            typeof v === "boolean"
+              ? "checkbox"
+              : typeof v === "number"
+                ? "range"
+                : "text";
+        const prop = e.type === "checkbox" ? "checked" : "value";
+        e[prop] = draft[key];
+        e.oninput = () => (draft[key] = e[prop]);
+        l.append(e);
+        a.append(l);
+      }
+    }
+    function saveDemo() {
+      Object.assign(state, draft);
+      prefs.close();
+      render();
+    }
+    function toggleMode(i) {
+      modes[i] = !modes[i];
+      render();
+    }
+    function render() {
+      listen.title = "Слушать «" + state["Слово обращения"] + "»";
+      [listen, chat].forEach((el, i) => {
+        el.classList.toggle("on", modes[i]);
+        el.setAttribute("aria-pressed", modes[i]);
+      });
+      source.title = state["Микрофон"] + " · Настройки голоса";
+      modelName.textContent = state["Модель"];
+      const auto = state["Выполнение"] === "Автоматически";
+      policy.classList.toggle("warn", auto);
+      $("#policy span").textContent = auto ? "Сам" : "Спросит";
+      policy.title = auto
+        ? "Автоматически с учётом разрешений"
+        : "С подтверждением";
+    }
+    function demo(s) {
+      $("time").textContent = new Date().toTimeString().slice(0, 5);
+      result.textContent = s.slice(0, 55);
+      logText.textContent = s;
+    }
+    function runDemo() {
+      demo(
+        task.value.trim()
+          ? "Пример команды · " + task.value
+          : "Введи команду для предпросмотра",
+      );
+    }
+    function showLog() {
+      $("#history").showModal();
+    }
+    document.onkeydown = (e) => {
+      if ($("dialog[open]")) return;
+      if (e.ctrlKey && e.key === "Enter") runDemo();
+      if (e.key === "F8") $("#recording")?.click();
+    };
+    render();
+  </script>
+</html>

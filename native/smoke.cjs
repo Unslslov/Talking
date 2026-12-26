@@ -144,6 +144,7 @@ async function main() {
     await page.locator("#deny").click();
     assert.ok(await rejected);
     assert.equal((await tool("status")).settings.wake, "Комета");
+    await page.click("#micSetup");
     await page.locator("#editWake").click();
     await page.locator("#wakeInput").fill("Орбита");
     await page.locator("#haltInput").fill("Орбита, отбой");
@@ -152,6 +153,7 @@ async function main() {
     assert.equal(await page.locator("#word").textContent(), "Орбита");
     assert.equal(await page.locator("#voice").isChecked(), false);
     await page.locator("#settings").click();
+    await page.click("[data-section=permissions]");
     await page.locator("[name=no_edit]").check();
     await page.locator("#options button.primary").click();
     await page.locator("#options").waitFor({ state: "hidden" });

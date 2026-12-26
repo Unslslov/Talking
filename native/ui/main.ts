@@ -33,6 +33,16 @@ import {
   X,
   QrCode,
   Pencil,
+  Ear,
+  AudioLines,
+  Zap,
+  ArrowUp,
+  ChevronRight,
+  Palette,
+  Sparkles,
+  MousePointer2,
+  ShieldCheck,
+  Brain,
 } from "lucide";
 import QRCode from "qrcode";
 createIcons({
@@ -58,6 +68,16 @@ createIcons({
     X,
     QrCode,
     Pencil,
+    Ear,
+    AudioLines,
+    Zap,
+    ArrowUp,
+    ChevronRight,
+    Palette,
+    Sparkles,
+    MousePointer2,
+    ShieldCheck,
+    Brain,
   },
 });
 const $ = <T extends HTMLElement = HTMLElement>(selector: string) =>
@@ -168,6 +188,7 @@ function log(v: string, kind = "") {
     const card = btn("latest");
     card.hidden = false;
     card.className = kind;
+    card.querySelector("time")!.textContent = time.textContent.slice(0, 5);
     card.querySelector("b")!.textContent = {
       task: tr("Task"),
       say: tr("Reply"),
@@ -293,7 +314,7 @@ function render(next: State) {
   state = next;
   const { settings, mode, busy, mic, auto, usage } = state;
   setLanguage(settings.language);
-  if (dialog === "connections") {
+  if (dialog === "options") {
     speechState();
     hexState();
   }
@@ -303,7 +324,13 @@ function render(next: State) {
   field("auto").checked = auto;
   field("voice").checked = state.named;
   field("talk").checked = settings.talk === true;
-  el("warning").hidden = !auto;
+  el("listenMode").title = tr("Listen for {}", settings.wake);
+  text("autoLabel", auto ? tr("Auto") : tr("Ask"));
+  el("automatic").title = auto
+    ? el("warning").textContent!.trim()
+    : tr("No confirmations");
+  btn("micSetup").title = el("micLabel").textContent!;
+  btn("send").title = (busy ? tr("Refine") : tr("Run")) + " · Ctrl + Enter";
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
     b.disabled = busy;
     b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
@@ -323,7 +350,7 @@ function render(next: State) {
   text("sendLabel", busy ? tr("Refine") : tr("Run"));
   input.placeholder = busy
     ? tr("Refine the task as it runs…")
-    : tr("Type a command or press F8 to dictate…");
+    : tr("Type a command or press F8…");
   btn("stop").disabled = !busy && !mic;
   // During a task the floating panel has its own stop.
   btn("stop").hidden = busy || mic !== "record";
@@ -408,14 +435,8 @@ on(
 /** Voice needs a speech model. Without it the way to get one opens. */
 function voiceless() {
   if (state.speech) return false;
-  connections();
   render(state);
-  if (state.settings.engine === "hex")
-    text("speechText", tr("Choose a model of Hex and press Use"));
-  else {
-    text("speechText", tr("Voice needs these files. Press Download"));
-    btn("speech").focus();
-  }
+  void settings("voice", true).catch(fail);
   return true;
 }
 async function audio(mode: string) {
@@ -488,7 +509,43 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Escape") btn("stop").click();
 });
-const form = $<HTMLFormElement>("#options");
+const form = $<HTMLFormElement>("#settingsForm");
+const visited = new Set<string>();
+function category(key: string) {
+  for (const section of document.querySelectorAll<HTMLElement>(
+    "#options [data-page]",
+  ))
+    section.hidden = section.dataset.page !== key;
+  for (const button of document.querySelectorAll<HTMLButtonElement>(
+    "[data-section]",
+  )) {
+    const current = button.dataset.section === key;
+    button.ariaPressed = String(current);
+    if (current) text("sectionTitle", button.textContent!.trim());
+  }
+  if (!visited.has(key)) {
+    visited.add(key);
+    if (key === "voice" && state.settings.engine === "hex") void hexLoad();
+    if (key === "connections")
+      void call<Terminal>("terminal").then(terminal, fail);
+  }
+  $(".settingsBody").scrollTop = 0;
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>(
+  "[data-section]",
+))
+  button.onclick = () => category(button.dataset.section!);
+form.addEventListener(
+  "invalid",
+  (event) => {
+    const section = (event.target as HTMLElement).closest<HTMLElement>(
+      "[data-page]",
+    );
+    if (section?.hidden) category(section.dataset.page!);
+  },
+  true,
+);
+
 // ---- themes
 let worn: Theme = null,
   tried: Theme = null;
@@ -611,11 +668,11 @@ for (const [k, v] of Object.entries({
   c.type = "checkbox";
   c.name = k;
   l.append(c);
-  el("limits").append(l);
+  el(["background", "live"].includes(k) ? "controls" : "limits").append(l);
 }
 /** The settings as they were when the window with them was opened. */
 let before: Options;
-async function settings() {
+async function settings(page = "general", missing = false) {
   before = { ...state.settings };
   await looks(String(state.settings.theme));
   for (const [k, v] of Object.entries(state.settings)) {
@@ -626,7 +683,18 @@ async function settings() {
     else node.value = v;
   }
   slide();
+  visited.clear();
+  initConnections();
+  category(page);
   open("options", tr("Settings"));
+  if (missing) {
+    if (state.settings.engine === "hex")
+      text("speechText", tr("Choose a model of Hex and press Use"));
+    else {
+      text("speechText", tr("Voice needs these files. Press Download"));
+      btn("speech").focus();
+    }
+  }
   void preview();
   drawLessons(await call<Lesson[]>("lessons"));
   text("trustText", "");
@@ -693,6 +761,7 @@ field("trustPlace").addEventListener("keydown", (e) => {
 type Lesson = { id: number; place: string; how: string };
 function drawLessons(all: Lesson[]) {
   el("lessons").hidden = !all.length;
+  el("emptyMemory").hidden = !!all.length;
   entries(
     "lessons",
     all,
@@ -1308,7 +1377,7 @@ on("speech", () => {
   text("speechText", "");
   return call("installSpeech");
 });
-function connections() {
+function initConnections() {
   text("ext", state.extension);
   config();
   keyState();
@@ -1316,15 +1385,13 @@ function connections() {
   select("engine").value = state.settings.engine;
   hexState();
   text("speechText", "");
-  if (state.settings.engine === "hex") void hexLoad();
+
   text("keyText", "");
   rows([]);
   btn("addKeys").hidden = true;
   text("terminalText", "");
-  void call<Terminal>("terminal").then(terminal, fail);
-  open("connections", tr("Connections"));
 }
-on("integrations", connections);
+on("integrations", () => settings("connections"));
 on("format", config, "change");
 on("copy", async () => {
   await navigator.clipboard.writeText(el("config").textContent || "");
@@ -1422,6 +1489,7 @@ on("use", async () => {
         ? "Android · ADB"
         : tr("Phone · Wi-Fi"),
   );
+  btn("micSetup").title = el("micLabel").textContent!;
   const on = state.mic;
   panel.close();
   // Listening goes on from the new place.
@@ -1552,7 +1620,7 @@ async function init() {
         hexState();
         if (data.done) {
           const v = data.ok ? tr("Voice is ready") : data.text!;
-          if (dialog === "connections") text("speechText", v);
+          if (dialog === "options") text("speechText", v);
           else log(v, data.ok ? "" : "error");
         }
         break;

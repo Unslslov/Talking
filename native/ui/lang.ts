@@ -1,5 +1,16 @@
 // The interface is written in English. Russian comes from this table.
 const russian: Record<string, string> = {
+  "Recognition device": "Устройство распознавания",
+  General: "Общие",
+  Models: "Модели",
+  Control: "Управление",
+  Permissions: "Разрешения",
+  Memory: "Память",
+  "Nothing learned yet": "Пока здесь нет записей",
+  Auto: "Сам",
+  Ask: "Спросит",
+  "Listen for {}": "Слушать «{}»",
+  "Type a command or press F8…": "Напиши команду или нажми F8…",
   "New session": "Новая сессия",
   Environment: "Рабочая среда",
   "My Computer": "Мой компьютер",
