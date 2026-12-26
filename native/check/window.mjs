@@ -146,6 +146,80 @@ test("Settings show and save every value", async () => {
   });
   await healthy();
 });
+test("Settings close by a click outside and ask about changes", async () => {
+  const opened = async (id, yes) =>
+    page
+      .locator(`#${id}${yes ? "[open]" : ":not([open])"}`)
+      .waitFor({ state: "attached" });
+  const enter = async () => {
+    await page.locator("#settings").click();
+    await opened("panel", true);
+  };
+  const away = () => page.mouse.click(20, 400);
+  const toggle = async () => {
+    await page.click("[data-section=permissions]");
+    await page.locator("#panel label:has([name=no_send])").click();
+  };
+  // The step of the slider is 5, so 33 is shown as 35. It is not a change.
+  await push({ settings: { ...defaults(), volume: "33" } });
+  await enter();
+  await away();
+  await opened("panel", false);
+  // A press that began inside, such as a selection, does not close anything.
+  await enter();
+  await page.click("[data-section=voice]");
+  const box = await page.locator("#panel [name=wake]").boundingBox();
+  await page.mouse.move(box.x + 30, box.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(20, 400);
+  await page.mouse.up();
+  await opened("panel", true);
+  // What is put back by hand is not a change either.
+  await toggle();
+  await toggle();
+  await away();
+  await opened("panel", false);
+  const ways = {
+    outside: away,
+    cross: () => page.locator("#panel > .row .close").click(),
+    escape: () => page.keyboard.press("Escape"),
+  };
+  for (const leave of Object.values(ways)) {
+    await enter();
+    await toggle();
+    await leave();
+    await opened("leaving", true);
+    // Escape and the button lead back, and the change is still there.
+    await page.keyboard.press("Escape");
+    await opened("leaving", false);
+    await opened("panel", true);
+    assert.equal(await page.locator("#panel [name=no_send]").isChecked(), true);
+    await leave();
+    await page.locator("#leaveBack").click();
+    await opened("panel", true);
+    await leave();
+    await page.locator("#leaveDrop").click();
+    await opened("panel", false);
+    assert.deepEqual(await asked("save"), []);
+  }
+  await enter();
+  assert.equal(await page.locator("#panel [name=no_send]").isChecked(), false);
+  // An empty word cannot be saved, so Settings stay open.
+  await page.click("[data-section=voice]");
+  await page.locator("#panel [name=wake]").fill("");
+  await page.click("[data-section=general]");
+  await away();
+  await page.locator("#leaveSave").click();
+  await opened("leaving", false);
+  await opened("panel", true);
+  assert.deepEqual(await asked("save"), []);
+  await page.locator("#panel [name=wake]").fill("Computer");
+  await away();
+  await page.locator("#leaveSave").click();
+  await opened("panel", false);
+  assert.equal((await asked("save")).at(-1).wake, "Computer");
+  await healthy();
+});
 test("Listen and Conversation do not touch each other", async () => {
   const press = (id) => page.locator(`label:has(#${id})`).click();
   const shown = async () => [

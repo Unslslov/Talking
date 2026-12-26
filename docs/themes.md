@@ -225,6 +225,7 @@ A file of yours in place of a standard sound, or `false` for silence. Files can 
 | ------------------------------ | ------------------------------------------------------- |
 | `launch`                       | The window appears. The animation lasts 2.8 seconds     |
 | `run`, `done`, `error`, `stop` | A task has started, finished, failed or was stopped     |
+| `ask`                          | The agent waits for permission or an answer             |
 | `mode`                         | The environment is switched                             |
 | `on`, `off`, `select`          | A switch is turned, a choice is made in a list          |
 | `open`, `close`                | Settings and other windows inside the app               |

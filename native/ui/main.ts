@@ -131,6 +131,7 @@ const modes: Record<string, string[]> = {
   ubuntu: ["Ubuntu", "A temporary desktop without network access"],
 };
 const panel = $<HTMLDialogElement>("#panel"),
+  leaving = $<HTMLDialogElement>("#leaving"),
   question = $<HTMLDialogElement>("#question"),
   input = $<HTMLTextAreaElement>("#input");
 let state: State,
@@ -233,7 +234,53 @@ function open(id: string, title: string) {
 }
 panel
   .querySelectorAll(".close")
-  .forEach((b) => b.addEventListener("click", () => panel.close()));
+  .forEach((b) => b.addEventListener("click", leave));
+/** Closes the window, but asks first if Settings have changes to lose. */
+function leave() {
+  if (dialog !== "options" || !unsaved()) return panel.close();
+  leaving.returnValue = "";
+  leaving.showModal();
+  void play("open");
+}
+/** The dark area around a window belongs to the window, only its box does not. */
+function outside(e: MouseEvent) {
+  const box = panel.getBoundingClientRect();
+  return (
+    e.target === panel &&
+    (e.clientX < box.left ||
+      e.clientX > box.right ||
+      e.clientY < box.top ||
+      e.clientY > box.bottom)
+  );
+}
+// Selecting text may end outside, so the press has to begin there too.
+let pressed = false;
+panel.addEventListener("pointerdown", (e) => {
+  pressed = e.button === 0 && outside(e);
+});
+panel.addEventListener("click", (e) => {
+  if (pressed && dialog === "options" && outside(e)) leave();
+  pressed = false;
+});
+// The browser lets a page hold back only the first Escape, but every key.
+panel.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || dialog !== "options") return;
+  e.preventDefault();
+  if (!e.repeat) leave();
+});
+on("leaveBack", () => leaving.close());
+on("leaveDrop", () => {
+  leaving.close("drop");
+  panel.close();
+});
+on("leaveSave", () => {
+  leaving.close("save");
+  form.requestSubmit();
+});
+leaving.addEventListener("close", () => {
+  // Otherwise Settings close as well and make this sound themselves.
+  if (!leaving.returnValue) void play("close");
+});
 panel.addEventListener("close", () => {
   if (panel.open) return;
   void play("close");
@@ -672,6 +719,21 @@ for (const [k, v] of Object.entries({
 }
 /** The settings as they were when the window with them was opened. */
 let before: Options;
+/** What the fields showed at that moment. */
+let filled: Record<string, string | boolean> = {};
+function values() {
+  const all: Record<string, string | boolean> = {};
+  for (const node of form.querySelectorAll<
+    HTMLInputElement | HTMLSelectElement
+  >("input[name],select[name]"))
+    all[node.name] =
+      node instanceof HTMLInputElement && node.type === "checkbox"
+        ? node.checked
+        : node.value;
+  return all;
+}
+const unsaved = () =>
+  Object.entries(values()).some(([k, v]) => v !== filled[k]);
 async function settings(page = "general", missing = false) {
   before = { ...state.settings };
   await looks(String(state.settings.theme));
@@ -683,6 +745,7 @@ async function settings(page = "general", missing = false) {
     else node.value = v;
   }
   slide();
+  filled = values();
   visited.clear();
   initConnections();
   category(page);
@@ -1095,6 +1158,7 @@ on("model", async () => {
   field("find").hidden = true;
   wheel.models = [];
   show();
+  models.returnValue = "";
   models.showModal();
   void play("stack");
   wheel.run();
@@ -1117,7 +1181,8 @@ field("find").addEventListener("keydown", (e) => {
 });
 models.addEventListener("close", () => {
   wheel.stop();
-  void play("close");
+  // A chosen model already answers with a coin.
+  if (models.returnValue !== "chosen") void play("close");
 });
 models.querySelector(".close")!.addEventListener("click", () => models.close());
 on("coinUse", async () => {
@@ -1125,7 +1190,7 @@ on("coinUse", async () => {
   try {
     await call("save", { ...state.settings, model: wheel.current.id });
     void play("coin");
-    models.close();
+    models.close("chosen");
     log(tr("Model · {}", wheel.current.name));
   } catch (e) {
     text("coinMessage", String(e));
@@ -1179,19 +1244,12 @@ on("closeJournal", () => journal(false));
 on("latest", () => journal(true));
 form.onsubmit = async (e) => {
   e.preventDefault();
-  const values: Record<string, string | boolean> = {};
-  for (const node of form.querySelectorAll<
-    HTMLInputElement | HTMLSelectElement
-  >("input[name],select[name]"))
-    values[node.name] =
-      node instanceof HTMLInputElement && node.type === "checkbox"
-        ? node.checked
-        : node.value;
+  const now = values();
   // Talking may have changed something itself while Settings were open.
-  const changed = Object.entries(values).filter(([k, v]) => v !== before[k]);
+  const changed = Object.entries(now).filter(([k, v]) => v !== before[k]);
   try {
     await call("save", { ...state.settings, ...Object.fromEntries(changed) });
-    if (values.theme !== before.theme) worn = tried;
+    if (now.theme !== before.theme) worn = tried;
     panel.close();
     log(tr("Settings are saved"));
   } catch (e) {
@@ -1677,6 +1735,8 @@ async function init() {
           }),
         );
         question.showModal();
+        // The user may be looking at another window.
+        void play("ask", performance.now());
         words = message = "";
         status();
         // Voice comes first. The caret would say "type here".

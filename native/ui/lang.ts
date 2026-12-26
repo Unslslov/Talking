@@ -73,6 +73,11 @@ const russian: Record<string, string> = {
   "Cursor preview": "Вид курсора",
   "Choose a file": "Выбрать файл",
   Save: "Сохранить",
+  "Save the changes?": "Сохранить изменения?",
+  "Settings have changes that are not saved.":
+    "В настройках есть несохранённые изменения.",
+  "Keep editing": "Вернуться",
+  "Don’t save": "Не сохранять",
   "Write it the way you say it, in English or Russian. Words of two or more syllables that do not come up in ordinary talk work best.":
     "Пиши так, как произносишь, на русском или английском. Лучше всего подходят слова из двух и более слогов, которых нет в обычной речи.",
   "Speech recognition": "Распознавание речи",

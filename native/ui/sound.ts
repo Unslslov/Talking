@@ -3,12 +3,15 @@
 import { look } from "./theme";
 /** Loudness of each sound next to the others. */
 const LEVEL = {
-  /** The window appears. It lasts as long as the animation, about 2.8 seconds. */
+  /** The window appears. It swells with the animation, about 2.8 seconds, and
+      then fades away. */
   launch: 0.34,
   /** A task has started. */
   run: 0.6,
   /** The agent has finished. */
   done: 1,
+  /** The agent waits for permission or an answer. */
+  ask: 0.8,
   error: 0.8,
   stop: 0.6,
   /** My Computer, Window or Ubuntu. */
@@ -18,7 +21,7 @@ const LEVEL = {
   /** A choice in a list. */
   select: 0.5,
   /** Any other button, and a field that is clicked. */
-  press: 0.42,
+  press: 0.24,
   focus: 0.34,
   open: 0.4,
   close: 0.35,
@@ -92,7 +95,9 @@ export async function play(name: Sound, since?: number) {
     node.buffer = await ready.get(src)!;
     // Hearing is not linear, so the slider is squared.
     gain.gain.value = LEVEL[name] * volume ** 2;
+    // What is heard often is never quite the same.
     if (name === "chip") node.playbackRate.value = 0.94 + Math.random() * 0.12;
+    if (name === "press") node.playbackRate.value = 0.96 + Math.random() * 0.08;
     node.connect(gain).connect(master);
     node.start();
   } catch (e) {

@@ -992,6 +992,18 @@ pre {
   background: var(--soft);
   border-radius: var(--field-radius);
 }
+#leaving {
+  width: min(460px, 90vw);
+}
+#leaving .row {
+  flex-wrap: wrap;
+  justify-content: end;
+  margin: 20px 0 0;
+}
+#leaving button {
+  width: auto;
+  margin: 0;
+}
 #question {
   width: min(740px, 92vw);
   outline: none;
