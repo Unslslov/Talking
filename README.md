@@ -137,6 +137,7 @@ The full list with versions and licenses is in [Dependencies](docs/dependencies.
 | [How Talking works](docs/how-it-works.md) | The action cycle, what limits the model, what data is sent |
 | [Building and testing](native/README.md) | Build requirements, checks and the end-to-end test |
 | [Roadmap](docs/roadmap.md) | What is ready and what comes next |
+| [Notes after Kisa's stream](docs/kisa-stream-notes.md) | What from that stream is already in Talking and what is still only a candidate |
 
 ## Privacy
 
