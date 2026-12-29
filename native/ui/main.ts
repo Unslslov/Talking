@@ -1,5 +1,6 @@
 import "@fontsource-variable/onest";
 import "./app.css";
+import { stopVoice } from "./call";
 // The language comes first: the stage reads the greeting from the page.
 import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
@@ -1106,7 +1107,90 @@ field("trustPlace").addEventListener("keydown", (e) => {
   e.preventDefault();
   btn("trustAdd").click();
 });
-type Lesson = { id: number; place: string; how: string; route?: string };
+type RouteRule = { field: string; when: string; otherwise: number };
+type Lesson = {
+  id: number;
+  place: string;
+  how: string;
+  route?: string;
+  steps?: [string, string, unknown][];
+  rules?: RouteRule[];
+};
+function routeEditor(v: Lesson, actions: HTMLElement) {
+  const details = document.createElement("details"),
+    summary = document.createElement("summary");
+  summary.textContent = tr("Run settings");
+  details.append(summary);
+  const fields: HTMLInputElement[] = [];
+  const controls = (v.steps ?? []).map((step, i) => {
+    const rule = v.rules?.[i];
+    const label = document.createElement("strong");
+    label.textContent = i + 1 + " · " + step[1];
+    const input = (title: string, value = "") => {
+      const node = document.createElement("input");
+      node.maxLength = 48;
+      node.value = value;
+      node.placeholder = tr(title);
+      node.autocomplete = "off";
+      node.setAttribute("aria-label", tr(title));
+      return node;
+    };
+    const field = input("Fill first · field label", rule?.field),
+      when = input("Only if visible · exact label", rule?.when);
+    const jump = document.createElement("select");
+    for (let n = i + 2; n <= (v.steps?.length ?? 0) + 1; n++)
+      jump.add(
+        new Option(
+          n === v.steps!.length + 1
+            ? tr("Otherwise finish")
+            : tr("Otherwise go to step {}", n),
+          String(n),
+        ),
+      );
+    jump.value = String(rule?.otherwise ?? i + 2);
+    details.append(label, field, when, jump);
+    const value = input("Value for this run");
+    fields.push(value);
+    if (rule?.field) {
+      value.maxLength = 500;
+      const box = document.createElement("label");
+      box.append(i + 1 + " · " + rule.field, value);
+      actions.append(box);
+    }
+    return () => ({
+      field: field.value.trim(),
+      when: when.value.trim(),
+      otherwise: Number(jump.value),
+    });
+  });
+  const save = document.createElement("button");
+  save.type = "button";
+  save.textContent = tr("Save run settings");
+  save.onclick = async () => {
+    try {
+      drawLessons(
+        await call<Lesson[]>("route_rules", {
+          route: v.route,
+          rules: controls.map((f) => f()),
+        }),
+      );
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const help = document.createElement("small");
+  help.textContent = tr(
+    "Leave labels blank for ordinary clicks. Values are used once. Never enter secrets.",
+  );
+  details.append(help, save);
+  if (controls.length) actions.append(details);
+  return () =>
+    fields.map((f) => {
+      const value = f.value;
+      f.value = "";
+      return value;
+    });
+}
 function drawLessons(all: Lesson[]) {
   el("lessons").hidden = !all.length;
   el("emptyMemory").hidden = !!all.length;
@@ -1120,6 +1204,8 @@ function drawLessons(all: Lesson[]) {
     (v) => {
       if (!v.route) return null;
       const actions = document.createElement("div");
+      actions.className = "routeActions";
+      const args = routeEditor(v, actions);
       for (const run of [false, true]) {
         const show = document.createElement("button");
         show.type = "button";
@@ -1133,7 +1219,10 @@ function drawLessons(all: Lesson[]) {
           }
           panel.close();
           try {
-            await call(run ? "execute_route" : "replay", { route: v.route });
+            await call(run ? "execute_route" : "replay", {
+              route: v.route,
+              ...(run && v.rules ? { rules: v.rules, values: args() } : {}),
+            });
           } catch (e) {
             fail(e);
           }
@@ -1974,6 +2063,7 @@ type EventData = {
   log: string;
   say: string;
   result: { state: string; text: string; metrics?: TaskMetrics };
+  voice_stop: null;
   listening: string | null;
   hearing: string;
   install: { part?: number; done?: boolean; ok?: boolean; text?: string };
@@ -2044,6 +2134,9 @@ async function init() {
         ended = Date.now() + 5000;
         finish = data.state === "done" ? tr("Done") : "";
         status();
+        break;
+      case "voice_stop":
+        void stopVoice();
         break;
       case "listening":
         message = data || "";

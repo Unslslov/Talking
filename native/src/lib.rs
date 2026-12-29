@@ -272,6 +272,8 @@ pub fn tools() -> V {
         ("list_tasks","List recent task IDs and states without task contents.",""),
         ("list_windows","List visible Windows targets with handles and process IDs. Requires desktop access.",""),
         ("create_workspace","Bind a private workspace to a listed window and process for this MCP connection.","h pid"),
+        ("plan_window","Start an independent reviewed planner for a bound window. Each step requires approval. Close the workspace to stop.","workspace text"),
+        ("window_plan_status","Poll the latest plan returned by plan_window for this workspace.","workspace plan"),
         ("list_workspaces","List this connection's workspaces and virtual cursors.",""),
         ("close_workspace","Release this workspace and all its virtual cursors.","workspace"),
         ("inspect_window","Get a fresh UI Automation snapshot. Bounds and pointer positions are window-relative physical pixels.","workspace"),

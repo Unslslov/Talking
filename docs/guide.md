@@ -83,7 +83,11 @@ The offer is limited to 2–8 unambiguous controls with short labels and visible
 
 Select the window or make the website active, then open **Settings → Memory → Show steps**. Talking looks for each control locally, without a model request. You perform each action. If the app or website differs, the control is missing or ambiguous, or its recorded state changed, the walkthrough stops. Check the final result yourself. Choose **Forget** to delete the entry. Saved sequences are excluded from ordinary model prompts.
 
-To have Talking click, turn off **Show only** and choose **Run steps** in Memory. Each step requires a button confirmation even in Auto. Talking checks the window, control identity, location and recorded state again after approval. It only uses accessible controls, with no typing, coordinate fallback or repeated clicks. A changed interface and the next expected control must appear within four seconds. The final change does not prove that the underlying operation succeeded. Check the result before starting again. Large interfaces with more than 450 accessibility nodes are excluded.
+Open **Run settings** on a saved Windows walkthrough to configure individual steps. Enter the exact accessible name of a writable field to fill before clicking. Save the settings and enter a fresh value for each run. Talking requests separate confirmation and reads the field back. Do not enter secrets. The walkthrough stores the field name only.
+
+For conditional steps, enter an exact label under **Only if visible**. If the label is absent, Talking skips both the input and click and jumps to a later step or finishes. For example, require “Advanced” before changing an optional setting. **Show steps** still demonstrates the original sequence.
+
+To have Talking click, turn off **Show only** and choose **Run steps** in Memory. Each step requires a button confirmation even in Auto. Talking checks the window, control identity, location and recorded state again after approval. It uses accessible controls and writes only the values configured for this run. It never falls back to coordinates or repeats a click. Within four seconds the interface must change and the next ordinary click target must appear. Conditional steps and steps with parameters resolve their targets when they run. The final change does not prove that the underlying operation succeeded. Check the result before starting again. Large interfaces with more than 450 accessibility nodes are excluded.
 
 ## How Talking carries out commands
 
@@ -214,3 +218,15 @@ Direct input, used when Own mouse is off, needs a separate confirmation for ever
 ## Discord
 
 In My Computer mode Talking opens discord.com in your Chrome. For the desktop client, add "in the Discord app for Windows" to the command.
+
+## Compatibility with foreground input
+
+In the controls settings, list executable names separated by commas, for example `winword.exe, editor.exe`. With **Own mouse** enabled in Computer mode, Talking can request shared input for a pointer or keyboard action in a listed program. Approval allows one action and brings that window forward. A refusal stops the action. Window workspaces keep their background controls. Apps requiring physical hardware events can still reject Windows synthetic input.
+
+## Voice in calls
+
+In **Settings → Voice**, use **Find virtual cables**. Choose a dedicated VB-CABLE or VoiceMeeter playback device and apply it to spoken replies. In Discord or Zoom select its matching recording endpoint as the microphone. Other participants hear synthesized replies routed there. To include your microphone as well, mix it with the cable in your audio software. Keep call playback in headphones. Obtain consent from participants before sharing or transcribing. Talking does not install drivers.
+
+**OpenAI Realtime** is an independent paid voice conversation. Set `OPENAI_API_KEY` for the Talking process and restart it. Use **Connect microphone to OpenAI** to start a WebRTC session. The microphone streams directly to OpenAI. Desktop captions and planner context are separate. Playback is local by default. To route replies to a cable, select it and check the Realtime routing option before connecting. WebView2 must expose the same named playback device and support output selection. If selection fails the session stops.
+
+**Stop voice sharing** ends Realtime and restores local speech output. Ctrl+Alt+F12 also stops desktop audio capture. Closing the settings panel alone leaves sharing active.

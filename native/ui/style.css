@@ -1527,3 +1527,44 @@ dialog:has(#viewer:not([hidden])) {
   align-self: center;
   min-height: 28px;
 }
+
+#lessons li:has(.routeActions) {
+  flex-wrap: wrap;
+}
+.routeActions {
+  flex-basis: 100%;
+  order: 3;
+  min-width: 0;
+}
+.routeActions details[open],
+.routeActions label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.routeActions input,
+.routeActions select {
+  width: 100%;
+  min-width: 0;
+}
+
+#callPanel {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+#callPanel select {
+  width: 100%;
+  min-width: 0;
+}
+#endVoice:not([hidden]) {
+  position: fixed;
+  top: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 500;
+  background: #b62f41;
+  color: white;
+  border-radius: 20px;
+  padding: 6px 12px;
+}

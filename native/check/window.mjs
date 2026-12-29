@@ -558,3 +558,42 @@ test("show only stays visible through corrections and resets without losing the 
   assert.equal(await page.locator("#guide").isDisabled(), true);
   await healthy();
 });
+
+test("realtime uses explicit consent and emergency stops tracks and routing", async () => {
+  await page.evaluate(() => {
+    const fake = new AudioContext();
+    const stream = fake.createMediaStreamDestination().stream;
+    window.fakeTrack = stream.getAudioTracks()[0];
+    window.answers.voice_outputs = ["CABLE Input"];
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => stream },
+    });
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = async (n, a) => {
+      const result = await original(n, a);
+      if (a?.op !== "voice_offer") return result;
+      const remote = (window.remote = new RTCPeerConnection());
+      await remote.setRemoteDescription({ type: "offer", sdp: a.args.sdp });
+      await remote.setLocalDescription(await remote.createAnswer());
+      return { sdp: remote.localDescription.sdp };
+    };
+  });
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#listCables").click();
+  await page.locator("#cables").selectOption("CABLE Input");
+  assert.deepEqual(await asked("voice_offer"), []);
+  await page.locator("#routeVoice").click();
+  await page.locator("#startVoice").click();
+  await page.waitForFunction(() => window.remote?.localDescription);
+  const [offer] = await asked("voice_offer");
+  assert.equal(offer.consent, true);
+  assert.match(offer.sdp, /m=audio/);
+  await page.evaluate(() => window.push("voice_stop", null));
+  await page.waitForFunction(() => window.fakeTrack.readyState === "ended");
+  assert.deepEqual(await asked("voice_route"), [
+    { name: "CABLE Input" },
+    { name: "" },
+  ]);
+  await healthy();
+});

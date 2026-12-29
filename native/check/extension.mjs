@@ -27,6 +27,8 @@ const PAGES = {
     <script>b.onclick=e=>{if(e.isTrusted)p.textContent=confirm('Delete everything?')?'deleted':'kept'}</script>`,
   "/submit": `<title>Order</title><form><button>Continue</button></form>
     <script>window.sent=0; document.onsubmit=e=>{e.preventDefault(); window.sent++}</script>`,
+  "/restore": `<title>Restore</title><textarea oninput="setTimeout(()=>this.value='old',20)">old</textarea>
+    <button onclick="document.title='Sent'">Send</button>`,
   "/draft": `<title>Draft</title><textarea>saved</textarea>`,
 };
 let server, folder, context, worker;
@@ -107,6 +109,20 @@ test("form submission does not trigger a fallback press", async () => {
   const tab = context.pages().find((p) => p.url() === server.url + "/submit");
   assert.equal(await tab.evaluate(() => window.sent), 1);
 });
+test("a controlled field reverting its value stops the next click", async () => {
+  const view = await run("open", { text: server.url + "/restore", new: true });
+  const result = await run("batch", {
+    expectedView: view.viewStamp,
+    steps: [
+      { action: "fill", id: id(view, "TEXTAREA"), text: "draft" },
+      { action: "click", id: id(view, "Send") },
+    ],
+  });
+  assert.match(result.error, /Поле не подтвердило ввод/);
+  const tab = context.pages().find((p) => p.url() === server.url + "/restore");
+  assert.equal(await tab.title(), "Restore");
+  assert.equal(await tab.locator("textarea").inputValue(), "old");
+});
 test("a split series keeps the original DOM references", async () => {
   const view = await run("open", { text: server.url + "/chat", new: true });
   const expectedView = view.viewStamp;
@@ -117,6 +133,7 @@ test("a split series keeps the original DOM references", async () => {
     more: true,
   });
   assert.equal(first.partial, true);
+  assert.equal(first.valueVerified, true);
   const tab = context.pages().findLast((p) => p.url() === server.url + "/chat");
   assert.equal(await tab.locator("textarea").inputValue(), "draft");
   await tab.evaluate(() => {

@@ -1,5 +1,24 @@
 // The interface is written in English. Russian comes from this table.
 const russian: Record<string, string> = {
+  "Ask for shared input in these apps":
+    "Запрашивать общий ввод в этих приложениях",
+  "Computer mode only. Each pointer or keyboard action needs approval and brings the app forward.":
+    "Только в режиме компьютера. Каждое действие указателем или клавиатурой требует согласия и выводит окно вперёд.",
+  "Voice in calls": "Голос в звонках",
+  "Get permission from participants. Select the matching cable output as the microphone in Discord or Zoom. This replaces your microphone.":
+    "Получи согласие участников. В Discord или Zoom выбери выход того же кабеля вместо микрофона.",
+  "Find virtual cables": "Найти виртуальные кабели",
+  "Local playback": "Локальное воспроизведение",
+  "Apply to spoken replies": "Применить к озвучке",
+  "Paid session using OPENAI_API_KEY. Sends the microphone to OpenAI until stopped. Use headphones.":
+    "Платный сеанс через OPENAI_API_KEY. До остановки звук микрофона передаётся в OpenAI. Используй наушники.",
+  "Also send Realtime replies to the selected cable":
+    "Направить ответы Realtime в выбранный кабель",
+  "Connect microphone to OpenAI": "Подключить микрофон к OpenAI",
+  "Stop voice sharing": "Остановить передачу голоса",
+  "No virtual cable found": "Виртуальный кабель не найден",
+  "Connecting microphone…": "Подключаю микрофон…",
+  "Connection failed": "Соединение прервано",
   "Recognition device": "Устройство распознавания",
   "Computer audio": "Звук компьютера",
   "Get permission from participants. Captions stay local until you send them. Stopping clears the last 20 lines.":
@@ -44,6 +63,15 @@ const russian: Record<string, string> = {
     "Разрешаю автоматически отправлять до 20 последних реплик и предыдущий ответ модели {} на время сеанса",
   "Waiting for the model…": "Жду ответа модели…",
   "View captions": "Открыть расшифровку",
+  "Run settings": "Параметры запуска",
+  "Fill first · field label": "Сначала заполнить · имя поля",
+  "Only if visible · exact label": "Только если видно · точное название",
+  "Otherwise finish": "Иначе завершить",
+  "Otherwise go to step {}": "Иначе перейти к шагу {}",
+  "Value for this run": "Значение для этого запуска",
+  "Save run settings": "Сохранить параметры запуска",
+  "Leave labels blank for ordinary clicks. Values are used once. Never enter secrets.":
+    "Для обычных кликов оставь названия пустыми. Значения действуют один раз. Не вводи секреты.",
   General: "Общие",
   Models: "Модели",
   Control: "Управление",

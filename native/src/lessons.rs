@@ -206,16 +206,51 @@ pub fn store_route(rt: &Runtime, mut draft: V) -> Result<()> {
     all.push(draft);
     save(&path(), &serde_json::to_vec_pretty(&all)?)
 }
+// One optional input and a forward-only conditional per reviewed click.
+// Never persist the arguments entered for an individual run.
+fn rules(value: &V, len: usize) -> Result<V> {
+    let rows = value
+        .as_array()
+        .filter(|v| v.len() == len)
+        .context("Проверь параметры сценария")?;
+    let mut out = vec![];
+    for (i, row) in rows.iter().enumerate() {
+        let field = row["field"].as_str().context("field")?.trim();
+        let condition = row["when"].as_str().context("when")?.trim();
+        let jump = row["otherwise"].as_u64().context("otherwise")? as usize;
+        ensure!(
+            (field.is_empty() || label(field))
+                && (condition.is_empty() || label(condition))
+                && (i + 2..=len + 1).contains(&jump),
+            "Проверь параметры сценария"
+        );
+        out.push(json!({"field":field,"when":condition,"otherwise":jump}));
+    }
+    Ok(json!(out))
+}
+pub fn configure(key: &str, value: &V) -> Result<()> {
+    let _guard = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = load()?;
+    let row = all
+        .iter_mut()
+        .find(|r| r["route"] == key)
+        .context("Такой записи в памяти нет")?;
+    let steps = row["steps"].as_array().context("Нет шагов")?;
+    ensure!(route(s(row, "place"), steps).is_some(), "Нет шагов");
+    row["rules"] = rules(value, steps.len())?;
+    save(&path(), &serde_json::to_vec_pretty(&all)?)
+}
 pub fn saved_route(key: &str) -> Result<V> {
     let row = read()
         .into_iter()
         .find(|v| v["route"] == key)
         .context("Такой записи в памяти нет")?;
-    route(
-        s(&row, "place"),
-        row["steps"].as_array().context("Нет шагов")?,
-    )
-    .context("Нет шагов")
+    let steps = row["steps"].as_array().context("Нет шагов")?;
+    let mut result = route(s(&row, "place"), steps).context("Нет шагов")?;
+    if let Some(value) = row.get("rules") {
+        result["rules"] = rules(value, steps.len())?;
+    }
+    Ok(result)
 }
 /// Which of the offered lessons are only about where things are. The agent has read
 /// strange pages, and one of them might have told it what to "remember", so this
@@ -337,6 +372,15 @@ mod tests {
         assert!(about("app:editor", "Open").is_empty());
         assert!(forget(123).is_err());
         assert_eq!(saved_route("demo")?["steps"][1][2], "Off");
+        let mut settings = json!([{"field":"Search","when":"Open","otherwise":3,"value":"never store this"},{"field":"","when":"","otherwise":3}]);
+        configure("demo", &settings)?;
+        assert!(!fs::read_to_string(path())?.contains("never store"));
+        assert_eq!(saved_route("demo")?["rules"][0]["field"], "Search");
+        settings[0]["otherwise"] = json!(1);
+        assert!(configure("demo", &settings).is_err());
+        settings[0]["otherwise"] = json!(2);
+        settings[0]["field"] = json!("Password");
+        assert!(configure("demo", &settings).is_err());
         remove(123, Some("demo"))?;
         assert!(saved_route("demo").is_err());
         save(&path(), b"invalid")?;

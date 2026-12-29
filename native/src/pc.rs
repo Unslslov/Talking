@@ -159,6 +159,9 @@ pub fn emergency(rt: Core) {
             if down && !was {
                 rt.cancel();
                 rt.listen_stop.store(true, SeqCst);
+                rt.cable.lock().unwrap().clear();
+                rt.silence();
+                rt.emit("voice_stop", V::Null);
                 loopback::stop(&rt);
                 rt.lock().auto = false;
                 rt.note("Экстренная остановка · голос и автоматический режим выключены");
@@ -656,7 +659,9 @@ impl Control {
         );
         if op == "fill" {
             ensure!(self.fill, "Поле недоступно");
-            e.get_pattern::<UIValuePattern>()?.set_value(text)?;
+            let pattern = e.get_pattern::<UIValuePattern>()?;
+            pattern.set_value(text)?;
+            ensure!(pattern.get_value()? == text, "Поле не подтвердило ввод");
             return Ok(());
         }
         match self.click {
@@ -743,6 +748,114 @@ impl Shot {
         self.window == h.0 as isize && self.rect == bounds
     }
 }
+#[cfg(test)]
+pub mod bench {
+    use super::*;
+    pub const LABELS: [&str; 5] = [
+        "Options",
+        "Save draft",
+        "Next page",
+        "Sort by date",
+        "Cancel",
+    ];
+    pub struct Fixture(std::process::Child);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    impl Fixture {
+        pub fn start() -> Result<Self> {
+            let form = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$form=New-Object Windows.Forms.Form
+$form.Text='TalkingBenchmark'
+foreach($name in 'Options','Save draft','Next page','Sort by date','Cancel'){
+    $b=New-Object Windows.Forms.Button
+    $b.Text=$name
+    $b.Width=140
+    $b.Top=32*$form.Controls.Count
+    $b.Add_Click({$form.Text='Done '+$this.Text})
+    $form.Controls.Add($b)
+}
+[Windows.Forms.Application]::Run($form)
+"#;
+            let f = Self(
+                process::cmd("powershell.exe")
+                    .args(["-NoProfile", "-NonInteractive", "-Command", form])
+                    .spawn()?,
+            );
+            for _ in 0..100 {
+                if f.target().is_ok() {
+                    return Ok(f);
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            bail!("Benchmark fixture unavailable")
+        }
+        fn target(&self) -> Result<Target> {
+            windows()?
+                .into_iter()
+                .find(|t| t.pid == self.0.id() && t.name.starts_with("TalkingBenchmark ·"))
+                .context("Missing fixture")
+        }
+        pub fn trial(&self, goal: &str, choose: impl FnOnce(V) -> Result<usize>) -> Result<bool> {
+            let t = self.target()?;
+            let ui = UIAutomation::new()?;
+            let root = ui.element_from_handle(t.h.into())?;
+            let controls = root
+                .find_all(TreeScope::Descendants, &ui.get_control_view_condition()?)?
+                .into_iter()
+                .filter_map(|e| Control::inspect(e).ok())
+                .filter(|c| LABELS.contains(&c.name.as_str()) && c.click == "invoke")
+                .collect::<Vec<_>>();
+            ensure!(
+                controls.len() == LABELS.len(),
+                "Incomplete benchmark controls"
+            );
+            let rows = controls
+                .iter()
+                .enumerate()
+                .map(|(i, c)| json!([i + 1, c.name]))
+                .collect::<Vec<_>>();
+            let id = choose(json!(rows))?;
+            let Some(item) = controls.get(id.wrapping_sub(1)) else {
+                return Ok(false);
+            };
+            item.act(&ui, self.target()?.valid()?, true, "click", "")?;
+            for _ in 0..30 {
+                let name = title(t.valid()?);
+                if name.starts_with("Done ") {
+                    return Ok(name == format!("Done {goal}"));
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            Ok(false)
+        }
+    }
+    #[test]
+    #[ignore = "opens a local WinForms fixture, no network"]
+    fn fixture() -> Result<()> {
+        let form = Fixture::start()?;
+        assert!(form.trial("Save draft", |rows| Ok(rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|v| v[1] == "Save draft")
+            .unwrap()
+            + 1))?);
+        Ok(())
+    }
+}
+fn shared_app(list: &str, name: &str) -> bool {
+    let name = name.to_lowercase();
+    !name.is_empty()
+        && list.split(',').any(|app| {
+            let app = app.trim().to_lowercase();
+            app.strip_suffix(".exe").unwrap_or(&app) == name
+        })
+}
 pub struct Computer {
     ui: UIAutomation,
     targets: Vec<Target>,
@@ -754,6 +867,7 @@ pub struct Computer {
     items: HashMap<usize, Control>,
     seq: usize,
     bg: bool,
+    shared: Option<(isize, u32)>,
     images: bool,
     pub image: Option<String>,
     shot: Option<Shot>,
@@ -829,6 +943,7 @@ impl Computer {
             items: HashMap::new(),
             seq: 1000,
             bg: options["background"] == true,
+            shared: None,
             images: options["no_image"] != true,
             image: None,
             shot: None,
@@ -1087,8 +1202,31 @@ impl Computer {
         }
         Ok(())
     }
-    /// The user's mouse is taken only with consent, once per task and even when
-    /// confirmations are off. After a refusal Talking works with its own mouse.
+    /// Identify the foreground exception before starting the focus keeper.
+    pub fn prepare_input(&mut self, rt: &Core, actions: &[V]) -> Option<keeper::Keeper> {
+        self.shared = None;
+        if !self.single
+            && self.bg
+            && actions.iter().any(|a| {
+                let op = s(a, "action");
+                pointing(op) || matches!(op, "key" | "type")
+            })
+        {
+            if let Some((h, pid)) = self.identity() {
+                let options = rt.lock().options.clone();
+                if let Ok(name) = process_name(pid) {
+                    if shared_app(s(&options, "foreground_apps"), &name) {
+                        self.shared = Some((h, pid));
+                        return None;
+                    }
+                }
+            }
+        }
+        rt.keep()
+    }
+    fn shared_input(&self) -> bool {
+        self.bg && self.shared.is_some() && self.shared == self.identity()
+    }
     fn borrow(&mut self, rt: &Runtime) -> Result<bool> {
         if self.borrowed {
             return Ok(true);
@@ -1125,10 +1263,34 @@ impl Computer {
             Some(Aim::One(p) | Aim::Two(p, _)) => format!("{}, {}", p.x, p.y),
             _ => text.into(),
         };
-        rt.approve_step(
-            a,
-            &format!("Прямое управление · {before}\n{op} {detail}\nОкно выйдет на передний план."),
-        )?;
+        let message =
+            format!("Прямое управление · {before}\n{op} {detail}\nОкно выйдет на передний план.");
+        if self.shared_input() {
+            ensure!(
+                rt.ask(
+                    &format!(
+                        "{}\n{message}",
+                        tr("Разрешить общий ввод для одного действия?")
+                    ),
+                    None,
+                    false
+                )? == "yes",
+                Denied
+            );
+            check(&rt.stop)?;
+            if rt.overruled() {
+                return Err(Cut.into());
+            }
+            ensure!(
+                shared_app(
+                    s(&rt.lock().options, "foreground_apps"),
+                    &process_name(t.pid)?
+                ),
+                "Input settings changed"
+            );
+        } else {
+            rt.approve_step(a, &message)?;
+        }
         t.valid()?;
         unsafe {
             if IsIconic(h).as_bool() {
@@ -1315,7 +1477,11 @@ impl Computer {
         }
         let direct = pointing(op) || matches!(op, "type" | "key" | "focus");
         // The user has moved the mouse between two direct steps and takes over.
-        if run.done > 0 && !self.bg && direct && moved(self.cursor, cursor()) {
+        if run.done > 0
+            && (!self.bg || self.shared_input())
+            && direct
+            && moved(self.cursor, cursor())
+        {
             bail!("Ты взял управление мышью. Остановился.")
         }
         // A page opened to point something out is never clicked or typed into.
@@ -1328,8 +1494,9 @@ impl Computer {
         match self.act(rt, a) {
             Ok(()) => {
                 run.done += 1;
-                run.quiet |=
-                    self.bg && (pointing(op) && op != "hover" || matches!(op, "type" | "key"));
+                run.quiet |= self.bg
+                    && !self.shared_input()
+                    && (pointing(op) && op != "hover" || matches!(op, "type" | "key"));
                 self.cursor = cursor();
                 Ok(true)
             }
@@ -1387,6 +1554,7 @@ impl Computer {
         if let Some(v) = self.said.take() {
             state["note"] = json!(v)
         }
+        state["completed_steps"] = json!(done);
         if halted {
             state["note"] = json!(format!(
                 "Пользователь прервал серию. Выполнено шагов: {done}"
@@ -1539,14 +1707,14 @@ impl Computer {
                                     && !text.chars().any(char::is_control),
                             "Ввод одной строки до 1000 символов"
                         );
-                        if self.bg || !self.borrow(rt)? {
+                        if !self.shared_input() && (self.bg || !self.borrow(rt)?) {
                             self.virtual_step(rt, &t, a)?
                         } else {
                             self.direct(rt, &t, a)?
                         }
                     }
                     op if pointing(op) => {
-                        if self.bg || !self.borrow(rt)? {
+                        if !self.shared_input() && (self.bg || !self.borrow(rt)?) {
                             self.virtual_step(rt, &t, a)?
                         } else {
                             self.direct(rt, &t, a)?
@@ -1642,6 +1810,12 @@ impl Computer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn foreground_exceptions_are_exact() {
+        assert!(shared_app("winword.exe, EDITOR.EXE", "editor"));
+        assert!(!shared_app("winword.exe", "word"));
+        assert!(!shared_app("*", "editor"));
+    }
     #[test]
     fn protected_apps() {
         for name in [

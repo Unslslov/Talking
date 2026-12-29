@@ -296,9 +296,9 @@ async function interact({action,id,text,stamp,real,once}) {
         await all()
         // Nobody has taken it, so the next way is tried at once.
         if (!way()) continue
-        if (await typed()) return {}
+        if (await typed() && e.isConnected) return {verified:true}
         // Something else has appeared: trying again could write it twice.
-        if (plain(e.innerText)!==before) return {note:'В поле теперь не тот текст, который вводился. Проверь его.'}
+        if (!e.isConnected || plain(e.innerText)!==before) return {error:'В поле теперь не тот текст, который вводился. Проверь его.'}
       }
       return {error:'Поле не приняло текст.'}
     } else {
@@ -308,6 +308,12 @@ async function interact({action,id,text,stamp,real,once}) {
     }
     e.dispatchEvent(new Event('input',{bubbles:true}))
     e.dispatchEvent(new Event('change',{bubbles:true}))
+    // Controlled inputs may restore the old value after the input handler.
+    // Check the original node before allowing another step such as Submit.
+    await new Promise(resolve=>setTimeout(resolve,80))
+    if (!e.isConnected || e.value!==text.replace(/\r\n?/g,'\n'))
+      return {error:'Поле не подтвердило ввод. Серия остановлена.'}
+    return {verified:true}
   } else if (action==='enter') {
     if (e.form && e.tagName==='INPUT') e.form.requestSubmit()
     else for (const type of ['keydown','keypress','keyup'])
@@ -689,7 +695,7 @@ async function perform(q) {
   if (q.expectedView && q.expectedView!==version) throw Error('Страница изменилась. Выбери элемент заново.')
   if (q.action==='file') return await file(q)
   if (q.action==='download') return await brought()
-  let status='', note='', images, others, found, play=false
+  let status='', note='', images, others, found, play=false, valueVerified
   const was=current===undefined ? undefined : await chrome.tabs.get(current).catch(()=>{}), since=Date.now()
   if (q.action==='open') {
     const url=web(q.text)
@@ -735,10 +741,11 @@ async function perform(q) {
     if (!['click','fill','enter','right','hover','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
     const result=await inject(current,{...q,stamp:version})
     images=result.images;play=!!result.play;note=result.note||''
+    if (q.action==='fill') valueVerified=result.verified===true
     if (q.more && q.expectedView && !result.stale && !result.link && !result.press && !result.note && !result.play) {
       // Preserve the original element references and their labels for the next step.
       await sleep(60)
-      return {partial:true}
+      return {partial:true,valueVerified}
     }
     if (result.link) await follow(result.link)
     if (result.press) status=await press(q.id,'',q.accept===true)
@@ -783,7 +790,7 @@ async function perform(q) {
   for (const n of [...owned,...lent]) {
     try {const t=await check(n);tabs.push([n,t.title?.slice(0,100)])} catch {forget(n)}
   }
-  return {...view,tabId:id,viewStamp:version,images,status,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
+  return {...view,tabId:id,viewStamp:version,images,status,valueVerified,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
 }
 async function connect() {
   if (port || !await chrome.permissions.contains({origins}) || port) return

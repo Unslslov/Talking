@@ -248,6 +248,18 @@ fn tasks() -> Result<()> {
         );
     }
 
+    // Missing postcondition gets a read-only refresh, never a second write.
+    play(
+        share.clone(),
+        json!([{"action":"click","id":1,"expect":"BUTTON Saved"}]),
+        one("nothing"),
+    );
+    let (state, message) = pause(&rt);
+    assert_eq!(state, "error", "{message}");
+    assert_eq!(done("click"), 1);
+    assert_eq!((done("active"), done("inspect")), (1, 1));
+    assert!(message.contains("BUTTON Saved"), "{message}");
+
     // Leaving the browser needs one answer, and a refusal does not end the task.
     let leave = json!([{"action":"files","text":"отчёт"},{"action":"switch","text":"computer"}]);
     play(share.clone(), leave, V::Null);
@@ -281,7 +293,7 @@ fn tasks() -> Result<()> {
     Ok(())
 }
 
-/// Explicit opt-in only. Synthetic views, no screen capture or action execution.
+/// Explicit opt-in only. Only controls from a fresh child WinForms fixture are sent or clicked.
 #[test]
 #[ignore = "set TALKING_FREE_BENCH=1 to compare the public MiMo endpoint with ACP"]
 fn free_benchmark() -> Result<()> {
@@ -295,18 +307,26 @@ fn free_benchmark() -> Result<()> {
     let mut client = None;
     let mut successes = [0, 0];
     let mut enabled = [true, true];
-    for (i, id) in [7, 2, 5, 3, 9].into_iter().enumerate() {
-        let prompt = format!(
-            r#"Это тест без инструментов. Найди кнопку Настройки. Верни только JSON с полями action (click) и id (число). Элементы: [[{id},"Настройки"],[10,"Выход"]]"#
-        );
+    let mut times = [vec![], vec![]];
+    let tasks = [
+        "Открой параметры.",
+        "Сохрани черновик.",
+        "Перейди на следующую страницу.",
+        "Отсортируй по дате.",
+        "Отмени операцию.",
+    ];
+    for (i, (goal, task)) in pc::bench::LABELS.into_iter().zip(tasks).enumerate() {
         for n in [i % 2, 1 - i % 2] {
             if !enabled[n] {
                 continue;
             }
             let metrics = metrics::Metrics::default().for_request("step");
+            let fixture = pc::bench::Fixture::start()?;
             let start = Instant::now();
+            let result=fixture.trial(goal,|rows|{
+            let prompt=format!("Тест без инструментов. {task} Верни только JSON с action click и числовым id. Кнопки: {rows}");
             let cut = || start.elapsed() > Duration::from_secs(30);
-            let result = if n == 0 {
+            let reply = if n == 0 {
                 direct::prompt(model, &mut talk, &prompt, None, &stop, &cut, None, &metrics)
             } else {
                 if client.is_none() {
@@ -316,11 +336,14 @@ fn free_benchmark() -> Result<()> {
                     .as_mut()
                     .unwrap()
                     .prompt(&prompt, None, &stop, &cut, &metrics)
-            };
-            let elapsed = start.elapsed();
-            let ok = result.as_ref().is_ok_and(|v| {
-                agent::parse(s(v, "answer")).is_ok_and(|a| a["action"] == "click" && a["id"] == id)
+            }?;
+            Ok(agent::parse(s(&reply,"answer")).ok().filter(|a|a["action"]=="click").and_then(|a|a["id"].as_u64()).unwrap_or_default() as usize)
             });
+            let elapsed = start.elapsed();
+            let ok = matches!(result, Ok(true));
+            if ok {
+                times[n].push(elapsed.as_millis());
+            }
             successes[n] += usize::from(ok);
             if let Err(e) = result {
                 let reason = e
@@ -340,6 +363,14 @@ fn free_benchmark() -> Result<()> {
                 metrics.summary(elapsed)
             );
         }
+    }
+    for (label, data) in ["Direct", "Harness"].into_iter().zip(&mut times) {
+        data.sort_unstable();
+        println!(
+            "{label} successes={} median_ms={:?}",
+            data.len(),
+            data.get(data.len() / 2)
+        );
     }
     ensure!(successes == [5, 5], "Correct replies {successes:?}");
     Ok(())

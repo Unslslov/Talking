@@ -256,6 +256,14 @@ fn serial(a: &V, mode: &str) -> Result<()> {
 fn clean(a: &mut V) -> Result<()> {
     let a = a.as_object_mut().context("Некорректный шаг")?;
     // Only Talking may mark a step as confirmed.
+    if let Some(label) = a.get("expect") {
+        ensure!(
+            label
+                .as_str()
+                .is_some_and(|v| (1..=145).contains(&v.trim().chars().count())),
+            "Invalid expected label"
+        );
+    }
     a.remove("confirmed");
     a.remove("under");
     Ok(())
@@ -352,6 +360,19 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
     let mut last = V::Null;
     for i in 0..list.len() {
         let a = &mut list[i];
+        if let Some(expected) = a["expect"].as_str() {
+            let col = if mode == "chrome" { 1 } else { 2 };
+            ensure!(
+                a["action"] == "click"
+                    && mode != "ubuntu"
+                    && !state["controls"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|r| r[col] == expected.trim()),
+                "Expected a new label after click"
+            );
+        }
         if let Some(n) = a["id"].as_str().and_then(|v| v.trim().parse::<u64>().ok()) {
             a["id"] = json!(n)
         }
@@ -1112,6 +1133,8 @@ fn look() -> V {
 impl Work<'_> {
     fn run(mut self) -> Result<String> {
         let rt = self.rt;
+        let mut audit = progress::Audit::default();
+        let mut served = None;
         for step in 1..=STEPS {
             self.step = step;
             check(&rt.stop)?;
@@ -1128,6 +1151,35 @@ impl Work<'_> {
             let mut view = self.act()?;
             rt.lock().step = step;
             self.recall(&mut view.state);
+            let executed: Option<Vec<V>> = served.take();
+            audit.record(
+                self.mode,
+                executed.as_deref().unwrap_or(&self.acts),
+                &mut view.state,
+            );
+            if let Some(name) = audit.missing.clone() {
+                ensure!(
+                    !view.state["error"].is_string(),
+                    progress::Halt(format!(
+                        "Не удалось подтвердить результат. Ожидался элемент «{name}»"
+                    ))
+                );
+                wait(rt, 1)?;
+                self.acts = vec![look()];
+                let previous = view.state["verification"].clone();
+                view = self.act()?;
+                self.recall(&mut view.state);
+                audit.record(self.mode, &self.acts, &mut view.state);
+                ensure!(
+                    audit.missing.is_none() && !view.state["error"].is_string(),
+                    progress::Halt(format!(
+                        "Не удалось подтвердить результат. Ожидался элемент «{name}»"
+                    ))
+                );
+                view.state["verification"] = previous;
+                view.state["verification"]["outcome"] = json!("verified");
+                view.state["verification"]["waiting_for"] = V::Null;
+            }
             self.count(&view.state)?;
             let intro = self.brief(view.rules);
             rt.lock().trail = json!({
@@ -1171,6 +1223,7 @@ impl Work<'_> {
             }
             let past = self.history.clone();
             if self.serve(&view.state)? {
+                served = Some(vec![self.acts[0].clone()]);
                 remember(&mut self.history, &self.acts[0]);
                 self.acts = vec![look()];
                 continue;
@@ -1196,7 +1249,7 @@ impl Work<'_> {
                 }
                 accepted += 1;
                 // A submission may navigate or change the meaning of the next step.
-                if self.progress.once {
+                if self.progress.once || a["expect"].is_string() {
                     break;
                 }
             }
@@ -1231,7 +1284,12 @@ impl Work<'_> {
                 spent = live.spent;
                 live._keep.take()
             }
-            None if acts[0]["action"] != "inspect" => rt.keep(),
+            None if acts[0]["action"] != "inspect" => match self.pc.as_mut() {
+                Some(pc) if !matches!(self.mode.as_str(), "chrome" | "ubuntu") => {
+                    pc.prepare_input(rt, acts)
+                }
+                _ => rt.keep(),
+            },
             None => None,
         };
         let mut image = None;
@@ -1397,7 +1455,7 @@ impl Work<'_> {
         } else {
             include_str!("../prompts/batch.txt")
         };
-        format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits}{} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния.",include_str!("../prompts/end.txt"),lang::speech())
+        format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits}{} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния. Для click с известной новой подписью добавляй expect с её точным текстом. verification.observed означает изменение, unconfirmed — нет доказательства. Не выдавай их за подтверждение и не повторяй запись вслепую.",include_str!("../prompts/end.txt"),lang::speech())
     }
     /// Asks the model for the next steps. A series in Windows runs while it is
     /// still being written and stays in `live`.
@@ -1678,15 +1736,49 @@ fn fly(
             return Ok(false);
         }
         consent(rt, mode, state, Some(pc), &mut a)?;
+        if pc::pointing(s(&a, "action")) || matches!(s(&a, "action"), "key" | "type") {
+            live._keep.take();
+            live._keep = pc.prepare_input(rt, std::slice::from_ref(&a));
+        }
         let go = pc.advance(rt, &mut live.run, &a)?;
         if go {
             live.acts.push(a)
         }
-        Ok(go)
+        Ok(go && live.acts.last().is_none_or(|a| !a["expect"].is_string()))
     })();
     live.spent += begin.elapsed();
     result
 }
+pub(crate) fn isolated(
+    purpose: &'static str,
+    rt: &Runtime,
+    prompt: &str,
+    stop: &AtomicBool,
+    model: &str,
+) -> Result<V> {
+    ensure!(rt.lock().options["model"] == model, "Model changed");
+    let metrics = metrics::Metrics::default().for_request(purpose);
+
+    check(stop)?;
+    let reply = if rt.straight() {
+        direct::prompt(
+            model,
+            &mut vec![],
+            prompt,
+            None,
+            stop,
+            &|| false,
+            None,
+            &metrics,
+        )?
+    } else {
+        acp::Client::open(model, &V::Null, stop)?.prompt(prompt, None, stop, &|| false, &metrics)?
+    };
+    check(stop)?;
+    let value = agent::parse(s(&reply, "answer"))?;
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

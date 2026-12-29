@@ -124,7 +124,7 @@ async function main() {
     const tool = async (name, args = {}) =>
       (await rpc("tools/call", { name, arguments: args })).structuredContent;
     await rpc("initialize", { protocolVersion: "2025-11-25" });
-    assert.equal((await rpc("tools/list")).tools.length, 28);
+    assert.equal((await rpc("tools/list")).tools.length, 30);
     assert.equal((await tool("status")).auto, false);
     assert.ok((await tool("list_sources")).files["native/src/main.rs"]);
     await assert.rejects(tool("read_source", { path: "../private" }));
@@ -153,6 +153,22 @@ async function main() {
     assert.equal(await page.locator("#word").textContent(), "Орбита");
     assert.equal(await page.locator("#voice").isChecked(), false);
     await page.locator("#settings").click();
+    await page.click("[data-section=voice]");
+    await page.locator("#listCables").click();
+    await page.waitForFunction(
+      () =>
+        document.querySelector("#cables").options.length > 1 ||
+        document.querySelector("#routeState").textContent.length > 0,
+    );
+    const outputs = await page.locator("#cables option").count();
+    if (outputs === 1)
+      assert.equal(
+        await page.locator("#routeState").textContent(),
+        "No virtual cable found",
+      );
+    assert.equal(await page.locator("#cables").inputValue(), "");
+    assert.equal(await page.locator("#endVoice").isVisible(), false);
+    console.log("Virtual output discovery OK", outputs - 1);
     await page.click("[data-section=permissions]");
     await page.locator("[name=no_edit]").check();
     await page.locator("#options button.primary").click();
@@ -476,6 +492,10 @@ async function main() {
           $timer.Interval=650
           $timer.Add_Tick({$timer.Stop();$menu.Text='Preferences'})
           $menu.Add_Click({[Console]::WriteLine('menu-click');$timer.Start()})
+          $query=New-Object Windows.Forms.TextBox
+          $query.Top=190
+          $query.AccessibleName='Query'
+          $form.Controls.Add($query)
           $stepButton=New-Object Windows.Forms.Button
           $stepButton.Top=120
           $stepButton.Width=125
@@ -580,6 +600,50 @@ async function main() {
       const other = await bind(twins.find((w) => w.h !== selected.h));
       assert.equal((await tool("list_workspaces")).workspaces.length, 2);
       await page.locator("#releaseSpaces").waitFor();
+      const plans = [];
+      for (const [w, text] of [
+        [workspace, "parallel one"],
+        [other.workspace, "parallel two"],
+      ]) {
+        const ticket = await tool("plan_window", { workspace: w, text });
+        plans.push([ticket, text]);
+        await page
+          .locator("#question")
+          .getByText(new RegExp(text))
+          .first()
+          .waitFor();
+        await page.locator("#allow").click();
+      }
+      for (const [ticket] of plans)
+        assert.equal(
+          (await tool("window_plan_status", ticket)).state,
+          "running",
+        );
+      await assert.rejects(
+        tool("window_plan_status", { workspace, plan: plans[1][0].plan }),
+        /Unknown plan/,
+      );
+      await assert.rejects(
+        tool("plan_window", { workspace, text: "collision" }),
+        /busy/,
+      );
+      await page
+        .locator("#question")
+        .getByText(/verified planner value/)
+        .first()
+        .waitFor();
+      await page.locator("#allow").click();
+      for (const [ticket, text] of plans) {
+        let result;
+        for (let i = 0; i < 100; i++) {
+          result = await tool("window_plan_status", ticket);
+          if (result.state !== "running") break;
+          await wait(100);
+        }
+        assert.equal(result.state, "done", JSON.stringify(result));
+        assert.equal(result.text, text);
+        assert.equal(result.steps, text === "parallel one" ? 1 : 0);
+      }
       const outsider = require("node:child_process").spawnSync(
         path.join(dir, "talking-bridge.exe"),
         ["--mcp"],
@@ -1069,6 +1133,30 @@ async function main() {
       .waitFor({ timeout: 8000 });
     assert.equal(clicks.filter((c) => c === "step-click").length, 7);
     assert.equal((await tool("status")).walk, false);
+    await openMemory();
+    fs.writeFileSync(path.join(temp, "user-step"), "reset");
+    await page.locator(".routeActions summary").click();
+    await page
+      .getByPlaceholder("Fill first · field label")
+      .first()
+      .fill("Query");
+    await page
+      .getByPlaceholder("Only if visible · exact label")
+      .nth(1)
+      .fill("Missing");
+    await page.getByText("Save run settings").click();
+    await page.getByPlaceholder("Value for this run").fill("ephemeral-test");
+    await page.locator("#lessons").getByText("Run steps").click();
+    for (const pattern of [/Fill field/, /Run step 1/]) {
+      await page.locator("#question").getByText(pattern).first().waitFor();
+      await page.locator("#allow").click();
+    }
+    await page
+      .locator("#latest")
+      .getByText(/Steps completed/)
+      .waitFor();
+    assert.equal(clicks.filter((c) => c === "step-click").length, 8);
+    assert.ok(!fs.readFileSync(memoryFile, "utf8").includes("ephemeral-test"));
     await openMemory();
     await page.locator("#lessons").getByText("Forget").click();
     await page.locator("#emptyMemory").waitFor();

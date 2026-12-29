@@ -1,15 +1,83 @@
 //! A repeated proposal is a reason to look again, never a probe by clicking.
 use super::*;
 
+// UIA recycles numeric handles. Never count a fresh id as evidence of a change.
+#[derive(Default)]
+pub struct Audit {
+    previous: Option<V>,
+    pub missing: Option<String>,
+}
+impl Audit {
+    pub fn record(&mut self, mode: &str, actions: &[V], state: &mut V) {
+        let controls = state["controls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(V::as_array)
+            .map(|r| &r[1.min(r.len())..])
+            .collect::<Vec<_>>();
+        let label = if mode == "chrome" { 0 } else { 1 };
+        let count = |rows: &V, name: &str| {
+            rows.as_array()
+                .into_iter()
+                .flatten()
+                .filter(|row| row[label] == name)
+                .count()
+        };
+        let now = json!({"mode":mode,"url":state["url"],"title":state["title"],"tab":state["tabId"],"rows":controls,"media":state["media"],"text":state["text"],"windows":state["windows"]});
+        let Some(old) = self.previous.replace(now.clone()) else {
+            return;
+        };
+        if let Some(name) = &self.missing {
+            if old["mode"] == mode && count(&now["rows"], name) == 1 {
+                self.missing = None;
+            }
+        }
+        let expected = actions
+            .last()
+            .map(|a| s(a, "expect").trim())
+            .unwrap_or_default();
+        if !expected.is_empty() {
+            self.missing = Some(expected.into());
+        }
+        let result = if state["error"].is_string()
+            || state["terminal"]["code"].as_i64().is_some_and(|n| n != 0)
+        {
+            "error"
+        } else if !expected.is_empty() {
+            if count(&old["rows"], expected) == 0 && count(&now["rows"], expected) == 1 {
+                self.missing = None;
+                "verified"
+            } else {
+                "unconfirmed"
+            }
+        } else if actions.len() == 1
+            && actions[0]["action"] == "fill"
+            && (matches!(mode, "computer" | "window") && state["completed_steps"] == 1
+                || mode == "chrome" && state["valueVerified"] == true)
+        {
+            "verified"
+        } else if state["terminal"].is_object()
+            || state["files"].is_object()
+            || state["note"]["installed"].is_boolean()
+            || now != old
+        {
+            "observed"
+        } else {
+            "unconfirmed"
+        };
+        state["verification"] = json!({"outcome":result,"actions":actions.iter().map(|a|s(a,"action")).collect::<Vec<_>>(),"waiting_for":self.missing});
+    }
+}
 pub const STUCK: &str = "Интерфейс не изменился. Остановился, чтобы не повторять действие.";
 pub const SENT: &str =
     "Не могу подтвердить результат отправки. Проверь его вручную, повторять не буду.";
 
 #[derive(Debug)]
-pub struct Halt(&'static str);
+pub struct Halt(pub String);
 impl std::fmt::Display for Halt {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
+        f.write_str(&self.0)
     }
 }
 impl std::error::Error for Halt {}
@@ -101,7 +169,7 @@ impl Progress {
             } else {
                 target.clone()
             };
-            ensure!(!self.submitted.contains(&destination), Halt(SENT));
+            ensure!(!self.submitted.contains(&destination), Halt(SENT.into()));
             self.submitted.push(destination);
         }
         // Strip transient UIA IDs, cursor positions, frames, status and timing.
@@ -131,7 +199,7 @@ impl Progress {
         };
         let signature = json!([target, op, at, arg, shape, state["media"]["playing"]]);
         if self.recent.contains(&signature) {
-            ensure!(!self.checked.contains(&signature), Halt(STUCK));
+            ensure!(!self.checked.contains(&signature), Halt(STUCK.into()));
             self.waiting = true;
             self.checked.push(signature);
             return Ok(false);
@@ -165,6 +233,24 @@ mod tests {
             &json!({"action":"click","id":id}),
             Some((3, 4)),
         )
+    }
+    #[test]
+    fn checks_new_labels_not_ids() {
+        let mut audit = Audit::default();
+        for (i, name, want) in [
+            (1, "Open", ""),
+            (2, "Open", "unconfirmed"),
+            (3, "Saved", "verified"),
+        ] {
+            let mut state = json!({"controls":[[i,"Button",name]]});
+            audit.record(
+                "window",
+                &[json!({"action":"click","expect":"Saved"})],
+                &mut state,
+            );
+            assert_eq!(s(&state["verification"], "outcome"), want);
+        }
+        assert!(audit.missing.is_none());
     }
     #[test]
     fn unchanged_success_is_not_replayed() {

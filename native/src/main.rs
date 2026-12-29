@@ -25,6 +25,7 @@ mod pc;
 mod phone;
 mod policy;
 mod process;
+mod realtime;
 mod remarks;
 mod risk;
 mod sandbox;
@@ -70,7 +71,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","talk":false,"duplex":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_new":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"foreground_apps":"","live":true,"theme":"dark","talk":false,"duplex":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_new":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -294,6 +295,7 @@ struct State {
 }
 struct Runtime {
     output: Mutex<Option<loopback::Session>>,
+    cable: Mutex<String>,
     playback: Mutex<duplex::Playback>,
     spaces: pc::workspace::Hub,
     link: Mutex<Option<acp::Client>>,
@@ -1270,8 +1272,37 @@ impl Runtime {
                 }
                 return Ok(V::Null);
             }
+            "voice_offer" => return realtime::answer(a),
+            "voice_outputs" => return duplex::outputs(),
+            "voice_route" => {
+                let name = s(a, "name");
+                if !name.is_empty() {
+                    ensure!(
+                        duplex::outputs()?
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|v| v == name),
+                        "Audio output unavailable"
+                    );
+                }
+                *self.cable.lock().unwrap() = name.into();
+                self.silence();
+                return Ok(V::Null);
+            }
+            "route_rules" => {
+                lessons::configure(s(a, "route"), &a["rules"])?;
+                return Ok(lessons::list());
+            }
             "replay" | "execute_route" => {
-                let route = lessons::saved_route(s(a, "route"))?;
+                let mut route = lessons::saved_route(s(a, "route"))?;
+                if op == "execute_route" && route.get("rules").is_some() {
+                    ensure!(
+                        route["rules"] == a["rules"],
+                        "Параметры изменились. Открой память заново"
+                    );
+                    route["values"] = a["values"].clone();
+                }
                 let name = s(&route, "how").to_owned();
                 return self.start_checked(
                     &name,
@@ -1426,6 +1457,7 @@ async fn command(
 fn fresh(app: AppHandle, options: V) -> Core {
     Arc::new(Runtime {
         output: Mutex::default(),
+        cable: Default::default(),
         playback: Default::default(),
         spaces: Default::default(),
         app,

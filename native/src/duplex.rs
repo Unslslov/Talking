@@ -109,12 +109,13 @@ impl Runtime {
         if volume == 0 {
             return;
         }
+        let output = self.cable.lock().unwrap().clone();
         let id = self.playback.lock().unwrap().start(&text);
         drop(d);
         self.sync();
         let rt = self.app.state::<Core>().inner().clone();
         thread::spawn(move || {
-            let result = play(&text, volume, || {
+            let result = play(&text, volume, &output, || {
                 let p = rt.playback.lock().unwrap();
                 !p.speaking || p.generation != id
             });
@@ -128,7 +129,39 @@ impl Runtime {
         });
     }
 }
-fn play(text: &str, volume: u16, mut stop: impl FnMut() -> bool) -> Result<()> {
+fn cables() -> Result<Vec<(String, ISpObjectToken)>> {
+    unsafe {
+        let category: ISpObjectTokenCategory =
+            CoCreateInstance(&SpObjectTokenCategory, None, CLSCTX_INPROC_SERVER)?;
+        category.SetId(SPCAT_AUDIOOUT, false)?;
+        let list = category.EnumTokens(PCWSTR::null(), PCWSTR::null())?;
+        let mut out = vec![];
+        let mut count = 0;
+        list.GetCount(&mut count)?;
+        for i in 0..count {
+            let token = list.Item(i)?;
+            let Ok(raw) = token.GetStringValue(PCWSTR::null()) else {
+                continue;
+            };
+            let name = raw.to_string();
+            CoTaskMemFree(Some(raw.0.cast()));
+            let name = name?;
+            let n = name.to_lowercase();
+            if n.contains("cable") || n.contains("voicemeeter") {
+                out.push((name, token));
+            }
+        }
+        Ok(out)
+    }
+}
+pub fn outputs() -> Result<V> {
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+    let names =
+        cables().map(|list| json!(list.into_iter().map(|(name, _)| name).collect::<Vec<_>>()));
+    unsafe { CoUninitialize() };
+    names
+}
+fn play(text: &str, volume: u16, output: &str, mut stop: impl FnMut() -> bool) -> Result<()> {
     struct Com;
     impl Drop for Com {
         fn drop(&mut self) {
@@ -150,6 +183,12 @@ fn play(text: &str, volume: u16, mut stop: impl FnMut() -> bool) -> Result<()> {
         };
         if let Ok(voice) = category.EnumTokens(lang, PCWSTR::null())?.Item(0) {
             speaker.SetVoice(&voice)?
+        }
+        if !output.is_empty() {
+            let mut devices = cables()?.into_iter().filter(|(name, _)| name == output);
+            let (_, token) = devices.next().context("Audio output unavailable")?;
+            ensure!(devices.next().is_none(), "Ambiguous audio output");
+            speaker.SetOutput(&token, true)?;
         }
         speaker.SetVolume(volume)?;
         let utf: Vec<_> = text.encode_utf16().chain([0]).collect();
@@ -211,13 +250,13 @@ mod tests {
     #[test]
     #[ignore = "requires Windows SAPI and an audio endpoint"]
     fn silent_output() -> Result<()> {
-        play("Привет", 0, || false)?;
+        play("Привет", 0, "", || false)?;
         let start = Instant::now();
         let text = "This is an interruption test. ".repeat(20);
         let mut p = Playback::default();
         p.start(&text);
         let mut interrupted = false;
-        play(&text, 0, || {
+        play(&text, 0, "", || {
             if start.elapsed() > Duration::from_millis(180) {
                 assert!(!p.heard("let me ask something", start));
                 interrupted = true;

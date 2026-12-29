@@ -369,36 +369,12 @@ pub fn answer(rt: &Runtime, a: &V) -> Result<V> {
         json!({"question":question,"transcript":lines})
     );
     let model = s(&rt.lock().options, "model").to_owned();
-    let result = request(rt, &prompt, &stop, &model).and_then(|value| {
+    let result = agent::isolated("transcript", rt, &prompt, &stop, &model).and_then(|value| {
         ensure!(value["action"] == "answer", "Ожидался текстовый ответ");
         Ok(json!({"key":key,"text":value["text"]}))
     });
     update(rt, &key, |s| s.asking = false);
     result
-}
-
-fn request(rt: &Runtime, prompt: &str, stop: &AtomicBool, model: &str) -> Result<V> {
-    ensure!(rt.lock().options["model"] == model, "Model changed");
-    let metrics = metrics::Metrics::default().for_request("transcript");
-
-    check(stop)?;
-    let reply = if rt.straight() {
-        direct::prompt(
-            model,
-            &mut vec![],
-            prompt,
-            None,
-            stop,
-            &|| false,
-            None,
-            &metrics,
-        )?
-    } else {
-        acp::Client::open(model, &V::Null, stop)?.prompt(prompt, None, stop, &|| false, &metrics)?
-    };
-    check(stop)?;
-    let value = agent::parse(s(&reply, "answer"))?;
-    Ok(value)
 }
 
 #[cfg(test)]

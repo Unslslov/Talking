@@ -163,7 +163,7 @@ pub(super) fn run(rt: Core, key: String, stop: Arc<AtomicBool>) {
                 rt.emit("output", session.view());
                 prompt
             };
-            let result = request(&rt, &prompt, &stop, &model);
+            let result = agent::isolated("transcript", &rt, &prompt, &stop, &model);
             if stop.load(SeqCst) {
                 return;
             }

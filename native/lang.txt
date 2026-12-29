@@ -481,3 +481,13 @@ MCP · Разрешить агенту читать элементы окна и
 Микрофон => Microphone
 Поле не ответило => Field did not respond
 Выделение не подтверждено => Selection not confirmed
+Проверь параметры сценария => Check the run settings
+Параметры изменились. Открой память заново => Settings changed. Reopen Memory
+Введи значение параметра => Enter a value for this run
+Заполнить поле => Fill field
+Значение поля не подтверждено => Field value could not be verified
+Пропускаю шаг => Skipping step
+Условия не совпали. Действий не было => No conditions matched. Nothing was run
+
+Разрешить общий ввод для одного действия? => Allow shared input for one action?
+Поле не подтвердило ввод => Field value could not be verified

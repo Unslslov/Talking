@@ -4,6 +4,15 @@ import sys
 import time
 
 def generate(prompt):
+    if prompt.startswith("WINDOW_PLAN."):
+        data=json.loads(prompt.split("Задача и наблюдения: ")[1])
+        task=data["task"]
+        if not data["verified"]:
+            time.sleep(2)
+            if task=="parallel one":
+                item=next(c for c in data["window"]["controls"] if c["name"]=="Query")
+                return dict(action="fill",element=item["element"],text="verified planner value")
+        return dict(action="done",text=task)
     if "Talking запоминает короткие подсказки" in prompt and "Open options → Apply options" in prompt:
         return dict(keep=[0])
     if prompt.startswith("Режим «По шагам»"):

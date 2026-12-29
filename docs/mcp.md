@@ -28,7 +28,7 @@ Call `status` and check `connected`. The tools work only while the main app is r
 
 ## Direct Windows workspaces
 
-Restart the desktop app and reconnect the MCP client after upgrading both executables. These calls use the local named pipe and Windows UI Automation. They do not invoke a planner or take screenshots. The separate `run_task` command still uses the selected environment and one task at a time.
+Restart the desktop app and reconnect the MCP client after upgrading both executables. These calls use the local named pipe and Windows UI Automation. Direct operations stay local. Only `plan_window` requests window planning from the selected model. The separate `run_task` command still uses the selected environment and one task at a time.
 
 | Tool | Arguments and result |
 | --- | --- |
@@ -45,6 +45,14 @@ Restart the desktop app and reconnect the MCP client after upgrading both execut
 | `list_tasks` | Returns recent Talking task IDs and states, newest first. Direct window operations return synchronously and do not create planner jobs. |
 
 Window bounds use Windows desktop coordinates. Controls and virtual pointers use physical pixels relative to the window's top left. A pointer is a numbered overlay. Use a control ID for accessible controls or send a reviewed gesture at the current cursor position inside the client area. A workspace is a window binding, not an isolated virtual machine. Different MCP processes can monitor different windows concurrently. One bridge processes requests in order. A maximum of 16 workspaces and eight pointers per workspace is supported.
+
+### Parallel plans
+
+Call `plan_window` with `{"workspace":"…","text":"Open options"}`. Pass the returned object unchanged to `window_plan_status` on the same connection. It returns `state` (`running`, `done` or `error`), a verified step count in `steps`, and the final reply or error in `text`. Keep the connection open. Only the latest ticket for each workspace is valid.
+
+Each plan requests consent before sending the task, visible control metadata and step history to the selected model. Keep secrets out of the task and window. Requests can cost money. A plan may read the window, click an identified control with an expected new label, or fill a field and verify its value. Every write needs separate approval. An uncertain write ends the plan. If the window changes while the model prepares its final answer, Talking can request a fresh answer once. Further writes are blocked during that refresh. There are at most 12 writes.
+
+Start plans on different windows before polling them. Model requests can overlap. Approval prompts appear one at a time. While a plan owns a workspace, direct actions and additional plans there are blocked. Close the workspace to revoke it. Inspect again after planning to obtain a fresh revision.
 
 ### Cursor gestures
 

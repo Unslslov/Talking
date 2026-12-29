@@ -6,6 +6,7 @@
     <title>Talking</title>
   </head>
   <body>
+    <button type="button" id="endVoice" hidden>Stop voice sharing</button>
     <header class="top" data-tauri-drag-region>
       <button id="reset" title="New session" aria-label="New session">
         <i data-lucide="square-pen"></i><span>New session</span>
@@ -240,6 +241,40 @@
                 >As soon as Talking hears or gets this word, it stops, whatever
                 else is in the phrase.</small
               >
+              <div id="callPanel">
+                <strong>Voice in calls</strong>
+                <small
+                  >Get permission from participants. Select the matching cable
+                  output as the microphone in Discord or Zoom. This replaces
+                  your microphone.</small
+                >
+                <button type="button" id="listCables">
+                  Find virtual cables
+                </button>
+                <select id="cables" aria-label="Voice in calls">
+                  <option value="">Local playback</option>
+                </select>
+                <button type="button" id="routeVoice">
+                  Apply to spoken replies
+                </button>
+                <small role="status" id="routeState"></small>
+                <strong>OpenAI Realtime</strong>
+                <small
+                  >Paid session using OPENAI_API_KEY. Sends the microphone to
+                  OpenAI until stopped. Use headphones.</small
+                >
+                <label class="toggle"
+                  >Also send Realtime replies to the selected cable<input
+                    type="checkbox"
+                    id="shareRealtime"
+                /></label>
+                <button type="button" id="startVoice">
+                  Connect microphone to OpenAI
+                </button>
+                <button type="button" id="stopVoice" hidden>
+                  Stop voice sharing</button
+                ><small role="status" id="voiceState"></small>
+              </div>
               <div id="outputPanel">
                 <strong>Computer audio</strong>
                 <small
@@ -358,6 +393,16 @@
                 />
               </div>
               <div id="controls"></div>
+              <label
+                >Ask for shared input in these apps<input
+                  name="foreground_apps"
+                  maxlength="300"
+                  placeholder="winword.exe, example.exe"
+              /></label>
+              <small
+                >Computer mode only. Each pointer or keyboard action needs
+                approval and brings the app forward.</small
+              >
             </section>
             <section data-page="permissions">
               <div id="limits"></div>

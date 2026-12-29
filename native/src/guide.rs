@@ -365,14 +365,105 @@ impl View {
         Computer::new(Some(self.target.clone()), &options)?.barred(&a)?;
         Ok(id)
     }
+    fn branch(&self, rule: &V, index: usize) -> usize {
+        let name = s(rule, "when");
+        if !name.is_empty() && !self.items.iter().any(|c| c.name == name) {
+            return rule["otherwise"].as_u64().unwrap() as usize - 1;
+        }
+        index
+    }
+    fn field(&mut self, rt: &Core, name: &str, value: &str) -> Result<usize> {
+        let state = self.read(rt)?;
+        let mut fields = self.items.iter().enumerate().filter(|(_, c)| {
+            c.name == name && c.fill && c.e.get_control_type() == Ok(ControlType::Edit)
+        });
+        let id = fields.next().context("Поле недоступно")?.0;
+        ensure!(
+            fields.next().is_none(),
+            "Элемент сценария отсутствует или неоднозначен"
+        );
+        let a = json!({"action":"fill","id":id,"text":value,"effects":[]});
+        let options = rt.lock().options.clone();
+        policy::allowed(&options, "window", &a, &state)?;
+        let mut computer = Computer::new(Some(self.target.clone()), &options)?;
+        computer
+            .items
+            .insert(id, Control::inspect(self.items[id].e.clone())?);
+        computer.barred(&a)?;
+        Ok(id)
+    }
+    fn parameter(&mut self, rt: &Core, rule: &V, step: usize, value: &str) -> Result<()> {
+        let name = s(rule, "field");
+        ensure!(
+            !value.trim().is_empty()
+                && value.chars().count() <= 500
+                && !value.chars().any(char::is_control),
+            "Введи значение параметра"
+        );
+        let i = self.field(rt, name, value)?;
+        let e = &self.items[i].e;
+        let uid = e.get_runtime_id()?;
+        let bounds = area(e)?;
+        let old = e.get_pattern::<UIValuePattern>()?.get_value()?;
+        let prompt = format!(
+            "{} · {}\n{}\n{}",
+            tr("Заполнить поле"),
+            name,
+            self.title,
+            value
+        );
+        ensure!(
+            rt.ask(&prompt, None, false)? == "yes",
+            "Сценарий остановлен. Начни новую задачу"
+        );
+        rt.idle()?;
+        let i = self.field(rt, name, value)?;
+        ensure!(
+            self.branch(rule, step) == step && !rt.lock().paused,
+            CHANGED
+        );
+        let c = &self.items[i];
+        let pattern = c.e.get_pattern::<UIValuePattern>()?;
+        ensure!(
+            !uid.is_empty()
+                && c.e.get_runtime_id()? == uid
+                && area(&c.e)? == bounds
+                && pattern.get_value()? == old,
+            CHANGED
+        );
+        c.act(&self.ui, self.check(rt)?, true, "fill", value)?;
+        ensure!(
+            pattern.get_value()? == value,
+            "Значение поля не подтверждено"
+        );
+        Ok(())
+    }
     fn execute(&mut self, rt: &Core, route: &V) -> Result<String> {
         ensure!(
             self.place().as_deref() == route["place"].as_str(),
             "Открой программу или сайт сохранённого сценария"
         );
         let steps = route["steps"].as_array().context("Нет шагов")?;
+        let mut next_step = 0;
+        let mut clicks = 0;
         for (i, pair) in steps.iter().enumerate() {
+            if i < next_step {
+                continue;
+            }
             rt.idle()?;
+            let rule = &route["rules"][i];
+            if !s(rule, "when").is_empty() {
+                self.read(rt)?;
+                next_step = self.branch(rule, i);
+                if next_step != i {
+                    rt.note(format!("{} {}", tr("Пропускаю шаг"), i + 1));
+                    continue;
+                }
+            }
+            let name = s(rule, "field");
+            if !name.is_empty() {
+                self.parameter(rt, rule, i, route["values"][i].as_str().unwrap_or(""))?;
+            }
             let id = self.resolve(rt, pair)?;
             let e = &self.items[id].e;
             let uid = e.get_runtime_id()?;
@@ -405,7 +496,9 @@ impl View {
             let h = self.check(rt)?;
             ensure!(!rt.lock().paused, CHANGED);
             check(&rt.stop)?;
+            ensure!(self.branch(rule, i) == i, CHANGED);
             item.act(&self.ui, h, true, "click", "")?;
+            clicks += 1;
             // A click is never retried, even when its outcome is unknown.
             let start = Instant::now();
             loop {
@@ -413,10 +506,12 @@ impl View {
                 rt.idle()?;
                 let state = self.read(rt)?;
                 if before != self.actions
-                    && steps.get(i + 1).is_none_or(|next| {
-                        self.unique(next)
-                            .is_some_and(|n| state["controls"][n][3] == next[2])
-                    })
+                    && (!s(&route["rules"][i + 1], "field").is_empty()
+                        || !s(&route["rules"][i + 1], "when").is_empty()
+                        || steps.get(i + 1).is_none_or(|next| {
+                            self.unique(next)
+                                .is_some_and(|n| state["controls"][n][3] == next[2])
+                        }))
                 {
                     break;
                 }
@@ -425,6 +520,9 @@ impl View {
                     "Клик отправлен. Изменение не подтверждено, проверь результат"
                 );
             }
+        }
+        if clicks == 0 {
+            return Ok("Условия не совпали. Действий не было".into());
         }
         Ok("Шаги выполнены. Проверь результат".into())
     }
