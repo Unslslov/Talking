@@ -1,4 +1,6 @@
 use super::*;
+#[path = "progress.rs"]
+mod progress;
 use regex::Regex;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -92,12 +94,13 @@ fn passing(e: &anyhow::Error) -> bool {
 /// With a sink the finished steps of a series are handed over at once.
 fn turn(
     rt: &Runtime,
+    purpose: &'static str,
     prompt: &str,
     image: Option<&String>,
     mut sink: Option<&mut series::Sink>,
 ) -> Result<V> {
     for pause in [1, 4] {
-        match request(rt, prompt, image, again(&mut sink)) {
+        match request(rt, purpose, prompt, image, again(&mut sink)) {
             Err(e) if passing(&e) && !rt.stop.load(SeqCst) => {
                 rt.note(format!("Модель не ответила, повторяю · {e:#}"));
                 wait(rt, pause)?
@@ -105,7 +108,7 @@ fn turn(
             r => return r,
         }
     }
-    request(rt, prompt, image, sink)
+    request(rt, purpose, prompt, image, sink)
 }
 fn again<'a>(sink: &'a mut Option<&mut series::Sink>) -> Option<&'a mut series::Sink<'a>> {
     match sink {
@@ -123,12 +126,13 @@ fn wait(rt: &Runtime, seconds: u64) -> Result<()> {
 }
 fn request(
     rt: &Runtime,
+    purpose: &'static str,
     prompt: &str,
     image: Option<&String>,
     mut sink: Option<&mut series::Sink>,
 ) -> Result<V> {
     let image = image.filter(|_| !rt.blind());
-    let raw = match send(rt, prompt, image, again(&mut sink)) {
+    let raw = match send(rt, purpose, prompt, image, again(&mut sink)) {
         // Some models read only text. The task goes on by elements.
         Err(e) if image.is_some() && pictures(&e) => {
             {
@@ -136,7 +140,7 @@ fn request(
                 d.blind = s(&d.options, "model").to_owned()
             }
             rt.note("Эта модель не принимает изображения, работаю по элементам окна");
-            send(rt, prompt, None, sink)?
+            send(rt, purpose, prompt, None, sink)?
         }
         r => r?,
     };
@@ -151,18 +155,22 @@ fn pictures(e: &anyhow::Error) -> bool {
 }
 fn send(
     rt: &Runtime,
+    purpose: &'static str,
     prompt: &str,
     image: Option<&String>,
     sink: Option<&mut series::Sink>,
 ) -> Result<String> {
     // A pause lets the thought come to its end, only new words interrupt it.
     let cut = || rt.overruled();
+    let metrics = rt.lock().metrics.for_request(purpose);
     if rt.straight() {
         let (model, mut talk) = {
             let d = rt.lock();
             (s(&d.options, "model").to_owned(), d.talk.clone())
         };
-        let v = direct::prompt(&model, &mut talk, prompt, image, &rt.stop, &cut, sink)?;
+        let v = direct::prompt(
+            &model, &mut talk, prompt, image, &rt.stop, &cut, sink, &metrics,
+        )?;
         {
             let mut d = rt.lock();
             d.talk = talk;
@@ -194,7 +202,7 @@ fn send(
     }
     let client = link.as_mut().unwrap();
     let sid = client.sid.clone();
-    let result = client.prompt(prompt, image, &rt.stop, &cut);
+    let result = client.prompt(prompt, image, &rt.stop, &cut, &metrics);
     let clean = client.clean && result.as_ref().is_err_and(|e| e.is::<Cut>());
     if result.is_err() && !clean {
         // An unfinished answer would mix with the next one.
@@ -552,7 +560,7 @@ pub fn forget(rt: &Runtime) {
 pub fn early(rt: &Core, task: &str) {
     let options = {
         let d = rt.lock();
-        if d.busy || d.ask.is_some() || !d.auto {
+        if d.guide || d.busy || d.ask.is_some() || !d.auto {
             return;
         }
         rt.stop.store(false, SeqCst);
@@ -577,6 +585,7 @@ pub fn early(rt: &Core, task: &str) {
 type Reply = Result<(V, Vec<V>)>;
 /// The type of a request, asked for before the phrase was certainly over.
 pub struct Ahead {
+    metrics: metrics::Metrics,
     model: String,
     prompt: String,
     stop: Flag,
@@ -594,6 +603,7 @@ impl Ahead {
                 return None;
             }
             if let Some(reply) = self.reply.lock().unwrap().take() {
+                rt.lock().metrics.adopt(&self.metrics);
                 let (v, talk) = reply.ok()?;
                 let a = parse(s(&v, "answer")).ok()?;
                 let mut d = rt.lock();
@@ -610,7 +620,8 @@ impl Ahead {
 pub fn ahead(rt: &Core, task: &str, stray: bool) {
     let mut task = task.trim().to_owned();
     // Such commands do not need the model. Harness answers one request at a time.
-    if !rt.straight()
+    if rt.lock().guide
+        || !rt.straight()
         || pc::known(&task)
         || local_question(&task).is_some()
         || rt.drawn() && draw::wipe(&task)
@@ -625,7 +636,9 @@ pub fn ahead(rt: &Core, task: &str, stray: bool) {
         let d = rt.lock();
         (s(&d.options, "model").to_owned(), d.talk.clone())
     };
+    let metrics = metrics::Metrics::default().for_request("early");
     let new = Ahead {
+        metrics: metrics.clone(),
         model: model.clone(),
         prompt: prompt.clone(),
         stop: Flag::default(),
@@ -634,7 +647,16 @@ pub fn ahead(rt: &Core, task: &str, stray: bool) {
     let (stop, reply) = (new.stop.clone(), new.reply.clone());
     *rt.ahead.lock().unwrap() = Some(new);
     thread::spawn(move || {
-        let v = direct::prompt(&model, &mut talk, &prompt, None, &stop, &|| false, None);
+        let v = direct::prompt(
+            &model,
+            &mut talk,
+            &prompt,
+            None,
+            &stop,
+            &|| false,
+            None,
+            &metrics,
+        );
         *reply.lock().unwrap() = Some(v.map(|v| (v, talk)))
     });
 }
@@ -654,7 +676,7 @@ fn inquiry(rt: &Runtime, task: &str, voice: bool, stray: bool, resolved: &[Strin
     );
     prompt
 }
-fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
+pub(super) fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
     let mut resolved = vec![];
     let mut local = if voice { local_question(task) } else { None };
     loop {
@@ -669,7 +691,7 @@ fn route(rt: &Runtime, task: &mut String, voice: bool) -> Result<V> {
             for _ in 0..2 {
                 let reply = match ready.take() {
                     Some(v) => Ok(v),
-                    None => turn(rt, &prompt, None, None),
+                    None => turn(rt, "route", &prompt, None, None),
                 };
                 match reply {
                     Ok(a)
@@ -777,7 +799,7 @@ fn control(rt: &Core, task: &str) -> Result<After> {
             include_str!("../prompts/self.txt"),
             json!(task)
         );
-        let a = match turn(rt, &prompt, None, None) {
+        let a = match turn(rt, "control", &prompt, None, None) {
             Err(e) if e.is::<Cut>() => continue,
             r => r?,
         };
@@ -819,7 +841,7 @@ fn control(rt: &Core, task: &str) -> Result<After> {
     }
     bail!("Достигнут предел шагов")
 }
-fn connect(rt: &Runtime, mode: &str) -> Result<()> {
+pub(super) fn connect(rt: &Runtime, mode: &str) -> Result<()> {
     rt.approve(match mode{
         "computer"=>"Передать модели названия программ и заголовки окон всех мониторов?",
         "chrome"=>"Разрешить доступ к вкладкам личного Chrome, в том числе уже открытым? На страницах могут быть рабочие данные.",
@@ -929,9 +951,22 @@ pub fn run(
         None
     };
     // A failure does not end the task. The user answers and the work goes on.
+    let mut progress = progress::Progress::default();
     loop {
-        match work(rt, &mut task, &mut mode, unified, &target, first.take()) {
-            Err(e) => rescue(rt, &mut task, e)?,
+        match work(
+            rt,
+            &mut task,
+            &mut mode,
+            unified,
+            &target,
+            first.take(),
+            &mut progress,
+        ) {
+            Err(e) if e.is::<progress::Halt>() => return Err(e),
+            Err(e) => {
+                rescue(rt, &mut task, e)?;
+                progress.revised();
+            }
             r => return r,
         }
     }
@@ -1022,6 +1057,8 @@ struct Work<'a> {
     history: VecDeque<V>,
     acts: Vec<V>,
     faults: u32,
+    progress: &'a mut progress::Progress,
+    stamp: V,
     /// What the next state has to tell besides the view.
     carry: Option<(&'static str, V)>,
     fresh: bool,
@@ -1035,6 +1072,7 @@ fn work(
     unified: bool,
     target: &Option<pc::Target>,
     first: Option<V>,
+    progress: &mut progress::Progress,
 ) -> Result<String> {
     let (options, sid) = {
         let d = rt.lock();
@@ -1060,6 +1098,8 @@ fn work(
         history: VecDeque::new(),
         acts: vec![first.unwrap_or_else(look)],
         faults: 0,
+        progress,
+        stamp: V::Null,
         carry: None,
         fresh: true,
         reminded: false,
@@ -1079,6 +1119,10 @@ impl Work<'_> {
             if rt.overruled() {
                 // The prepared steps belong to the previous wording.
                 self.acts = vec![look()]
+            }
+            if std::mem::take(&mut self.progress.waiting) {
+                rt.note("Проверяю, изменился ли интерфейс");
+                wait(rt, 1)?;
             }
             self.tune();
             let mut view = self.act()?;
@@ -1121,19 +1165,44 @@ impl Work<'_> {
                 self.ask()?;
                 continue;
             }
-            let past = self.history.clone();
-            for a in &self.acts {
-                remember(&mut self.history, a)
+            if rt.overruled() {
+                self.acts = vec![look()];
+                continue;
             }
+            let past = self.history.clone();
             if self.serve(&view.state)? {
+                remember(&mut self.history, &self.acts[0]);
                 self.acts = vec![look()];
                 continue;
             }
             let past: Vec<&V> = past.iter().collect();
             let (mode, pc) = (&*self.mode, self.pc.as_ref());
             risk::vet(rt, mode, &view.state, pc, &past, &mut self.acts)?;
+            let mut accepted = 0;
             for a in &mut self.acts {
-                consent(rt, mode, &view.state, pc, a)?
+                if rt.overruled()
+                    || !self.progress.allow(
+                        mode,
+                        &view.state,
+                        a,
+                        pc.and_then(pc::Computer::identity),
+                    )?
+                {
+                    break;
+                }
+                consent(rt, mode, &view.state, pc, a)?;
+                if mode != "chrome" {
+                    remember(&mut self.history, a);
+                }
+                accepted += 1;
+                // A submission may navigate or change the meaning of the next step.
+                if self.progress.once {
+                    break;
+                }
+            }
+            self.acts.truncate(accepted);
+            if self.acts.is_empty() {
+                self.acts.push(look())
             }
         }
         bail!("Достигнут предел в 350 шагов")
@@ -1168,17 +1237,40 @@ impl Work<'_> {
         let mut image = None;
         let (state, rules) = match self.mode.as_str() {
             "chrome" => {
-                let (a, sid) = (&acts[0], &self.sid);
-                let q = if acts.len() > 1 {
-                    json!({"session":sid,"action":"batch","steps":acts})
-                } else {
-                    json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true,"real":a["real"] == true,"accept":a["accept"] == true})
-                };
+                let sid = &self.sid;
                 rt.lock().web = true;
-                (
-                    chrome_step(rt, sid, q)?,
-                    include_str!("../prompts/chrome.txt"),
-                )
+                // Validate and approve the entire plan together, but retain control
+                // between writes. Only the extension can attest the old DOM is pinned.
+                let mut state = V::Null;
+                for (i, a) in acts.iter().enumerate() {
+                    rt.idle()?;
+                    if rt.overruled() {
+                        state = chrome_step(rt, sid, json!({"session":sid,"action":"inspect"}))?;
+                        break;
+                    }
+                    let more = i + 1 < acts.len();
+                    let mut q = json!({"session":sid,"action":a["action"],"id":a["id"],"text":s(a,"text"),"new":a["new"] == true,"real":a["real"] == true,"accept":a["accept"] == true});
+                    if matches!(
+                        s(a, "action"),
+                        "click" | "fill" | "enter" | "right" | "hover" | "scroll" | "go"
+                    ) {
+                        q["expectedView"] = self.stamp.clone();
+                        q["once"] = json!(self.progress.once || more);
+                        q["more"] = json!(more);
+                    }
+                    if a["action"] != "inspect" {
+                        remember(&mut self.history, a)
+                    }
+                    state = chrome_step(rt, sid, q)?;
+                    if !more || state["partial"] != true || state["error"].is_string() {
+                        break;
+                    }
+                }
+                self.stamp = state
+                    .as_object_mut()
+                    .and_then(|v| v.remove("viewStamp"))
+                    .unwrap_or_default();
+                (state, include_str!("../prompts/chrome.txt"))
             }
             "ubuntu" => {
                 if self.desktop.is_none() {
@@ -1315,6 +1407,7 @@ impl Work<'_> {
         let mut attempt = 0;
         loop {
             for note in rt.heed() {
+                self.progress.revised();
                 *self.task += &format!("\nУточнение пользователя, оно важнее прежнего: {note}")
             }
             let (task, history) = (&*self.task, json!(self.history));
@@ -1341,6 +1434,7 @@ impl Work<'_> {
                         rt,
                         pc,
                         &mut self.live,
+                        self.progress,
                         self.mode,
                         state,
                         &self.history,
@@ -1353,10 +1447,11 @@ impl Work<'_> {
                     false
                 })
             };
-            // Chrome, Ubuntu and Harness receive the whole series at once.
+            // Only Direct on Windows can run steps while the answer arrives.
             let engaged = matches!(self.mode.as_str(), "computer" | "window");
             let answer = turn(
                 rt,
+                "step",
                 &prompt,
                 view.image.as_ref(),
                 engaged.then_some(&mut early as &mut series::Sink),
@@ -1376,7 +1471,8 @@ impl Work<'_> {
             rt.idle()?;
             if rt.overruled() || answer.as_ref().is_err_and(|e| e.is::<Cut>()) {
                 rt.note("Учитываю уточнение");
-                continue;
+                // A correction may refer to a different window or a replaced page.
+                return Ok(vec![look()]);
             }
             let answer = match answer {
                 Err(e) if !refused && e.to_string() != FORMAT => return Err(e),
@@ -1421,6 +1517,7 @@ impl Work<'_> {
         let (rt, done) = (self.rt, &self.acts[0]);
         let late = rt.heed();
         if !late.is_empty() {
+            self.progress.revised();
             *self.task += &format!("\nУточнение пользователя: {}", late.join("\n"));
             self.acts = vec![look()];
             return None;
@@ -1445,6 +1542,7 @@ impl Work<'_> {
             .map(str::to_owned)
             .collect();
         let reply = self.rt.help(&text, choices)?;
+        self.progress.revised();
         *self.task += &format!("\nТвой вопрос: {text}\nОтвет пользователя: {reply}");
         self.acts = vec![look()];
         Ok(())
@@ -1538,12 +1636,16 @@ fn fly(
     rt: &Core,
     pc: &mut pc::Computer,
     live: &mut Option<Live>,
+    progress: &mut progress::Progress,
     mode: &str,
     state: &V,
     history: &VecDeque<V>,
     head: &V,
     a: Result<V>,
 ) -> Result<bool> {
+    if live.is_some() && progress.once {
+        return Ok(false);
+    }
     if live.is_none() {
         rt.now(s(head, "now"));
         *live = Some(Live {
@@ -1572,6 +1674,9 @@ fn fly(
             &past,
             std::slice::from_mut(&mut a),
         )?;
+        if rt.overruled() || !progress.allow(mode, state, &a, pc.identity())? {
+            return Ok(false);
+        }
         consent(rt, mode, state, Some(pc), &mut a)?;
         let go = pc.advance(rt, &mut live.run, &a)?;
         if go {
@@ -1701,6 +1806,22 @@ mod tests {
         assert!(run(json!([{"action":"click","id":99}])).is_err());
         assert!(run(json!([{"action":"launch","text":"x"}])).is_err());
         assert!(run(json!([{"action":"done","text":"x"}])).is_ok());
+    }
+    #[test]
+    fn menu_needs_a_fresh_view() {
+        for mode in ["window", "chrome"] {
+            let menu = json!({"action":"click","id":1});
+            let item = json!({"action":"click","id":2});
+            let closed = json!({"controls":[[1,"BUTTON Menu"]]});
+            let mut steps = vec![menu.clone(), item.clone()];
+            bind(&mut steps, mode, &closed).unwrap();
+            assert_eq!(steps, [menu]);
+            let mut pending = vec![item];
+            assert!(bind(&mut pending, mode, &closed).is_err());
+            let open = json!({"controls":[[1,"BUTTON Menu"],[2,"BUTTON Preferences"]]});
+            bind(&mut pending, mode, &open).unwrap();
+            assert!(bind(&mut pending, mode, &closed).is_err());
+        }
     }
     #[test]
     fn first_step() {

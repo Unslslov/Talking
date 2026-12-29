@@ -324,3 +324,129 @@ test("compact toolbar and settings categories at minimum window size", async () 
   }
   await healthy();
 });
+
+test("task metrics distinguish missing usage from local work", async () => {
+  await page.evaluate(() => {
+    const metrics = {
+      ms: 1200,
+      captured: 4,
+      sent: 1,
+      tokens: 125,
+      known: 1,
+      calls: [
+        {
+          kind: "direct",
+          purpose: "step",
+          first: 100,
+          ms: 350,
+          tokens: 125,
+          image: true,
+        },
+        {
+          kind: "harness",
+          purpose: "risk",
+          first: 200,
+          ms: 450,
+          tokens: null,
+          image: false,
+        },
+      ],
+    };
+    window.push("result", { state: "done", text: "Finished", metrics });
+    window.push("result", {
+      state: "cancelled",
+      text: "Stopped",
+      metrics: { ...metrics, known: 0, tokens: null },
+    });
+    window.push("result", {
+      state: "done",
+      text: "Local",
+      metrics: { ms: 5, captured: 0, sent: 0, tokens: 0, known: 0, calls: [] },
+    });
+  });
+  const lines = await page.locator("#log summary").allTextContents();
+  assert.match(
+    lines[0],
+    /Requests 2 .*Frames captured 4 .*Images sent 1 .*Tokens 125 \(1 of 2 requests\)/,
+  );
+  assert.match(lines[1], /Tokens unavailable/);
+  assert.match(
+    await page.locator("#log .entry").last().textContent(),
+    /Requests 0 .*Tokens 0/,
+  );
+  assert.match(
+    await page.locator("#log details").first().textContent(),
+    /Harness .*Risk check .*First text 200 ms/,
+  );
+  assert.equal(await page.locator("#latest span").textContent(), "Local");
+  await healthy();
+});
+
+test("a window survives refresh by handle and process, never by title or list order", async () => {
+  const a = { h: 100, pid: 7, name: "Report", monitor: "DISPLAY1" };
+  const b = { ...a, h: 101 };
+  const windows = (list) =>
+    page.evaluate((list) => {
+      window.answers.windows = list;
+    }, list);
+  await windows([a, b]);
+  await page.locator('[data-mode="window"]').click();
+  await push({ mode: "window" });
+  const node = page.locator("#target");
+  const names = await node.locator("option").allTextContents();
+  assert.notEqual(names[1], names[2]);
+  await node.selectOption("1");
+  assert.deepEqual((await asked("workspace")).at(-1).target, b);
+  await push({ mode: "window", target: b });
+  const moved = { ...b, name: "Report (edited)", monitor: "DISPLAY2" };
+  await windows([moved, a]);
+  await page.locator("#refresh").click();
+  assert.equal(await node.inputValue(), "0");
+  assert.deepEqual((await asked("workspace")).at(-1).target, moved);
+  await push({ mode: "window", target: moved });
+  await windows([a, { ...moved, pid: 99 }]);
+  await page.locator("#refresh").click();
+  assert.equal(await node.inputValue(), "");
+  assert.equal((await asked("workspace")).at(-1).target, null);
+  await healthy();
+});
+
+test("show only stays visible through corrections and resets without losing the draft", async () => {
+  await page.setViewportSize({ width: 810, height: 600 });
+  const input = page.locator("#input");
+  await input.fill("Покажи кнопку");
+  await page.locator("#guide").check();
+  assert.deepEqual((await asked("guide")).at(-1), { on: true });
+  const opts = {
+    mode: "window",
+    guide: true,
+    settings: { ...defaults(), language: "ru" },
+  };
+  await push(opts);
+  assert.match(await page.textContent(".guideRow"), /Только показать/);
+  assert.match(await page.textContent("#guideHint"), /Выбранное окно/);
+  assert.equal(await page.locator('[data-mode="ubuntu"]').isDisabled(), true);
+  assert.equal(await input.inputValue(), "Покажи кнопку");
+  await page.click("#send");
+  assert.equal((await asked("submit")).at(-1).guide, true);
+  await push({ ...opts, busy: true });
+  assert.equal(await page.locator("#guide").isDisabled(), true);
+  assert.equal(await page.textContent("#dockText"), "Только показать");
+  assert.ok(await page.locator("#dockStop").isVisible());
+  await input.fill("другая кнопка");
+  await page.click("#send");
+  assert.equal((await asked("steer")).at(-1).text, "другая кнопка");
+  await push(opts);
+  await page.locator("#walk").check();
+  assert.deepEqual((await asked("guide")).at(-1), { on: true, walk: true });
+  await push({ ...opts, walk: true, busy: true, guideStep: 2 });
+  assert.equal(await page.locator("#walk").isDisabled(), true);
+  assert.match(await page.textContent("#guideHint"), /Шаг 2/);
+  await page.locator("#guideNext").click();
+  assert.deepEqual((await asked("guide_next")).at(-1), { step: 2 });
+  await push({ mode: "ubuntu" });
+  assert.equal(await page.locator("#guideNext").isVisible(), false);
+  assert.equal(await page.locator("#guide").isChecked(), false);
+  assert.equal(await page.locator("#guide").isDisabled(), true);
+  await healthy();
+});

@@ -17,7 +17,7 @@ Call `status` and check `connected`. The tools work only while the main app is r
 | `wear_theme` | Puts on a theme by its `id`. `dark` is the standard look |
 | `save_theme` | Creates a theme or changes yours and puts it on at once. Example: `{"name":"Night city","theme":{"colors":{"bg":"#0b1020","accent":"#ffb454"}}}`. `css`, `shader`, `pictures` and `id` are optional. `wrong` in the answer lists mistakes |
 | `run_task` | Starts a task in the current environment and returns a `task_id`. Example: `{"text":"What is two plus two?"}` |
-| `task_result` | Returns the state and result for a `task_id`. The last 20 tasks are kept in memory |
+| `task_result` | Returns the state and result for a `task_id`. Completed jobs include `metrics` with elapsed milliseconds, captured frames, images sent, reported tokens (null if unavailable), number of requests with usage (`known`) and per-request timing (`calls`). The last 20 tasks are kept in memory |
 | `cancel_task` | Stops the current task |
 | `new_session` | Starts a new session when the app is idle |
 | `list_sources` | Lists the Talking source files that can be edited |
@@ -31,3 +31,5 @@ Call `status` and check `connected`. The tools work only while the main app is r
 In My Computer mode with automatic selection, say the wake word followed by "Show Talking settings", "Change the Talking wake word to Comet" or "In the Talking source code, change the label of the Run button to Start". These requests use the same handlers as MCP, with access to the settings, the status, the themes and the source files. They cannot start a nested task. Code fragments and settings the agent needs are sent to the selected model. This toolset is not used for ordinary tasks in Windows and Chrome.
 
 Changes to settings and source files through MCP must be reviewed in the Talking window, even in No confirmations mode. A theme that you ask Talking itself for is put on right away, because it is easy to change back. An external client needs your approval for it, unless No confirmations is on. A proposal from an external client is cancelled after 90 seconds without an answer. Settings apply immediately. To apply changes to Rust and TypeScript, close the app, run `native\build.cmd` and start Talking again.
+
+When `status.guide` is true, the next accepted task, including one submitted through `run_task`, is restricted to [Show only](guide.md#show-only). The user controls that switch in the main window. Check the current status before submitting a new task. With `status.walk` enabled, [Step by step](guide.md#step-by-step) waits for the user. A positive `status.guideStep` is the current hint number while waiting. Use `cancel_task` to end the walkthrough. Guidance requests have `purpose: "guide"` in the task metrics.

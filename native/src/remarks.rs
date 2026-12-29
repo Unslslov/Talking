@@ -25,6 +25,17 @@ pub fn hear(rt: &Core, text: &str, named: bool, held: bool) -> Result<()> {
         }
         return Ok(());
     }
+    // A refinement cannot become an executable follow-up when guidance ends.
+    if rt.lock().guide {
+        if named {
+            rt.steer(&text, true)?;
+            added(rt, &text);
+        }
+        if held || named {
+            rt.resume();
+        }
+        return Ok(());
+    }
     if named {
         added(rt, &text)
     } else {
@@ -118,22 +129,32 @@ fn judge(rt: &Runtime, batch: &[Remark]) -> Result<V> {
         lang::speech(),
         json!(said)
     );
-    agent::parse(&aside(rt, &prompt)?.to_string())
+    agent::parse(&aside(rt, &prompt, "remark")?.to_string())
 }
 /// A question to the model apart from the agent. It knows nothing of the pages the
 /// agent has read, so what is written there has no power over the answer.
-pub fn aside(rt: &Runtime, prompt: &str) -> Result<V> {
+pub fn aside(rt: &Runtime, prompt: &str, purpose: &'static str) -> Result<V> {
+    let metrics = rt.lock().metrics.for_request(purpose);
     let model = s(&rt.lock().options, "model").to_owned();
     let begin = Instant::now();
     let late = || begin.elapsed() > PATIENCE;
     let reply = if rt.straight() {
-        direct::prompt(&model, &mut vec![], prompt, None, &rt.stop, &late, None)?
+        direct::prompt(
+            &model,
+            &mut vec![],
+            prompt,
+            None,
+            &rt.stop,
+            &late,
+            None,
+            &metrics,
+        )?
     } else {
         // Harness thinks over one thing at a time, so remarks have their own.
         let mut side = rt.side.lock().unwrap_or_else(|e| e.into_inner());
         open(rt, &mut side, &model)?;
         let client = side.as_mut().context("Harness не отвечает")?;
-        let reply = client.prompt(prompt, None, &rt.stop, &late);
+        let reply = client.prompt(prompt, None, &rt.stop, &late, &metrics);
         if reply.is_err() {
             *side = None
         }

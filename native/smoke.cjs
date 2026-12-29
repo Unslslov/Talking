@@ -194,11 +194,13 @@ async function main() {
       await page.locator("#config").textContent(),
       /talking-bridge.exe/,
     );
-    await page.keyboard.press("Escape");
+    await page.locator("#panel .close").first().click();
+    await page.locator("#panel").waitFor({ state: "hidden" });
     await page.locator("#micSetup").click();
     await page.locator("#type").selectOption("wifi");
     await page.locator("#wifi").waitFor();
-    await page.keyboard.press("Escape");
+    await page.locator("#panel .close").first().click();
+    await page.locator("#panel").waitFor({ state: "hidden" });
     await page.locator("#reset").click();
     const run = async (text, expected, limit = 80) => {
       const { task_id } = await tool("run_task", { text });
@@ -207,11 +209,25 @@ async function main() {
         const job = await tool("task_result", { task_id });
         if (job.state !== "running") {
           assert.equal(job.text, expected);
+          // The ACP fixture sends usage_update for context only.
+          assert.ok(job.metrics.calls.length > 0);
+          assert.equal(job.metrics.known, 0);
+          assert.equal(job.metrics.tokens, null);
+          assert.ok(job.metrics.calls.every((c) => c.kind === "harness"));
+          if (text === "test-form") {
+            assert.ok(job.metrics.captured > 0);
+            assert.ok(job.metrics.sent > 0);
+          }
           console.log(expected);
           return;
         }
       }
-      throw Error("timeout " + text);
+      throw Error(
+        "timeout " +
+          text +
+          " · " +
+          (await page.locator("#log .entry").last().textContent()),
+      );
     };
     await run("hello", "Local OK");
     const job = await tool("run_task", { text: "slow-task" });
@@ -223,6 +239,7 @@ async function main() {
       await wait(150);
     }
     assert.equal(result.state, "cancelled");
+    assert.ok(Array.isArray(result.metrics.calls));
     const manifest = JSON.parse(
       fs.readFileSync(path.join(dir, "chrome_extension/manifest.json"), "utf8"),
     );
@@ -237,22 +254,164 @@ async function main() {
       ["chrome-extension://" + id + "/"],
       { env, windowsHide: true },
     );
+    let guideTab, series, releaseFill;
+    const pendingFill = new Promise((resolve) => (releaseFill = resolve));
     chrome.stdout.on("data", (buf) => {
       const q = JSON.parse(buf.subarray(4));
+      if (series) series.push(q.request);
       const body = Buffer.from(
         JSON.stringify({
           id: q.id,
-          result: { url: "about:blank", controls: [], tabs: [] },
+          result:
+            q.request.action === "guide_tab"
+              ? guideTab
+              : q.request.more
+                ? { partial: true }
+                : {
+                    version: manifest.version,
+                    guide: true,
+                    url: "about:blank",
+                    controls: series
+                      ? [
+                          [0, "INPUT"],
+                          [1, "BUTTON Apply"],
+                        ]
+                      : [],
+                    viewStamp: "fixture-view",
+                    tabs: [],
+                  },
         }),
       );
       const header = Buffer.alloc(4);
       header.writeUInt32LE(body.length);
-      chrome.stdin.write(Buffer.concat([header, body]));
+      const reply = () => chrome.stdin.write(Buffer.concat([header, body]));
+      if (series && q.request.action === "fill") pendingFill.then(reply);
+      else reply();
     });
     await page.locator("#auto").check();
     await wait(250);
     await run("test-web", "Chrome OK");
+    series = [];
+    const editing = await tool("run_task", { text: "test-web-series" });
+    for (let i = 0; i < 80 && !series.some((q) => q.action === "fill"); i++)
+      await wait(100);
+    assert.equal(
+      series.find((q) => q.action === "fill")?.expectedView,
+      "fixture-view",
+      JSON.stringify(series),
+    );
+    await page.locator("#input").fill("другой вариант");
+    await page.locator("#send").click();
+    await wait(350);
+    releaseFill();
+    for (let i = 0; i < 80; i++) {
+      await wait(150);
+      if ((await tool("task_result", editing)).state !== "running") break;
+    }
+    assert.equal((await tool("task_result", editing)).text, "Series cancelled");
+    assert.equal(
+      series.some((q) => ["click", "batch"].includes(q.action)),
+      false,
+    );
+    series = undefined;
+    console.log("Chrome correction OK");
     await page.locator("[data-mode=computer]").click();
+    if (process.argv.includes("--guide-chrome")) {
+      const isolated = await chromium.launch({
+        headless: false,
+        args: [
+          "--force-renderer-accessibility=complete",
+          "--window-position=20,20",
+          "--window-size=700,580",
+        ],
+      });
+      try {
+        const site = await isolated.newPage();
+        await site.setContent(
+          '<title>Talking Guide Only</title><button onclick="document.title=123">Verify</button>',
+        );
+        guideTab = {
+          id: 123,
+          document: "isolated",
+          title: "Talking Guide Only",
+        };
+        await page.locator("#guide").check();
+        await site.bringToFront();
+        // Keep only this disposable test window visible. The agent itself
+        // must never lift an obscured window while guiding.
+        const session = await isolated.newBrowserCDPSession();
+        const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+        const pid = processInfo.find((p) => p.type === "browser").id;
+        assert.ok(Number.isInteger(pid));
+        require("node:child_process").execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            `Add-Type -Name GuideTest -Namespace Fixture -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr order,int x,int y,int w,int height,uint flags);'
+          $w=Get-Process -Id ${pid}
+          if ($w.MainWindowTitle -notlike 'Talking Guide Only*') { throw 'Fixture missing' }
+          if (![Fixture.GuideTest]::SetWindowPos($w.MainWindowHandle,[IntPtr](-1),0,0,0,0,19)) { throw 'Fixture not visible' }`,
+          ],
+          { windowsHide: true },
+        );
+        await wait(500);
+        const task = await tool("run_task", { text: "guide-chrome" });
+        let report;
+        for (let i = 0; i < 100; i++) {
+          await wait(150);
+          report = await tool("task_result", task);
+          if (report.state !== "running") break;
+        }
+        assert.equal(report.text, "Guide OK", JSON.stringify(report));
+        assert.equal(await site.title(), guideTab.title);
+        const hints = browser
+          .contexts()[0]
+          .pages()
+          .find((p) => p.url().includes("hints"));
+        await hints
+          .locator("svg g")
+          .first()
+          .waitFor({ state: "attached", timeout: 3000 });
+        guideTab = { ...guideTab, id: 124, document: "replaced" };
+        await hints
+          .locator("svg g")
+          .first()
+          .waitFor({ state: "detached", timeout: 3000 });
+        await site.setContent(`<title>Talking Guide Only</title>
+          <button onclick="this.hidden=true;document.querySelector('div').hidden=false">Open options</button>
+          <div hidden role="menu"><button onclick="document.title=123">Apply options</button></div>`);
+        await page.locator("#guide").check();
+        await page.locator("#walk").check();
+        await wait(250);
+        await site.bringToFront();
+        const walkthrough = await tool("run_task", { text: "walk-options" });
+        for (const n of [1, 2]) {
+          for (let i = 0; i < 80 && (await tool("status")).guideStep !== n; i++)
+            await wait(150);
+          assert.equal(
+            (await tool("status")).guideStep,
+            n,
+            JSON.stringify(await tool("task_result", walkthrough)),
+          );
+          await hints.locator("svg g").first().waitFor({ state: "attached" });
+          if (n === 1) await site.getByText("Open options").click();
+        }
+        assert.equal(await site.title(), guideTab.title);
+        guideTab = { ...guideTab, id: 125, document: "another" };
+        for (let i = 0; i < 60; i++) {
+          await wait(150);
+          report = await tool("task_result", walkthrough);
+          if (report.state !== "running") break;
+        }
+        assert.equal(report.state, "error");
+        assert.equal(report.metrics.captured, 0);
+        await hints.locator("svg g").first().waitFor({ state: "detached" });
+        console.log("Chrome walkthrough and tab switch OK");
+      } finally {
+        await isolated.close();
+      }
+    }
     const asked = await tool("run_task", { text: "test-ask" });
     await page
       .locator("#question h2")
@@ -276,7 +435,10 @@ async function main() {
       await wait(150);
       if ((await tool("task_result", steer)).state !== "running") break;
     }
-    assert.equal((await tool("task_result", steer)).text, "Steer OK");
+    const changed = await tool("task_result", steer);
+    assert.equal(changed.text, "Steer OK");
+    assert.ok(changed.metrics.calls.some((c) => c.purpose === "remark"));
+    let formHandle;
     form = spawn(
       "powershell.exe",
       [
@@ -288,12 +450,75 @@ async function main() {
           .readFileSync(path.join(__dirname, "../test-window.ps1"), "utf8")
           .replace(
             "[void]$form.ShowDialog()",
-            "$form.Add_Shown({$form.ShowInTaskbar=$true; $form.Visible=$true; [Console]::WriteLine($form.Handle) }); [void]$form.ShowDialog()",
+            `$other=New-Object Windows.Forms.Form
+          $other.Text=$form.Text
+          $idle=New-Object Windows.Forms.Button
+          $idle.Text='Idle'
+          $idle.Top=40
+          $idle.Add_Click({[Console]::WriteLine('idle-click')})
+          $form.Controls.Add($idle)
+          $menu=New-Object Windows.Forms.Button
+          $menu.Text='Menu'
+          $menu.Top=80
+          $form.Controls.Add($menu)
+          $timer=New-Object Windows.Forms.Timer
+          $timer.Interval=650
+          $timer.Add_Tick({$timer.Stop();$menu.Text='Preferences'})
+          $menu.Add_Click({[Console]::WriteLine('menu-click');$timer.Start()})
+          $stepButton=New-Object Windows.Forms.Button
+          $stepButton.Top=120
+          $stepButton.Width=125
+          $stepButton.Text='Open options'
+          $stepButton.Add_Click({
+            [Console]::WriteLine('step-click')
+            if ($stepButton.Text -eq 'Open options') {$stepButton.Text='Apply options'}
+            else {$stepButton.Text='Saved'}
+          })
+          $form.Controls.Add($stepButton)
+          $option=New-Object Windows.Forms.CheckBox
+          $option.Top=155
+          $option.Text='Enabled'
+          $form.Controls.Add($option)
+          $userTimer=New-Object Windows.Forms.Timer
+          $userTimer.Interval=100
+          $userTimer.Add_Tick({
+            if ([IO.File]::Exists($env:TALKING_TEST_STEP)) {
+              $request=[IO.File]::ReadAllText($env:TALKING_TEST_STEP)
+              [IO.File]::Delete($env:TALKING_TEST_STEP)
+              if ($request -eq 'check') {$option.Checked=$true} else {$stepButton.PerformClick()}
+            }
+          })
+          $userTimer.Start()
+          $form.StartPosition='Manual'
+          $form.Location=New-Object Drawing.Point(28,85)
+          $form.TopMost=$true
+          $form.Add_Shown({
+            $form.ShowInTaskbar=$true
+            $form.Visible=$true
+            $other.StartPosition='Manual'
+            $other.Location=New-Object Drawing.Point(28,410)
+            $other.Show()
+            $form.TopMost=$true
+            $form.BringToFront()
+            [Console]::WriteLine($form.Handle)
+          })
+          [void]$form.ShowDialog()`,
           ),
       ],
-      { windowsHide: true },
+      {
+        windowsHide: true,
+        env: {
+          ...process.env,
+          TALKING_TEST_STEP: path.join(temp, "user-step"),
+        },
+      },
     );
-    form.stdout.on("data", (d) => console.log("form handle", d.toString()));
+    const clicks = [];
+    form.stdout.on("data", (d) => {
+      const value = d.toString().trim();
+      if (value.endsWith("-click")) clicks.push(value);
+      else formHandle = Number(value);
+    });
     form.stderr.on("data", (d) => console.log(d.toString()));
     await wait(2500);
     await page.locator("[data-mode=window]").click();
@@ -315,19 +540,145 @@ async function main() {
 
       await page.locator("#refresh").click();
     }
-    const target = (
+    const twins = (
       await page.locator("#target option").allTextContents()
-    ).find((t) => t.includes("Talking Test Only"));
+    ).filter((t) => t.includes("Talking Test Only"));
+    assert.equal(twins.length, 2);
+    const target = twins.find((t) => t.endsWith("#" + formHandle));
+    assert.ok(target, "identical windows have distinct handles");
     await page.locator("#target").selectOption({ label: target });
+    await wait(200);
+    await page.locator("#refresh").click();
     await wait(200);
     const selected = (await tool("status")).target;
     assert.equal(selected.pid, form.pid);
+    assert.equal(selected.h, formHandle);
     const capture = require("node:child_process").spawnSync(
       path.join(dir, "talking.exe"),
       ["--capture=" + selected.h],
       { env, windowsHide: true, timeout: 8000 },
     );
     assert.equal(capture.stdout.subarray(1, 4).toString(), "PNG");
+    for (const text of ["guide-refuse", "guide-correction", "guide-show"]) {
+      await page.locator("#guide").check();
+      await wait(200);
+      assert.equal((await tool("status")).guide, true);
+      const job = await tool("run_task", { text });
+      if (text === "guide-correction") {
+        await wait(400);
+        assert.equal((await tool("status")).guide, true);
+        await page.locator("#input").fill("нажми сам");
+        await page.locator("#send").click();
+      }
+      let result;
+      for (let n = 0; n < 100; n++) {
+        await wait(160);
+        result = await tool("task_result", job);
+        if (result.state !== "running") break;
+      }
+      assert.equal(
+        result.state,
+        text === "guide-show" ? "done" : "error",
+        JSON.stringify(result),
+      );
+      assert.equal(result.metrics.calls[0].purpose, "guide");
+      assert.equal(result.metrics.captured, 0);
+      assert.equal(result.metrics.sent, 0);
+      if (text === "guide-show") assert.equal(result.text, "Guide OK");
+      else
+        assert.match(
+          result.text,
+          /only explain and point|можно только объяснить/,
+        );
+      assert.equal((await tool("status")).guide, false);
+    }
+    const marks = browser
+      .contexts()[0]
+      .pages()
+      .find((p) => p.url().includes("hints"));
+    await marks
+      .locator("svg g")
+      .first()
+      .waitFor({ state: "attached", timeout: 3000 });
+    const wipe = await tool("run_task", { text: "убери рисунок" });
+    assert.equal((await tool("task_result", wipe)).metrics.calls.length, 0);
+    await marks
+      .locator("svg g")
+      .first()
+      .waitFor({ state: "detached", timeout: 3000 });
+    console.log("Guide read-only OK");
+    const loop = await tool("run_task", { text: "test-form-loop" });
+    let outcome;
+    for (let n = 0; n < 100; n++) {
+      await wait(180);
+      outcome = await tool("task_result", loop);
+      if (outcome.state !== "running") break;
+    }
+    assert.equal(outcome.state, "error", JSON.stringify(outcome));
+    assert.match(
+      outcome.text,
+      /interface did not change|Интерфейс не изменился/,
+    );
+    assert.deepEqual(clicks, ["idle-click"]);
+    await run("test-form-delay", "Menu OK");
+    assert.deepEqual(clicks, ["idle-click", "menu-click"]);
+    console.log("Loop and delayed menu OK");
+    const beginWalk = async (text) => {
+      await page.locator("#guide").check();
+      await page.locator("#walk").check();
+      for (let i = 0; i < 30 && !(await tool("status")).walk; i++)
+        await wait(100);
+      assert.equal((await tool("status")).walk, true);
+      const job = await tool("run_task", { text });
+      await page.locator("#guideNext").waitFor({ timeout: 10000 });
+      return job;
+    };
+    const finishWalk = async (job) => {
+      for (let i = 0; i < 90; i++) {
+        const r = await tool("task_result", job);
+        if (r.state !== "running") return r;
+        await wait(120);
+      }
+      throw Error(
+        "Walk timeout " +
+          (await page.locator("#log").textContent()).slice(-800),
+      );
+    };
+    const arrow = marks.locator("svg g").first();
+    const cancelled = await beginWalk("walk-stop");
+    await arrow.waitFor({ state: "attached" });
+    await tool("cancel_task");
+    assert.equal((await finishWalk(cancelled)).state, "cancelled");
+    await arrow.waitFor({ state: "detached" });
+    const manual = await beginWalk("walk-manual");
+    await page.locator("#guideNext").click();
+    await page.locator("#answer").fill("Confirmed locally");
+    await page.locator("#allow").click();
+    assert.equal((await finishWalk(manual)).text, "Manual OK");
+    const checkbox = await beginWalk("walk-check");
+    await arrow.waitFor({ state: "attached" });
+    fs.writeFileSync(path.join(temp, "user-step"), "check");
+    assert.equal((await finishWalk(checkbox)).text, "Toggle OK");
+    const guided = await beginWalk("walk-options");
+    for (const n of [1, 2]) {
+      for (let i = 0; i < 90 && (await tool("status")).guideStep !== n; i++)
+        await wait(120);
+      assert.equal((await tool("status")).guideStep, n);
+      await arrow.waitFor({ state: "attached" });
+      assert.equal(clicks.filter((c) => c === "step-click").length, n - 1);
+      fs.writeFileSync(path.join(temp, "user-step"), "");
+    }
+    const completed = await finishWalk(guided);
+    assert.equal(completed.text, "Walk OK");
+    assert.equal(completed.metrics.captured, 0);
+    assert.equal(
+      completed.metrics.calls.filter((c) => c.purpose === "guide").length,
+      3,
+    );
+    assert.equal(clicks.filter((c) => c === "step-click").length, 2);
+    assert.equal((await tool("status")).walk, false);
+    await arrow.waitFor({ state: "detached" });
+    console.log("Step-by-step, manual check and stop OK");
     await run("test-form", "Windows OK");
     if (process.argv.includes("--vm")) {
       await page.locator("[data-mode=ubuntu]").click();

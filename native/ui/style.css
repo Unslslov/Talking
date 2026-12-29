@@ -437,6 +437,47 @@ main > * {
     border-color 0.28s,
     box-shadow 0.3s;
 }
+.guideRow,
+.guideRow label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.guideRow {
+  padding: 0 8px 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.guideRow label {
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.guideRow:has(:checked) label {
+  color: var(--accent);
+}
+.guideRow:has(:disabled) label {
+  cursor: default;
+}
+.guideRow:has(:disabled:not(:checked)) label {
+  opacity: 0.55;
+}
+.guideRow #guideNext {
+  color: var(--accent);
+  font-weight: 600;
+  padding: 3px 9px;
+}
+.guideRow #guideHint {
+  margin-left: auto;
+  text-align: right;
+}
+@media (max-height: 720px) {
+  .guideRow {
+    padding-bottom: 6px;
+  }
+}
 .composer:focus-within {
   border-color: var(--composer-focus);
   box-shadow: var(--composer-focus-shadow);
@@ -1353,6 +1394,10 @@ dialog:has(#viewer:not([hidden])) {
   }
   #status {
     margin-top: 4.2vh;
+  }
+  .composer textarea,
+  .composer textarea:focus-visible {
+    height: 42px;
   }
   .composer {
     margin-top: 17px;

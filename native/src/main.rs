@@ -15,6 +15,7 @@ mod keeper;
 mod keys;
 mod lang;
 mod lessons;
+mod metrics;
 mod models;
 mod overlay;
 mod pack;
@@ -234,6 +235,9 @@ struct State {
     offer: V,
     mode: String,
     target: Option<pc::Target>,
+    guide: bool,
+    walk: bool,
+    guide_step: usize,
     auto: bool,
     busy: bool,
     session: V,
@@ -272,6 +276,7 @@ struct State {
     /// The stage of the running task, its step and its beginning.
     doing: String,
     step: u32,
+    metrics: metrics::Metrics,
     begun: Instant,
     /// What the window found wrong with the theme it has just put on.
     worn: Option<V>,
@@ -314,7 +319,7 @@ impl Runtime {
     fn status(&self) -> V {
         let (keys, straight) = (keys::state(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"named":d.named && d.mic=="voice","stray":d.stray,"mode":d.mode,"target":d.target,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"named":d.named && d.mic=="voice","stray":d.stray,"mode":d.mode,"target":d.target,"guide":d.guide,"walk":d.walk,"guideStep":d.guide_step,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
@@ -528,10 +533,14 @@ impl Runtime {
     }
     /// A step confirmed during the sensitive pause is not asked about twice.
     fn approve_step(&self, a: &V, msg: &str) -> Result<()> {
-        if a["confirmed"] == true {
-            return Ok(());
+        if a["confirmed"] != true {
+            self.approve(msg)?;
         }
-        self.approve(msg)
+        check(&self.stop)?;
+        if self.overruled() {
+            return Err(Cut.into());
+        }
+        Ok(())
     }
     /// Marks keyboard and mouse input made by Talking itself.
     fn touch(&self) {
@@ -802,6 +811,15 @@ impl Runtime {
     /// With `stray` the phrase has no wake word, and the model decides first
     /// whether it was meant for Talking. Until then nothing changes on screen.
     fn start(self: &Arc<Self>, text: &str, voice: bool, stray: bool) -> Result<V> {
+        self.start_checked(text, voice, stray, None)
+    }
+    fn start_checked(
+        self: &Arc<Self>,
+        text: &str,
+        voice: bool,
+        stray: bool,
+        expected: Option<(bool, bool)>,
+    ) -> Result<V> {
         let text = text.trim().to_owned();
         ensure!(
             (1..=8000).contains(&text.chars().count()),
@@ -813,9 +831,11 @@ impl Runtime {
             let key = id();
             let mut d = self.lock();
             if d.jobs.len() >= 20 {
-                d.jobs.pop_front();
+                if let Some(i) = d.jobs.iter().position(|(_, job)| job["state"] != "running") {
+                    d.jobs.remove(i);
+                }
             }
-            let done = json!({"state":"done","text":tr("Рисунок убран")});
+            let done = json!({"state":"done","text":tr("Рисунок убран"),"metrics":metrics::Metrics::default().summary(Duration::ZERO)});
             d.jobs.push_back((key.clone(), done));
             return Ok(json!({"task_id":key}));
         }
@@ -824,6 +844,18 @@ impl Runtime {
             !d.busy && d.ask.is_none() && d.mic != "record",
             "Talking занят"
         );
+        let guide = d.guide;
+        ensure!(
+            expected.is_none_or(|value| value == (guide, d.walk)),
+            "Режим изменился. Повтори команду"
+        );
+        if guide {
+            ensure!(
+                d.mode != "ubuntu",
+                "Подсказки доступны для окна Windows и активной вкладки Chrome"
+            );
+            ensure!(d.mode != "window" || d.target.is_some(), "Выбери окно");
+        }
         let key = id();
         d.busy = true;
         d.notes.clear();
@@ -837,6 +869,7 @@ impl Runtime {
         d.doing.clear();
         d.step = 0;
         d.begun = Instant::now();
+        d.metrics = Default::default();
         d.stray = stray;
         d.aloud = voice;
         self.stop.store(false, SeqCst);
@@ -853,11 +886,18 @@ impl Runtime {
         } else {
             self.accept(&text)
         }
-        remarks::warm(self);
+        if !guide {
+            remarks::warm(self);
+        }
         let rt = self.clone();
+        let job_id = key.clone();
         let work = move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                agent::run(&rt, text, voice, mode, target, options)
+                if guide {
+                    pc::guide::run(&rt, text, &mode, target)
+                } else {
+                    agent::run(&rt, text, voice, mode, target, options)
+                }
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("Ошибка рабочего потока")));
             // The user is still looking at a pointer shown on request.
@@ -874,6 +914,11 @@ impl Runtime {
             let msg = tr(&msg);
             let mut d = rt.lock();
             d.busy = false;
+            if guide && state != "ignored" {
+                d.guide = false;
+                d.walk = false;
+                d.guide_step = 0;
+            }
             d.notes.clear();
             d.paused = false;
             d.skin = false;
@@ -882,8 +927,16 @@ impl Runtime {
             if !audio::chatting(&d) {
                 d.ignore = Instant::now()
             }
-            d.jobs.back_mut().unwrap().1 = json!({"state":state,"text":msg});
+            let report =
+                json!({"state":state,"text":msg,"metrics":d.metrics.summary(d.begun.elapsed())});
+            // Removing a drawing can add a local job while this one runs.
+            if let Some((_, job)) = d.jobs.iter_mut().find(|(id, _)| id == &job_id) {
+                *job = report.clone();
+            }
             drop(d);
+            if guide && state != "done" && state != "ignored" {
+                rt.clear_marks();
+            }
             if state == "done"
                 && rt
                     .app
@@ -892,7 +945,7 @@ impl Runtime {
             {
                 let _ = rt.popup(&msg, "");
             }
-            rt.emit("result", json!({"state":state,"text":msg}));
+            rt.emit("result", report);
             rt.sync();
         };
         thread::Builder::new().name(AGENT.into()).spawn(work)?;
@@ -1053,7 +1106,14 @@ impl Runtime {
                 p.tx.send(s(a, "text").to_owned())?;
                 return Ok(V::Null);
             }
-            "submit" => return self.start(s(a, "text"), a["voice"] == true, false),
+            "submit" => {
+                return self.start_checked(
+                    s(a, "text"),
+                    a["voice"] == true,
+                    false,
+                    a["guide"].as_bool().map(|g| (g, a["walk"] == true)),
+                )
+            }
             // The stop word works in writing too.
             "steer" if audio::halted(s(&self.lock().options.clone(), "halt"), s(a, "text")) => {
                 self.cancel()
@@ -1170,6 +1230,34 @@ impl Runtime {
                 ensure!(self.lock().ask.is_none(), "Сначала ответь на вопрос");
                 self.apply(a.clone())?;
             }
+            "guide_next" => {
+                let mut d = self.lock();
+                ensure!(
+                    d.busy
+                        && d.walk
+                        && d.guide_step > 0
+                        && a["step"] == d.guide_step
+                        && d.notes.is_empty(),
+                    "Подсказка уже изменилась"
+                );
+                d.notes.push("дальше".into());
+                d.urgent = true;
+                drop(d);
+                self.resume();
+            }
+            "guide" => {
+                let mut d = self.lock();
+                ensure!(!d.busy && d.ask.is_none(), "Talking занят");
+                ensure!(
+                    d.mode != "ubuntu" || a["on"] != true,
+                    "Подсказки доступны для окна Windows и активной вкладки Chrome"
+                );
+                d.guide = a["on"].as_bool().context("Режим")?;
+                d.walk = d.guide && a["walk"] == true;
+                d.ignore = Instant::now();
+                drop(d);
+                agent::forget(self);
+            }
             "workspace" => {
                 let mut d = self.lock();
                 ensure!(d.ask.is_none(), "Сначала ответь на вопрос");
@@ -1185,6 +1273,10 @@ impl Runtime {
                 ensure!(
                     matches!(s(a, "mode"), "computer" | "window" | "ubuntu"),
                     "Режим"
+                );
+                ensure!(
+                    !d.guide || a["mode"] != "ubuntu",
+                    "Подсказки доступны для окна Windows и активной вкладки Chrome"
                 );
                 d.mode = s(a, "mode").into();
                 d.target = serde_json::from_value(a["target"].clone())?;
@@ -1246,6 +1338,9 @@ fn fresh(app: AppHandle, options: V) -> Core {
             offer: V::Null,
             mode: "computer".into(),
             target: None,
+            guide: false,
+            walk: false,
+            guide_step: 0,
             auto: false,
             busy: false,
             session: V::Null,
@@ -1270,6 +1365,7 @@ fn fresh(app: AppHandle, options: V) -> Core {
             trail: V::Null,
             doing: String::new(),
             step: 0,
+            metrics: Default::default(),
             begun: Instant::now(),
             ignore: Instant::now(),
             download: None,

@@ -54,7 +54,7 @@ fn ask(
         json!(steps)
     );
     for _ in 0..2 {
-        let answer = remarks::aside(rt, &prompt);
+        let answer = remarks::aside(rt, &prompt, "risk");
         check(&rt.stop)?;
         if let Some(v) = answer.ok().and_then(|v| verdict(&v, steps.len())) {
             return Ok(v);

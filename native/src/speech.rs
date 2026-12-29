@@ -580,8 +580,11 @@ mod tests {
         let mut e = Engine::open(&dir, false)?;
         let bytes = fs::read(dir.join("ref.pcm"))?;
         let pcm: Vec<i16> = bytes
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(i16::from_le_bytes)
             .collect();
         let known: V = serde_json::from_slice(&fs::read(dir.join("ref.json"))?)?;
         for (name, context) in [("160", 4), ("320", 8), ("640", 16), ("0", -1)] {

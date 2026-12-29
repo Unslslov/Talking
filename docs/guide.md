@@ -8,6 +8,12 @@ Talking starts in English. To switch, open Settings, choose English or Русс�
 
 Entries already in the journal keep their language. The Chrome extension follows the language of Chrome, and the Talking Mic app for Android is in Russian.
 
+## Task statistics
+
+After a task finishes, fails or stops, the journal shows elapsed time, model request attempts, frames observed locally and images included in requests. Retries count separately. Expand the summary to see the purpose of each request, its connection, time to first text and total duration. Concurrent requests can overlap.
+
+Token totals include only explicit provider totals available when the task ends. A partial total shows how many requests reported usage. Harness context updates and estimated prompt sizes are excluded. The context indicator still shows session usage. A local task without requests uses zero model tokens.
+
 ## Voice phrases
 
 Speak English or Russian, whatever the interface language:
@@ -47,17 +53,34 @@ Talking starts Hex in the background by itself, and everything stays on your com
 
 ## Basics
 
-Choose an environment in the top bar. In **My Computer** mode Talking picks between Windows and your own Chrome. In **Window** mode you select one window from a list. **Ubuntu** starts a separate virtual machine.
+Choose an environment in the top bar. In **My Computer** mode Talking picks between Windows and your own Chrome. In **Window** mode you select one window from a list. Identical entries show a window handle after #. Refresh keeps the selected window if its handle and process still match. If it disappears, select a window again. **Ubuntu** starts a separate virtual machine.
 
 Type a command and press **Ctrl + Enter** or Run. To dictate, press **F8** or the microphone button next to Run, and press it again to finish. Check the text before sending it.
 
 The orb above the input field shows the assistant's state, with the current status below it. If animation effects are turned off in Windows, the status changes instantly. Drag the window by any free spot in the top bar.
 
+## Show only
+
+Turn on **Show only** above the input for one task. In **Window**, select the program you want help with. In **My Computer**, the target is the active website in [Chrome](chrome.md). For example, ask “Where is the Save button?” Leave the target visible. Ubuntu is unavailable while this switch is on.
+
+Talking sends the model the window title and visible control names from Windows UI Automation. This mode does not request screenshots. It can ask one question, give instructions or draw a box and arrow over a visible control. It cannot click, type, scroll, launch programs, switch windows or save lessons. Auto does not change those limits. If the target is covered, reveal it yourself. Say “clear drawing” or type it to remove the marks locally.
+
+Corrections during a task stay in Show only. Once the task ends, including cancellation or an error, the switch turns off. Turn it on again for another hint. The next ordinary command can perform actions.
+
+### Step by step
+
+Enable **Show only**, then **Step by step**. Ask for a sequence, for example “Walk me through opening the options and enabling notifications.” Read the hint, then perform the highlighted action yourself. Talking checks the visible controls locally and requests the next hint after a stable change. It can read selection, toggle and expansion states when the app exposes them. The model receives the current controls and earlier hints. Each new hint can incur a model request.
+
+If the next hint does not appear, press **Next**, type “next” or say it while listening is on. Talking asks what changed if the result is unclear. **Stop** ends the task and clears its marks. Clearing a drawing alone leaves the task running.
+
+Keep the same visible window and title. Changing the Chrome tab, document or scroll position can end the walkthrough. Each step waits up to two minutes. A task allows up to 24 model turns including clarifications and retries. The walkthrough never performs the steps or saves a recipe.
+
 ## How Talking carries out commands
 
 
 - **Simple commands without the model.** "Open Calculator" runs right away if the name exactly matches a program in the Start menu and its window is not open yet. Other commands go through the model.
-- **Action series.** One model reply can contain up to 8 steps, for example filling in fields and pressing a button. If an element changes, the series stops and the model receives the new state. With a direct connection, a series in Windows runs on the fly: each step starts as soon as the model has written it, while the rest is still arriving. Every step goes through the same checks and confirmations. If a step fails or you step in, the rest of the reply is dropped. The window is examined once, after the last step. Chrome and Harness receive the whole series at once.
+- **Action series.** One model reply can contain up to 8 steps, for example filling in fields and pressing a button. If an element changes, the series stops and the model receives the new state. With a direct connection, a series in Windows runs on the fly: each step starts as soon as the model has written it, while the rest is still arriving. Every step goes through the same checks and confirmations. If a step fails or you step in, the rest of the reply is dropped. The window is examined once, after the last step. In Chrome, Talking checks the entire series for risks before it starts. It sends one step at a time and drops the remaining steps if you interrupt or the next element has changed.
+- **Repeated actions.** When the model proposes the same action on an unchanged set of controls, Talking waits one second and looks again. If the model still proposes the same action, Talking stops. A delayed menu can appear during the wait. If Talking cannot confirm a submission, check the result before starting another task. The guard can also stop a deliberate second submission to the same destination within a task.
 - **Persistent connection.** Harness starts once and serves every request in the session. It starts ahead of time when you turn the microphone on, and closes after 10 idle minutes with the microphone off.
 - **Listening while you speak.** Words appear in the caption as you say them, about 0.3 seconds behind your voice. Talking does not wait for the end of the phrase:
   - When it hears its name during a task, the agent makes no further step and listens to the rest, while its thought goes on. If the phrase was not for Talking, the task goes on.

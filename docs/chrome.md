@@ -9,6 +9,10 @@ Talking uses your open Google Chrome profile with its existing sign-ins. You nee
 3. In Chrome's extensions menu, open Talking, connect all sites and approve the general HTTP and HTTPS permission. You can disconnect it in the same place. Do not enable the extension in several profiles at once.
 4. Press Check in Connections. In My Computer mode say "Open example.com and read the heading". You do not need to switch environments for websites.
 
+Reload the unpacked extension after upgrading to 1.12.0. Talking checks the page version between steps and avoids repeating a click on a form submission button.
+
+For **Show only**, open the desired website in the active tab and leave it visible. Talking checks the active tab and document without activating or reloading a page. It matches the title to a Chrome window and reads the visible document through Windows UI Automation. If several Chrome windows share a title, make their titles distinct before asking. Switching tabs, reloading or scrolling the page clears the marker. Chrome markers expire after one minute.
+
 Talking first looks for a tab that is already open. If the task concerns the page in front of you, it works right there. Otherwise it takes your tab of the same site, or finds one by its title. A new search goes to the tab of the previous search. Only when there is none does it open a new tab, in the background. It never brings a tab forward. In your player, chat or panel it works right there. A page you are reading is left alone, and another page of that site opens in a new tab. If a page holds text you have not finished, Talking does not leave it.
 
 You can look at a tab while Talking works in it. When you type or click there yourself, it waits until you stop. To end the task, press Esc twice. If you close the tab, Talking asks what to do next. After a new session it forgets the tabs of the previous one, and they stay open. Chrome's internal pages, local files and pages the browser protects from extensions are not available. Some sites need a real user click, contain nested frames or stop working in the background.

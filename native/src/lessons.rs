@@ -103,7 +103,7 @@ pub fn harmless(rt: &Runtime, all: &[(String, String)]) -> Result<Vec<usize>> {
         .map(|(i, (place, how))| json!({"id":i,"where":place,"how":how}))
         .collect();
     let prompt = format!("{}{}", include_str!("../prompts/lesson.txt"), json!(list));
-    Ok(chosen(&remarks::aside(rt, &prompt)?, all.len()))
+    Ok(chosen(&remarks::aside(rt, &prompt, "lessons")?, all.len()))
 }
 fn chosen(verdict: &V, count: usize) -> Vec<usize> {
     (0..count)

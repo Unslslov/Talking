@@ -4,6 +4,39 @@ import sys
 import time
 
 def generate(prompt):
+    if prompt.startswith("Режим «По шагам»"):
+        state=json.loads(prompt.split("\nЭлементы: ")[-1])
+        buttons={row[2]:row[0] for row in state["controls"]}
+        if "walk-check" in prompt:
+            row=next(row for row in state["controls"] if row[2]=="Enabled")
+            if len(row)>3 and row[3]=="On":
+                return dict(action="answer",text="Toggle OK")
+            return dict(action="show",id=row[0],text="Check Enabled "+str(row))
+        if "Confirmed locally" in prompt:
+            return dict(action="answer",text="Manual OK")
+        if "Saved" in buttons:
+            assert "Apply options" in prompt
+            return dict(action="answer",text="Walk OK")
+        name="Apply options" if "Apply options" in buttons else "Open options"
+        return dict(action="show",id=buttons[name],text=name)
+    if prompt.startswith("Режим «Только показать»"):
+        state=json.loads(prompt.split("\nЭлементы: ")[-1])
+        assert state["title"].startswith(("Talking Test Only","Talking Guide Only"))
+        row=next(row for row in state["controls"] if row[2]=="Verify")
+        if "guide-correction" in prompt:
+            if "нажми сам" not in prompt:
+                time.sleep(2)
+                return dict(action="answer",text="stale")
+            return dict(action="batch",steps=[dict(action="show",id=row[0]),dict(action="click",id=row[0])])
+        if "guide-refuse" in prompt:
+            return dict(action="click",id=row[0])
+        return dict(action="show",id=row[0],text="Guide OK")
+    if "собирается сделать шаги ниже" in prompt and "Apply" in prompt:
+        return dict(steps=[dict(id=0,does="nothing")])
+    if "собирается сделать шаги ниже" in prompt and "Talking Test Only" in prompt and "Verify" in prompt:
+        return dict(steps=[dict(id=0, does="nothing")])
+    if "Сказано: " in prompt and "другой вариант" in prompt:
+        return dict(action="change", text="другой вариант", now=True)
     if "Определи тип" in prompt:
         if "slow-task" in prompt:
             time.sleep(3)
@@ -22,6 +55,17 @@ def generate(prompt):
             return dict(action="inspect")
         return dict(action="done", text="Steer OK")
     state=json.loads(prompt.split("\nСостояние: ")[-1])
+    if "test-web-series" in prompt:
+        if "Уточнение" in prompt:
+            return dict(action="done",text="Series cancelled")
+        return dict(action="batch",steps=[dict(action="fill",id=0,text="draft",effects=[]),
+                                           dict(action="click",id=1,effects=[])])
+    if "test-form-loop" in prompt or "test-form-delay" in prompt:
+        if any(row[2]=="Preferences" for row in state["controls"]):
+            return dict(action="done",text="Menu OK")
+        name="Idle" if "test-form-loop" in prompt else "Menu"
+        row=next(row for row in state["controls"] if row[2]==name)
+        return dict(action="click",id=row[0],effects=[])
     if "test-form" in prompt:
         if state["title"]=="Talking Test Only":
             row=next(row for row in state["controls"] if row[2]=="Verify")

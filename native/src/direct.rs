@@ -201,7 +201,13 @@ fn failure(status: u16, why: &str) -> String {
         n => format!("Модель ответила ошибкой {n} · {why}"),
     }
 }
-fn listen(url: &str, to: &Access, body: &V, tx: &mpsc::Sender<Event>) -> Result<()> {
+fn listen(
+    url: &str,
+    to: &Access,
+    body: &V,
+    tx: &mpsc::Sender<Event>,
+    record: impl Fn(u64),
+) -> Result<()> {
     let mut response = sign(agent().post(url), url, to)
         .header("Content-Type", "application/json")
         .send(serde_json::to_string(body)?)?;
@@ -221,6 +227,7 @@ fn listen(url: &str, to: &Access, body: &V, tx: &mpsc::Sender<Event>) -> Result<
         }
         let v: V = serde_json::from_str(data).unwrap_or(V::Null);
         if let Some(n) = v["usage"]["total_tokens"].as_u64() {
+            record(n);
             let _ = tx.send(Event::Usage(n));
         }
         let part = &v["choices"][0]["delta"]["content"];
@@ -246,6 +253,7 @@ const EXTRAS: [&str; 5] = [
 ];
 /// Models that answer through /messages instead of /chat/completions.
 static OTHER: Mutex<Vec<String>> = Mutex::new(vec![]);
+#[allow(clippy::too_many_arguments)]
 pub fn prompt(
     model: &str,
     talk: &mut Vec<V>,
@@ -254,9 +262,10 @@ pub fn prompt(
     stop: &AtomicBool,
     cut: &dyn Fn() -> bool,
     sink: Option<&mut series::Sink>,
+    metrics: &metrics::Metrics,
 ) -> Result<V> {
     let (to, name) = endpoint(model)?;
-    exchange(&to, &name, talk, text, image, stop, cut, sink)
+    exchange(&to, &name, talk, text, image, stop, cut, sink, metrics)
 }
 #[allow(clippy::too_many_arguments)]
 fn exchange(
@@ -268,6 +277,7 @@ fn exchange(
     stop: &AtomicBool,
     cut: &dyn Fn() -> bool,
     mut sink: Option<&mut series::Sink>,
+    metrics: &metrics::Metrics,
 ) -> Result<V> {
     let id = format!("{} {name}", to.base);
     loop {
@@ -318,9 +328,11 @@ fn exchange(
                 .find(|v| !body[*v].is_null() && why.contains(v))
         };
         let (tx, rx) = mpsc::channel();
+        let attempt = metrics.begin("direct", image.is_some());
+        let record = attempt.reader();
         let (u, k, b) = (url, to.clone(), body.clone());
         thread::spawn(move || {
-            if let Err(e) = listen(&u, &k, &b, &tx) {
+            if let Err(e) = listen(&u, &k, &b, &tx, record) {
                 let _ = tx.send(Event::Fail(0, e.to_string()));
             }
         });
@@ -337,6 +349,9 @@ fn exchange(
             }
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(Event::Text(t)) => {
+                    if !t.is_empty() {
+                        attempt.first();
+                    }
                     // The network thread keeps reading while a step runs here.
                     let more = match &mut sink {
                         Some(sink) => answer.feed(&t, *sink),
@@ -431,6 +446,50 @@ mod tests {
         }
     }
     #[test]
+    fn usage_after_complete_json() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.local_addr().unwrap());
+        let (ready, wait) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let mut c = server.accept().unwrap().0;
+            read(&mut c);
+            let line = json!({"choices":[{"delta":{"content":r#"{"action":"done"}"#}}]});
+            write!(
+                c,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {line}\n\n"
+            )
+            .unwrap();
+            c.flush().unwrap();
+            // The caller already has the JSON, but the provider reports usage later.
+            wait.recv_timeout(Duration::from_secs(3)).unwrap();
+            let usage = json!({"usage":{"total_tokens":150}});
+            write!(c, "data: {usage}\n\ndata: {usage}\n\ndata: [DONE]\n\n").unwrap();
+        });
+        let m = metrics::Metrics::default();
+        exchange(
+            &zen(&url),
+            "m",
+            &mut vec![],
+            "x",
+            None,
+            &AtomicBool::new(false),
+            &|| false,
+            None,
+            &m,
+        )
+        .unwrap();
+        assert!(m.summary(Duration::ZERO)["tokens"].is_null());
+        ready.send(()).unwrap();
+        worker.join().unwrap();
+        let start = Instant::now();
+        while m.summary(Duration::ZERO)["tokens"].is_null()
+            && start.elapsed() < Duration::from_secs(2)
+        {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(m.summary(Duration::ZERO)["tokens"], 150);
+    }
+    #[test]
     fn stream() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", server.local_addr().unwrap());
@@ -478,6 +537,7 @@ mod tests {
         let mut talk = vec![];
         let png = "AAAA".to_owned();
         let begin = Instant::now();
+        let metrics = metrics::Metrics::default();
         let v = exchange(
             &zen(&url),
             "m",
@@ -487,14 +547,27 @@ mod tests {
             &stop,
             &|| false,
             None,
+            &metrics,
         )
         .unwrap();
+        assert_eq!(metrics.summary(Duration::ZERO)["sent"], 2);
         assert_eq!(v["answer"], r#"{"action":"done","text":"ok"}"#);
         assert_eq!(talk.len(), 2);
         // A correction from the user interrupts an answer at once.
         let since = Instant::now();
         let cut = || since.elapsed().as_millis() > 300;
-        let e = exchange(&zen(&url), "m", &mut talk, "x", None, &stop, &cut, None).unwrap_err();
+        let e = exchange(
+            &zen(&url),
+            "m",
+            &mut talk,
+            "x",
+            None,
+            &stop,
+            &cut,
+            None,
+            &Default::default(),
+        )
+        .unwrap_err();
         assert!(e.is::<Cut>());
         assert_eq!(talk.len(), 2);
         assert!(begin.elapsed() < Duration::from_secs(4));
@@ -520,7 +593,18 @@ mod tests {
     }
     fn play(url: &str, talk: &mut Vec<V>, cut: &dyn Fn() -> bool, sink: &mut series::Sink) -> V {
         let stop = AtomicBool::new(false);
-        exchange(&zen(url), "m", talk, "x", None, &stop, cut, Some(sink)).unwrap()
+        exchange(
+            &zen(url),
+            "m",
+            talk,
+            "x",
+            None,
+            &stop,
+            cut,
+            Some(sink),
+            &Default::default(),
+        )
+        .unwrap()
     }
     #[test]
     fn on_the_fly() {
@@ -610,6 +694,7 @@ mod tests {
             &AtomicBool::new(false),
             &|| false,
             None,
+            &Default::default(),
         )
         .unwrap();
         assert_eq!(v["answer"], r#"{"action":"x"}"#);
@@ -666,6 +751,7 @@ mod tests {
                 &AtomicBool::new(false),
                 &|| false,
                 None,
+                &Default::default(),
             )
             .map(|v| s(&v, "answer").to_owned())
         };

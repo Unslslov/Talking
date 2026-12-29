@@ -54,7 +54,8 @@ fn model(mut c: TcpStream, stage: &Stage) -> Result<()> {
         let answer = (stage.model.lock().unwrap())(kind, &text).to_string();
         stage.asked.lock().unwrap().push((kind, text));
         let part = json!({"choices":[{"delta":{"content":answer}}]});
-        format!("data: {part}\n\ndata: [DONE]\n\n")
+        let usage = json!({"usage":{"total_tokens":100}});
+        format!("data: {usage}\n\ndata: {usage}\n\ndata: {part}\n\ndata: [DONE]\n\n")
     };
     write!(
         c,
@@ -112,7 +113,7 @@ fn tasks() -> Result<()> {
     let own = stage.clone();
     let _chrome = talking::serve("chrome", move |q| {
         if q["action"] == "ping" {
-            return Ok(json!({"version":version}));
+            return Ok(json!({"version":version,"guide":true}));
         }
         own.sent.lock().unwrap().push(q.clone());
         Ok((own.page.lock().unwrap())(&q))
@@ -126,14 +127,40 @@ fn tasks() -> Result<()> {
     let rt = fresh(app.handle().clone(), options);
     rt.lock().auto = true;
 
+    // A guide must never start an app early or fall back to ordinary execution.
+    rt.ui("guide", &json!({"on":true}))?;
+    assert!(rt.ui("workspace", &json!({"mode":"ubuntu"})).is_err());
+    assert!(rt
+        .ui("submit", &json!({"text":"old request","guide":false}))
+        .is_err());
+    agent::early(&rt, "открой блокнот");
+    agent::ahead(&rt, "запусти калькулятор", false);
+    assert!(rt.early.lock().unwrap().is_none() && rt.ahead.lock().unwrap().is_none());
+    rt.lock().mode = "window".into();
+    assert!(rt.start("открой блокнот", false, false).is_err());
+    assert!(rt.lock().guide);
+    rt.lock().mode = "computer".into();
+    rt.start("открой блокнот", false, false)?;
+    assert_eq!(pause(&rt).0, "error");
+    assert!(!rt.lock().guide);
+    assert!(stage.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        stage.sent.lock().unwrap().as_slice(),
+        [json!({"action":"guide_tab"})]
+    );
+
     // Runs a task on a page with these elements. The model does the steps, looks
     // at the page once more and tells what it has seen.
     let play = |controls: V, steps: V, does: V| {
         stage.asked.lock().unwrap().clear();
         stage.sent.lock().unwrap().clear();
-        *stage.page.lock().unwrap() = Box::new(
-            move |_| json!({"url":"https://chat.test/","title":"Чат","body":"","controls":controls}),
-        );
+        *stage.page.lock().unwrap() = Box::new(move |q| {
+            if q["more"] == true && q["expectedView"] == "test-view" {
+                json!({"partial":true})
+            } else {
+                json!({"viewStamp":"test-view","url":"https://chat.test/","title":"Чат","body":"","controls":controls})
+            }
+        });
         let mut steps = steps.as_array().unwrap().clone().into_iter();
         *stage.model.lock().unwrap() = Box::new(move |kind, text| match kind {
             Kind::Route => json!({"action":"web","now":"Пишу","next":{"action":"active"}}),
@@ -158,29 +185,54 @@ fn tasks() -> Result<()> {
     let chat = json!([[0, "TEXTAREA Сообщение"], [1, "BUTTON"]]);
     let send = json!([{"action":"batch","steps":[{"action":"fill","id":0,"text":"привет"},{"action":"click","id":1}]}]);
 
+    let writes = || done("batch") + done("fill") + done("click");
     // An arrow without a name sends the message: the user is asked first.
     play(chat.clone(), send.clone(), one("send"));
     assert_eq!(pause(&rt).0, "ask");
-    assert_eq!((count(Kind::Risk), done("batch")), (1, 0));
+    assert_eq!((count(Kind::Risk), writes()), (1, 0));
     reply(&rt, "");
     assert_eq!(pause(&rt).0, "error");
-    assert_eq!(done("batch"), 0, "refused");
+    assert_eq!(writes(), 0, "refused");
+    let summary = || rt.lock().jobs.back().unwrap().1["metrics"].clone();
+    assert_eq!(summary()["tokens"], 300);
+    assert_eq!(summary()["sent"], 0);
     play(chat.clone(), send.clone(), one("send"));
     reply(&rt, "yes");
     assert_eq!(pause(&rt), ("done".into(), "Готово null".into()));
-    assert_eq!(done("batch"), 1);
+    assert_eq!((done("batch"), done("fill"), done("click")), (0, 1, 1));
+    let requests = stage.asked.lock().unwrap().len();
+    assert_eq!(summary()["known"], requests);
+    assert_eq!(summary()["tokens"], 100 * requests);
     {
         let asked = stage.asked.lock().unwrap();
         let risk = &asked.iter().find(|a| a.0 == Kind::Risk).unwrap().1;
         assert!(risk.contains("привет"), "sees what is being sent: {risk}")
     }
 
+    // Stopping while a confirmation is open keeps the task and local jobs separate.
+    play(chat.clone(), send.clone(), one("send"));
+    assert_eq!(pause(&rt).0, "ask");
+    let task = rt.lock().jobs.back().unwrap().0.clone();
+    rt.lock()
+        .jobs
+        .push_back(("local".into(), json!({"state":"done","text":"local"})));
+    rt.cancel();
+    let since = Instant::now();
+    while rt.lock().busy && since.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(pause(&rt), ("done".into(), "local".into()));
+    let result = rt.tool("task_result", &json!({"task_id":task}), false)?;
+    assert_eq!(result["state"], "cancelled");
+    assert_eq!(result["metrics"]["calls"][2]["purpose"], "risk");
+    assert_eq!(writes(), 0);
+
     // Without a clear answer nothing is pressed, and the user decides.
     play(chat, send, json!({"steps":[]}));
     assert_eq!(pause(&rt).0, "ask");
-    assert_eq!((count(Kind::Risk), done("batch")), (2, 0));
+    assert_eq!((count(Kind::Risk), writes()), (2, 0));
     reply(&rt, "Остановить");
-    assert_eq!((pause(&rt).0.as_str(), done("batch")), ("error", 0));
+    assert_eq!((pause(&rt).0.as_str(), writes()), ("error", 0));
 
     // A button with a clear name is checked once for the site.
     let share = json!([[0, "BUTTON Поделиться"], [1, "A Новости"]]);
@@ -189,7 +241,11 @@ fn tasks() -> Result<()> {
     for checks in [1, 0] {
         play(share.clone(), press.clone(), one("nothing"));
         assert_eq!(pause(&rt), ("done".into(), "Готово null".into()));
-        assert_eq!((count(Kind::Risk), done("click")), (checks, 3));
+        // Risk is still cached. The redundant click is replaced by a fresh look.
+        assert_eq!(
+            (count(Kind::Risk), done("click"), done("inspect")),
+            (checks, 2, 1)
+        );
     }
 
     // Leaving the browser needs one answer, and a refusal does not end the task.
@@ -222,5 +278,69 @@ fn tasks() -> Result<()> {
     assert_eq!(lessons::harmless(&rt, &hints)?, [1]);
     // Other tests keep their files in the same folder.
     keys::store("own", "", "")?;
+    Ok(())
+}
+
+/// Explicit opt-in only. Synthetic views, no screen capture or action execution.
+#[test]
+#[ignore = "set TALKING_FREE_BENCH=1 to compare the public MiMo endpoint with ACP"]
+fn free_benchmark() -> Result<()> {
+    if std::env::var("TALKING_FREE_BENCH").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    ensure!(!keys::ready(), "Run in an empty test home");
+    let model = MODELS[1];
+    let stop = AtomicBool::new(false);
+    let mut talk = vec![];
+    let mut client = None;
+    let mut successes = [0, 0];
+    let mut enabled = [true, true];
+    for (i, id) in [7, 2, 5, 3, 9].into_iter().enumerate() {
+        let prompt = format!(
+            r#"Это тест без инструментов. Найди кнопку Настройки. Верни только JSON с полями action (click) и id (число). Элементы: [[{id},"Настройки"],[10,"Выход"]]"#
+        );
+        for n in [i % 2, 1 - i % 2] {
+            if !enabled[n] {
+                continue;
+            }
+            let metrics = metrics::Metrics::default().for_request("step");
+            let start = Instant::now();
+            let cut = || start.elapsed() > Duration::from_secs(30);
+            let result = if n == 0 {
+                direct::prompt(model, &mut talk, &prompt, None, &stop, &cut, None, &metrics)
+            } else {
+                if client.is_none() {
+                    client = Some(acp::Client::open(model, &V::Null, &stop)?);
+                }
+                client
+                    .as_mut()
+                    .unwrap()
+                    .prompt(&prompt, None, &stop, &cut, &metrics)
+            };
+            let elapsed = start.elapsed();
+            let ok = result.as_ref().is_ok_and(|v| {
+                agent::parse(s(v, "answer")).is_ok_and(|a| a["action"] == "click" && a["id"] == id)
+            });
+            successes[n] += usize::from(ok);
+            if let Err(e) = result {
+                let reason = e
+                    .to_string()
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(100)
+                    .collect::<String>();
+                println!("adapter {n} error: {reason}");
+                enabled[n] = false;
+            }
+            println!(
+                "sample {} adapter {n} correct {ok} {}",
+                i + 1,
+                metrics.summary(elapsed)
+            );
+        }
+    }
+    ensure!(successes == [5, 5], "Correct replies {successes:?}");
     Ok(())
 }

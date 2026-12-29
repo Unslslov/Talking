@@ -303,9 +303,14 @@ mod tests {
                 Some(module),
                 None,
             )?;
-            let _ = SetForegroundWindow(home);
+            // The test runner can start in a background console.
             pump();
-            assert_eq!(GetForegroundWindow(), home);
+            keeper::restore(home);
+            assert_eq!(
+                GetForegroundWindow(),
+                home,
+                "test window could not take initial focus"
+            );
             let told = Arc::new(AtomicBool::new(false));
             let flag = told.clone();
             let keep = keeper::Keeper::new(move || flag.store(true, SeqCst));
@@ -313,11 +318,19 @@ mod tests {
                 .args(SCRIPT.split(' '))
                 .spawn()?;
             let begin = Instant::now();
+            let mut returned_while_open = false;
             while thief.try_wait()?.is_none() && begin.elapsed().as_secs() < 15 {
+                returned_while_open |= told.load(SeqCst) && GetForegroundWindow() == home;
                 pump()
             }
-            pump();
-            assert!(told.load(SeqCst), "the focus was never taken");
+            assert!(
+                thief.try_wait()?.is_some_and(|s| s.success()),
+                "helper did not finish normally"
+            );
+            assert!(
+                returned_while_open,
+                "focus did not return while the other window was open"
+            );
             assert_eq!(GetForegroundWindow(), home);
             drop(keep);
             DestroyWindow(home)?;
@@ -345,7 +358,7 @@ mod tests {
             )?;
             for _ in 0..2 {
                 pump();
-                let _ = SetForegroundWindow(h);
+                keeper::restore(h);
                 pump()
             }
             // Keeps running a little so the window does not simply disappear.

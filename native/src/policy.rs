@@ -121,7 +121,7 @@ fn card(text: &str) -> bool {
                 == 0
         })
 }
-fn detect(mode: &str, a: &V, state: &V) -> Vec<&'static str> {
+pub(crate) fn detect(mode: &str, a: &V, state: &V) -> Vec<&'static str> {
     let op = s(a, "action");
     let label = label(mode, a, state);
     let mut effects = vec![];
@@ -630,5 +630,67 @@ mod tests {
         }
         let row = json!({"controls":[[7,"TEXTAREA Сообщение [введено: a [b]]"]]});
         assert_eq!(name("chrome", &json!({"id":7}), &row), "textarea сообщение");
+    }
+}
+
+/// Only these data-only replies can leave the guidance planner. No action
+/// objects, nested steps or arbitrary marks reach the normal executor.
+#[derive(serde::Deserialize, Debug)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Guidance {
+    Show { id: usize, text: String },
+    Answer { text: String },
+    Ask { text: String },
+}
+pub fn guidance(raw: &str) -> Result<Guidance> {
+    let reply: Guidance = serde_json::from_value(agent::object(raw)?)
+        .map_err(|_| anyhow::anyhow!("В этом режиме можно только объяснить и показать"))?;
+    let text = match &reply {
+        Guidance::Show { text, .. } | Guidance::Answer { text } | Guidance::Ask { text } => text,
+    };
+    ensure!(
+        !text.trim().is_empty() && text.chars().count() <= 2000,
+        "Неверный формат ответа модели"
+    );
+    Ok(reply)
+}
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+    #[test]
+    fn only_a_single_explanation_question_or_marker() {
+        for action in [
+            "click",
+            "fill",
+            "type",
+            "key",
+            "launch",
+            "open",
+            "terminal",
+            "scroll",
+            "focus",
+            "switch",
+            "group",
+            "edit_source",
+            "unknown",
+        ] {
+            assert!(guidance(&json!({"action":action,"id":1,"text":"x"}).to_string()).is_err());
+        }
+        for bad in [
+            r#"{"action":"batch","steps":[{"action":"show","id":1,"text":"x"},{"action":"click","id":1}]}"#,
+            r#"{"action":"show","id":1,"text":"x","next":{"action":"launch"}}"#,
+            r#"{"action":"click","action":"answer","text":"x"}"#,
+            r#"{"action":"show","id":-1,"text":"x"}"#,
+            r#"{"action":"answer","text":"x"}{"action":"click"}"#,
+        ] {
+            assert!(guidance(bad).is_err(), "{bad}");
+        }
+        for good in [
+            r#"{"action":"show","id":2,"text":"x"}"#,
+            r#"{"action":"ask","text":"x"}"#,
+            r#"{"action":"answer","text":"x"}"#,
+        ] {
+            assert!(guidance(good).is_ok())
+        }
     }
 }

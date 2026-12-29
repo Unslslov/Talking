@@ -20,7 +20,7 @@ function web(address) {
 }
 
 // This function runs in the isolated extension world of a single tab.
-async function interact({action,id,text,stamp,real}) {
+async function interact({action,id,text,stamp,real,once}) {
   // The user's own input in the page goes first. Looking at it changes nothing.
   if (!globalThis.__talkingHand) {
     const hand=globalThis.__talkingHand={at:0}
@@ -120,7 +120,8 @@ async function interact({action,id,text,stamp,real}) {
       body=chat ? body.slice(0,2500)+'\n…\n'+body.slice(-6000) : body.slice(0,8500)
     }
     const kind=/pdf/.test(document.contentType) ? 'Это файл PDF, его текст отсюда не виден.' : undefined
-    return {media:media(),title:document.title.slice(0,180),body,kind,
+    const submit=items.flatMap((e,i)=>e.form && ['submit','image'].includes(e.type)?[i]:[])
+    return {submit,media:media(),title:document.title.slice(0,180),body,kind,
       controls:names.map((name,i)=>[i,near.has(items[i])?name:name+' [не на виду]'])}
   }
   if (action==='went')
@@ -237,7 +238,7 @@ async function interact({action,id,text,stamp,real}) {
     if (!reached(e)) e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'})
     const tried=globalThis.__talkingTried??=new WeakSet()
     // The real press is only for what has not listened to the usual one.
-    if (real && tried.has(e)) return {press:true}
+    if (!once && real && tried.has(e)) return {press:true}
     tried.add(e)
     track(e)
     // Menus and lists often react to the press itself, not to the click.
@@ -256,7 +257,7 @@ async function interact({action,id,text,stamp,real}) {
     // Pause and playlists are not about starting.
     if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(key(e))) return {play:true}
     // Nothing has to happen when a field is clicked.
-    return {watch:!field(e)}
+    return {watch:!once && !field(e) && !(e.form && ['submit','image'].includes(e.type))}
   } else if (action==='fill') {
     if (e.readOnly || typeof text!=='string') return {error:'Поле недоступно.'}
     if (e.isContentEditable) {
@@ -655,7 +656,20 @@ async function without(problem,status,found) {
   return {title:tab?.title?.slice(0,100)||'',url,controls:[],tabs,status,problem,found,
     user_looks_at:front && front.id!==current ? [front.id,(front.title||'').slice(0,100),new URL(front.url).host] : undefined}
 }
+// This command never takes ownership, reloads or activates a tab. Even an
+// error must not enter the normal session recovery path.
+async function guideTab(q) {
+  const tab=await active()
+  if (!tab || tab.discarded || tab.status!=='complete') return {error:'Нет активной страницы Chrome'}
+  if (q.tab!==undefined && q.tab!==tab.id) return {error:'Вкладка изменилась'}
+  const target={tabId:tab.id}
+  if (q.document) target.documentIds=[q.document]
+  const [doc]=await chrome.scripting.executeScript({target,func:()=>({title:document.title,view:[scrollX,scrollY,innerWidth,innerHeight]})})
+  if (!doc?.documentId || (await active())?.id!==tab.id) return {error:'Вкладка изменилась'}
+  return {id:tab.id, document:doc.documentId, title:doc.result.title, view:doc.result.view}
+}
 async function run(q) {
+  if (q.action==='guide_tab') return guideTab(q).catch(()=>({error:'Нет доступа к активной странице Chrome'}))
   try {return await perform(q)} catch (e) {
     if (e instanceof Trouble) return await without(e.message)
     // Something in the words of Chrome itself is about the page as well.
@@ -664,7 +678,7 @@ async function run(q) {
   }
 }
 async function perform(q) {
-  if (q.action==='ping') return {connected:true,groups:!!chrome.tabGroups,version:chrome.runtime.getManifest().version}
+  if (q.action==='ping') return {connected:true,guide:true,groups:!!chrome.tabGroups,version:chrome.runtime.getManifest().version}
   // Chrome reads the files of an unpacked extension again.
   if (q.action==='reload') {setTimeout(()=>chrome.runtime.reload(),300);return {}}
   if (['groups','group_status','group_expand','group_collapse'].includes(q.action))
@@ -672,6 +686,7 @@ async function perform(q) {
   if (q.session!==session) {
     reset();session=q.session
   }
+  if (q.expectedView && q.expectedView!==version) throw Error('Страница изменилась. Выбери элемент заново.')
   if (q.action==='file') return await file(q)
   if (q.action==='download') return await brought()
   let status='', note='', images, others, found, play=false
@@ -720,6 +735,11 @@ async function perform(q) {
     if (!['click','fill','enter','right','hover','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
     const result=await inject(current,{...q,stamp:version})
     images=result.images;play=!!result.play;note=result.note||''
+    if (q.more && q.expectedView && !result.stale && !result.link && !result.press && !result.note && !result.play) {
+      // Preserve the original element references and their labels for the next step.
+      await sleep(60)
+      return {partial:true}
+    }
     if (result.link) await follow(result.link)
     if (result.press) status=await press(q.id,'',q.accept===true)
     else if (result.menu===false && !await reacted()) status='У сайта нет своего меню для этого элемента.'
@@ -763,7 +783,7 @@ async function perform(q) {
   for (const n of [...owned,...lent]) {
     try {const t=await check(n);tabs.push([n,t.title?.slice(0,100)])} catch {forget(n)}
   }
-  return {...view,images,status,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
+  return {...view,tabId:id,viewStamp:version,images,status,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
 }
 async function connect() {
   if (port || !await chrome.permissions.contains({origins}) || port) return

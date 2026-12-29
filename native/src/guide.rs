@@ -1,0 +1,485 @@
+//! Read-only hints and step-by-step guidance with a native overlay. No general action dispatcher,
+//! shared model history, streaming step sink, screenshots or lesson writes.
+use super::*;
+use policy::Guidance;
+
+const CHANGED: &str = "Цель изменилась. Выбери окно или вкладку заново";
+const CHROME: &str = "Открой активную вкладку сайта в Chrome и проверь расширение Talking";
+
+fn tab(rt: &Runtime) -> Result<V> {
+    // A legacy extension must never receive an unknown action or auto-reload.
+    let caps = chrome_step(rt, json!({"action":"ping"})).context(CHROME)?;
+    ensure!(
+        caps["guide"] == true,
+        "Перезагрузи расширение Talking в Chrome для подсказок"
+    );
+    let v = chrome_step(rt, json!({"action":"guide_tab"})).context(CHROME)?;
+    ensure!(
+        v["id"].is_u64() && !s(&v, "document").is_empty() && !s(&v, "title").is_empty(),
+        CHROME
+    );
+    Ok(v)
+}
+pub fn tab_check(info: &V) -> V {
+    json!({"action":"guide_tab","tab":info["id"],"document":info["document"]})
+}
+fn chrome_window(info: &V) -> Result<Target> {
+    let name = s(info, "title");
+    let mut list = windows()?.into_iter().filter(|w| {
+        let h = hwnd(w.h);
+        browser(h)
+            && title(h).strip_prefix(name).is_some_and(|tail| {
+                tail.starts_with(" - ") || tail.starts_with(" – ") || tail.is_empty()
+            })
+    });
+    let target = list
+        .next()
+        .context("Не удалось сопоставить вкладку с окном Chrome")?;
+    ensure!(
+        list.next().is_none(),
+        "Несколько окон Chrome с таким заголовком. Оставь одно"
+    );
+    Ok(target)
+}
+
+struct View {
+    target: Target,
+    title: String,
+    tab: Option<V>,
+    ui: UIAutomation,
+    items: Vec<Control>,
+    actions: Vec<V>,
+}
+impl View {
+    fn open(rt: &Runtime, mode: &str, selected: Option<Target>) -> Result<Self> {
+        let ui = UIAutomation::new()?;
+        let (target, tab) = match (mode, selected.clone()) {
+            ("window", Some(t)) if !browser(t.valid()?) => (t, None),
+            ("computer", None) | ("window", Some(_)) => {
+                let info = tab(rt)?;
+                let active = chrome_window(&info)?;
+                if let Some(selected) = selected {
+                    ensure!(
+                        selected.h == active.h && selected.pid == active.pid,
+                        CHANGED
+                    );
+                }
+                (active, Some(info))
+            }
+            _ => bail!("Выбери окно"),
+        };
+        let h = target.valid()?;
+        Ok(Self {
+            title: title(h),
+            target,
+            tab,
+            ui,
+            items: vec![],
+            actions: vec![],
+        })
+    }
+    fn check(&self, rt: &Runtime) -> Result<HWND> {
+        check(&rt.stop)?;
+        let h = self.target.valid()?;
+        ensure!(
+            unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() },
+            "Окно свёрнуто"
+        );
+        ensure!(title(h) == self.title, CHANGED);
+        if let Some(info) = &self.tab {
+            ensure!(chrome_step(rt, tab_check(info))? == *info, CHANGED);
+        }
+        Ok(h)
+    }
+    fn read(&mut self, rt: &Runtime) -> Result<V> {
+        self.check(rt)?;
+        let mut root = self.ui.element_from_handle(self.target.h.into())?;
+        if let Some(tab) = &self.tab {
+            // Exclude Chrome's toolbar and other tab titles.
+            let docs = self.ui.create_property_condition(
+                UIProperty::ControlType,
+                Variant::from(ControlType::Document as i32),
+                None,
+            )?;
+            let list = root.find_all(TreeScope::Descendants, &docs)?;
+            root = list
+                .into_iter()
+                .find(|e| {
+                    e.is_offscreen() == Ok(false)
+                        && e.get_name().is_ok_and(|name| name == s(tab, "title"))
+                })
+                .context("Chrome не передал видимые элементы страницы")?;
+        }
+        let nodes = root.find_all(
+            TreeScope::Descendants,
+            &self.ui.get_control_view_condition()?,
+        )?;
+        self.items.clear();
+        self.actions.clear();
+        let walk = rt.lock().walk;
+        let mut rows = vec![];
+        for e in nodes.into_iter().take(450) {
+            check(&rt.stop)?;
+            let Ok(item) = Control::inspect(e) else {
+                continue;
+            };
+            if item.name.is_empty() || item.e.is_password() != Ok(false) {
+                continue;
+            }
+            let role = item.e.get_localized_control_type().unwrap_or_default();
+            let mut row = json!([self.items.len(), role, item.name]);
+            if walk && (item.fill || !item.click.is_empty()) {
+                // A control may support Invoke and Toggle at once. The preferred
+                // way of clicking it says nothing about its observable state.
+                let flag = item
+                    .e
+                    .get_pattern::<UITogglePattern>()
+                    .and_then(|p| p.get_toggle_state())
+                    .map(|v| format!("{v:?}"))
+                    .or_else(|_| {
+                        item.e
+                            .get_pattern::<UIExpandCollapsePattern>()
+                            .and_then(|p| p.get_state())
+                            .map(|v| format!("{v:?}"))
+                    })
+                    .or_else(|_| {
+                        item.e
+                            .get_pattern::<UISelectionItemPattern>()
+                            .and_then(|p| p.is_selected())
+                            .map(|v| format!("selected={v}"))
+                    })
+                    .ok();
+                if let Some(flag) = &flag {
+                    row.as_array_mut().unwrap().push(json!(flag))
+                }
+                self.actions
+                    .push(json!([role, item.name, item.click, item.fill, flag]));
+            }
+            rows.push(row);
+            self.items.push(item);
+            if rows.len() == 110 {
+                break;
+            }
+        }
+        self.check(rt)?;
+        Ok(json!({"title":self.title,"controls":rows}))
+    }
+    fn mark(&self, rt: &Core, id: usize) -> Result<()> {
+        let h = self.check(rt)?;
+        let item = self.items.get(id).context("Устаревший ID")?;
+        let e = &item.e;
+        ensure!(
+            !e.is_password()?
+                && !e.is_offscreen()?
+                && ancestry(&self.ui, e, h, false)?
+                && e.get_name()?.chars().take(145).eq(item.name.chars()),
+            "Элемент изменился"
+        );
+        let r = area(e)?;
+        let bounds = rect(h)?;
+        ensure!(
+            r.left < r.right && r.top < r.bottom && holds(&bounds, middle(&r)),
+            CHANGED
+        );
+        let shapes = markers(r, bounds);
+        rt.idle()?;
+        ensure!(
+            !rt.overruled() && self.check(rt)? == h && area(e)? == r,
+            CHANGED
+        );
+        rt.draw(h, &shapes, self.tab.is_some(), self.tab.clone())
+    }
+}
+fn markers(r: RECT, bounds: RECT) -> Vec<draw::Shape> {
+    let mut shapes = vec![draw::Shape {
+        kind: "box",
+        points: vec![(r.left, r.top), (r.right, r.bottom)],
+        label: String::new(),
+        color: "violet",
+    }];
+    let c = middle(&r);
+    let sides = [
+        (r.left - bounds.left, -1, 0),
+        (bounds.right - r.right, 1, 0),
+        (r.top - bounds.top, 0, -1),
+        (bounds.bottom - r.bottom, 0, 1),
+    ];
+    if let Some((room, x, y)) = sides.into_iter().max_by_key(|s| s.0).filter(|s| s.0 >= 48) {
+        let distance = room.min(92) - 8;
+        let edge = match (x, y) {
+            (-1, _) => r.left,
+            (1, _) => r.right,
+            (_, -1) => r.top,
+            _ => r.bottom,
+        };
+        let start = if x != 0 {
+            (edge + x * distance, c.y)
+        } else {
+            (c.x, edge + y * distance)
+        };
+        shapes.push(draw::Shape {
+            kind: "arrow",
+            points: vec![start, (c.x, c.y)],
+            label: String::new(),
+            color: "violet",
+        });
+    }
+    shapes
+}
+pub fn next(text: &str) -> bool {
+    matches!(
+        text.trim()
+            .trim_end_matches(['.', '!', '?'])
+            .to_lowercase()
+            .as_str(),
+        "дальше" | "next"
+    )
+}
+
+impl View {
+    // Ignore transient IDs, text labels such as clocks and the pointer. No frames
+    // are captured and no model request is made while the user is deciding.
+    fn wait_for_user(&mut self, rt: &Core, id: usize) -> Result<bool> {
+        let before = self.actions.clone();
+        let item = &self.items[id];
+        let name = item.name.clone();
+        let bounds = area(&item.e)?;
+        let start = Instant::now();
+        let mut candidate = None;
+        loop {
+            for _ in 0..12 {
+                rt.idle()?;
+                if rt.overruled() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            ensure!(
+                start.elapsed() < Duration::from_secs(120),
+                "Время ожидания шага истекло"
+            );
+            self.read(rt)?;
+            let changed = &self.actions;
+            let present = self
+                .items
+                .iter()
+                .any(|c| c.name == name && area(&c.e).is_ok_and(|r| r == bounds));
+            let different = *changed != before || !self.items.iter().any(|c| c.name == name);
+            if !present || different {
+                rt.clear_marks()
+            }
+            if rt.overruled() {
+                return Ok(different);
+            }
+            if different {
+                if candidate.as_ref() == Some(changed) {
+                    return Ok(true);
+                }
+                candidate = Some(changed.clone());
+            } else {
+                candidate = None;
+            }
+        }
+    }
+}
+
+fn reply(rt: &Runtime, prompt: &str) -> Result<Guidance> {
+    let (model, metrics) = {
+        let d = rt.lock();
+        (
+            s(&d.options, "model").to_owned(),
+            d.metrics.for_request("guide"),
+        )
+    };
+    let cut = || rt.overruled();
+    let v = if rt.straight() {
+        direct::prompt(
+            &model,
+            &mut vec![],
+            prompt,
+            None,
+            &rt.stop,
+            &cut,
+            None,
+            &metrics,
+        )?
+    } else {
+        let mut client = acp::Client::open(&model, &V::Null, &rt.stop)?;
+        client.prompt(prompt, None, &rt.stop, &cut, &metrics)?
+    };
+    policy::guidance(s(&v, "answer"))
+}
+pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) -> Result<String> {
+    agent::forget(rt);
+    if rt.lock().stray {
+        // Classify ambient speech before requesting access to any window.
+        if agent::route(rt, &mut task, true)?["action"] == "ignore" {
+            return Err(Stray.into());
+        }
+        rt.accept(&task);
+    }
+    let walk = rt.lock().walk;
+    rt.now(if walk {
+        "По шагам"
+    } else {
+        "Только показать"
+    });
+    agent::connect(
+        rt,
+        if mode == "computer" {
+            "chrome"
+        } else {
+            "window"
+        },
+    )?;
+    let mut view = View::open(rt, mode, selected)?;
+    let mut asked = false;
+    let mut trail = Vec::new();
+    let mut last = None;
+    let mut turns = 0;
+    let mut stale = 0;
+    loop {
+        rt.idle()?;
+        for note in rt.heed() {
+            task += &format!("\nУточнение пользователя: {note}");
+        }
+        let state = view.read(rt)?;
+        turns += 1;
+        ensure!(
+            turns <= 24,
+            "Достигнут предел подсказок. Начни новую задачу"
+        );
+        let rules = if walk {
+            format!(
+                "{}\nПредыдущие подсказки: {}\n",
+                include_str!("../prompts/walk.txt"),
+                json!(trail)
+            )
+        } else {
+            include_str!("../prompts/guide.txt").into()
+        };
+        let prompt = format!(
+            "{}{}\nЗапрос: {}\nЭлементы: {state}",
+            rules,
+            lang::speech(),
+            json!(task)
+        );
+        let answer = reply(rt, &prompt);
+        rt.idle()?;
+        if rt.overruled() {
+            continue;
+        }
+        view.check(rt)?;
+        // A slow response may refer to a menu that has already closed.
+        if walk && answer.is_ok() {
+            let previous = view.actions.clone();
+            let latest = view.read(rt)?;
+            if rt.overruled() {
+                continue;
+            }
+            let shifted = if let Ok(Guidance::Show { id, .. }) = &answer {
+                let original = state["controls"].get(*id).context("Устаревший ID")?;
+                latest["controls"].get(*id) != Some(original)
+            } else {
+                false
+            };
+            if view.actions != previous || shifted {
+                stale += 1;
+                ensure!(
+                    stale < 3,
+                    "Интерфейс постоянно меняется. Повтори запрос, когда он загрузится"
+                );
+                continue;
+            }
+            stale = 0;
+        }
+        match answer? {
+            Guidance::Answer { text } => return Ok(text),
+            Guidance::Show { id, text } => {
+                if !walk {
+                    view.mark(rt, id)?;
+                    return Ok(text);
+                }
+                let row = state["controls"].get(id).context("Устаревший ID")?;
+                let key = json!([row[1], row[2], view.actions]);
+                if last.as_ref() == Some(&key) {
+                    ensure!(
+                        !asked,
+                        "Не вижу результата шага. Проверь окно и начни заново"
+                    );
+                    asked = true;
+                    let response = rt.help("Не вижу результата шага. Что изменилось?", vec![])?;
+                    task += &format!("\nОтвет пользователя: {response}");
+                    continue;
+                }
+                view.mark(rt, id)?;
+                last = Some(key);
+                asked = false;
+                trail.push(json!({"element":row[2],"hint":text}));
+                rt.lock().guide_step = trail.len();
+                rt.sync();
+                rt.tell(&text);
+                let changed = view.wait_for_user(rt, id);
+                rt.clear_marks();
+                rt.lock().guide_step = 0;
+                rt.sync();
+                let changed = changed?;
+                let mut manual = false;
+                let mut corrected = false;
+                for note in rt.heed() {
+                    if next(&note) {
+                        manual = true
+                    } else {
+                        task += &format!("\nУточнение пользователя: {note}");
+                        corrected = true;
+                    }
+                }
+                if manual && !changed && !corrected {
+                    let response = rt.help("Не вижу результата шага. Что изменилось?", vec![])?;
+                    task += &format!("\nОтвет пользователя: {response}");
+                    asked = true;
+                }
+                if corrected {
+                    last = None;
+                }
+            }
+            Guidance::Ask { text } => {
+                ensure!(!asked, "Уточни команду целиком");
+                asked = true;
+                let response = rt.help(&text, vec![])?;
+                task += &format!("\nВопрос: {text}\nОтвет пользователя: {response}");
+            }
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn next_is_a_standalone_instruction() {
+        assert!(next(" Дальше! "));
+        assert!(next("Next."));
+        assert!(!next("Что дальше?"));
+        assert!(!next("дальше нажми сам"));
+    }
+    #[test]
+    fn arrow_targets_the_selected_element_on_a_left_monitor() {
+        let r = RECT {
+            left: -905,
+            right: -815,
+            top: 25,
+            bottom: 55,
+        };
+        let shapes = markers(
+            r,
+            RECT {
+                left: -910,
+                right: -10,
+                top: 0,
+                bottom: 700,
+            },
+        );
+        assert_eq!(shapes[1].points[1], (-860, 40));
+        assert!(shapes[1].points[0].0 > r.right);
+    }
+}

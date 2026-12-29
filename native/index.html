@@ -58,6 +58,22 @@
         </button>
       </div>
       <section class="composer">
+        <div class="guideRow">
+          <label class="toggle" for="guide"
+            ><input
+              id="guide"
+              type="checkbox"
+              aria-describedby="guideHint"
+            /><span>Show only</span></label
+          >
+          <label id="walkLabel" class="toggle" for="walk" hidden
+            ><input id="walk" type="checkbox" /><span>Step by step</span></label
+          >
+          <span id="guideHint"></span>
+          <button type="button" class="small" id="guideNext" hidden>
+            Next
+          </button>
+        </div>
         <textarea
           aria-label="Command text"
           placeholder="Type a command or press F8 to dictate…"

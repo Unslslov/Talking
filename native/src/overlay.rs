@@ -99,12 +99,20 @@ impl Runtime {
     }
     /// Draws over a window. The drawing stays after the task and disappears as
     /// soon as it no longer fits what is below it. Clicks pass through.
-    pub fn draw(self: &Arc<Self>, h: HWND, shapes: &[draw::Shape], page: bool) -> Result<()> {
+    pub fn draw(
+        self: &Arc<Self>,
+        h: HWND,
+        shapes: &[draw::Shape],
+        page: bool,
+        tab: Option<V>,
+    ) -> Result<()> {
         self.clear_marks();
         let spots: Vec<POINT> = shapes.iter().flat_map(spots).collect();
         let first = spots.first().context("Нет меток")?;
+        let guide = self.lock().guide;
         // The user asked to see this window, so it comes up without the focus.
         if covered(h, &spots) {
+            ensure!(!guide, "Открой окно поверх остальных и повтори запрос");
             unsafe {
                 let _ = SetWindowPos(
                     h,
@@ -147,30 +155,62 @@ impl Runtime {
         };
         win.emit("marks", json!(list))?;
         let rt = self.clone();
-        let images = self.lock().options["no_image"] != true;
+        let observation = {
+            let d = self.lock();
+            (page && !guide && d.options["no_image"] != true).then(|| d.metrics.clone())
+        };
         let h = h.0 as isize;
         thread::spawn(move || {
-            rt.guard(turn, HWND(h as _), still, &spots, page, images);
+            rt.guard(
+                turn,
+                HWND(h as _),
+                still,
+                &spots,
+                page || guide,
+                observation,
+                tab,
+            );
             rt.wipe(turn)
         });
         Ok(())
     }
     /// Returns when the drawing should disappear or another one has replaced it.
-    fn guard(&self, turn: u64, h: HWND, still: Still, spots: &[POINT], page: bool, images: bool) {
-        let mut eyes = (page && images)
-            .then(|| {
-                let mut eyes = watch::Eyes::new().ok()?;
-                eyes.sharpen().ok()?;
-                eyes.look(h.0 as isize).ok()?;
-                Some(eyes)
-            })
-            .flatten();
+    #[allow(clippy::too_many_arguments)]
+    fn guard(
+        &self,
+        turn: u64,
+        h: HWND,
+        still: Still,
+        spots: &[POINT],
+        page: bool,
+        observation: Option<metrics::Metrics>,
+        tab: Option<V>,
+    ) {
+        let mut eyes = observation.and_then(|metrics| {
+            let mut eyes = watch::Eyes::new(metrics).ok()?;
+            eyes.sharpen().ok()?;
+            eyes.look(h.0 as isize).ok()?;
+            Some(eyes)
+        });
+        let began = Instant::now();
+        let mut checked = began;
         let mut first = None;
         let (mut hidden, mut other) = (0, 0);
         loop {
             thread::sleep(Duration::from_millis(100));
             if self.board.lock().unwrap().turn != turn {
                 return;
+            }
+            if let Some(expected) = &tab {
+                if began.elapsed() > Duration::from_secs(60) {
+                    return;
+                }
+                if checked.elapsed() >= Duration::from_millis(450) {
+                    if !pc::chrome(pc::guide::tab_check(expected)).is_ok_and(|v| v == *expected) {
+                        return;
+                    }
+                    checked = Instant::now();
+                }
             }
             let Some(now) = Still::of(h) else { return };
             if now.rect != still.rect || page && now.title != still.title {
@@ -386,7 +426,7 @@ mod tests {
     }
     unsafe fn open(title: PCWSTR, x: i32) -> HWND {
         CreateWindowExW(
-            WS_EX_NOACTIVATE,
+            WS_EX_NOACTIVATE | WS_EX_TOPMOST,
             w!("EDIT"),
             title,
             WS_POPUP | WS_VISIBLE,

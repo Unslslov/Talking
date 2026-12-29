@@ -101,6 +101,9 @@ type Options = {
   [key: string]: boolean | string;
 };
 type State = {
+  guide: boolean;
+  walk: boolean;
+  guideStep: number;
   mode: string;
   auto: boolean;
   paused: boolean;
@@ -368,6 +371,29 @@ function render(next: State) {
   text("area", tr(modes[mode][0]));
   text("subtitle", tr(modes[mode][1]));
   text("word", settings.wake);
+  const guide = !!state.guide;
+  const walk = guide && !!state.walk;
+  const waiting = walk && busy && state.guideStep > 0;
+  el("walkLabel").hidden = !guide;
+  field("walk").checked = walk;
+  field("walk").disabled = busy || !guide;
+  btn("guideNext").hidden = !waiting;
+  field("guide").checked = guide;
+  field("guide").disabled = busy || mode === "ubuntu";
+  text(
+    "guideHint",
+    mode === "ubuntu"
+      ? tr("Available for Windows and Chrome")
+      : waiting
+        ? tr("Step {} · Your turn", String(state.guideStep))
+        : walk
+          ? tr("You perform each step")
+          : guide
+            ? mode === "window"
+              ? tr("Selected window · No clicks or typing")
+              : tr("Active Chrome tab · No clicks or typing")
+            : tr("Explain and point for one task"),
+  );
   field("auto").checked = auto;
   field("voice").checked = state.named;
   field("talk").checked = settings.talk === true;
@@ -377,9 +403,10 @@ function render(next: State) {
     ? el("warning").textContent!.trim()
     : tr("No confirmations");
   btn("micSetup").title = el("micLabel").textContent!;
-  btn("send").title = (busy ? tr("Refine") : tr("Run")) + " · Ctrl + Enter";
+  const submitLabel = busy ? tr("Refine") : guide ? tr("Show only") : tr("Run");
+  btn("send").title = submitLabel + " · Ctrl + Enter";
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
-    b.disabled = busy;
+    b.disabled = busy || (guide && b.dataset.mode === "ubuntu");
     b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
     b.classList.toggle("selected", b.dataset.mode === mode);
     if (b.dataset.mode === mode) mark(b);
@@ -394,10 +421,12 @@ function render(next: State) {
     void badge();
   }
   btn("send").disabled = mic === "record";
-  text("sendLabel", busy ? tr("Refine") : tr("Run"));
+  text("sendLabel", submitLabel);
   input.placeholder = busy
     ? tr("Refine the task as it runs…")
-    : tr("Type a command or press F8…");
+    : guide
+      ? tr("What should I show you?")
+      : tr("Type a command or press F8…");
   btn("stop").disabled = !busy && !mic;
   // During a task the floating panel has its own stop.
   btn("stop").hidden = busy || mic !== "record";
@@ -406,7 +435,16 @@ function render(next: State) {
   el("dock").hidden = !busy || next.stray;
   el("dock").classList.toggle("paused", paused);
   document.body.classList.toggle("busy", busy);
-  text("dockText", paused ? tr("Listening to you") : tr("Working"));
+  text(
+    "dockText",
+    paused
+      ? tr("Listening to you")
+      : walk
+        ? tr("Step by step")
+        : guide
+          ? tr("Show only")
+          : tr("Working"),
+  );
   text("holdLabel", paused ? tr("Resume") : tr("Pause"));
   btn("record").classList.toggle("live", !!mic);
   btn("record").ariaLabel = btn("record").title =
@@ -436,11 +474,13 @@ function render(next: State) {
   $<HTMLProgressElement>("progress").value = pct;
   status();
 }
+let windowRequest = 0;
 async function workspace(
   mode = state.mode,
   target = state.target,
   auto = state.auto,
 ) {
+  windowRequest++;
   await call("workspace", {
     mode,
     target: mode === "window" ? target : null,
@@ -448,13 +488,34 @@ async function workspace(
   });
 }
 async function refresh() {
-  targets = await call<Target[]>("windows");
+  const request = ++windowRequest;
+  const list = await call<Target[]>("windows");
+  if (request !== windowRequest || state.busy) return;
+  const previous = state.mode === "window" ? state.target : null;
+  const index = list.findIndex(
+    (w) => w.h === previous?.h && w.pid === previous.pid,
+  );
+  const names = list.map((w) => w.name + " · " + w.monitor);
+  const seen = new Set<string>(),
+    repeated = new Set<string>();
+  for (const name of names) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  targets = list;
   const node = select("target");
   node.replaceChildren(
     new Option(tr("Select a window…"), ""),
-    ...targets.map((w, i) => new Option(w.name + " · " + w.monitor, String(i))),
+    ...names.map(
+      (name, i) =>
+        new Option(
+          repeated.has(name) ? name + " · #" + list[i].h : name,
+          String(i),
+        ),
+    ),
   );
-  await workspace("window", null);
+  node.selectedIndex = index + 1;
+  await workspace("window", list[index] ?? null);
 }
 for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
   b.onclick = async () => {
@@ -474,6 +535,32 @@ on(
   "change",
 );
 on("refresh", refresh);
+on("guideNext", () => call("guide_next", { step: state.guideStep }));
+on(
+  "walk",
+  async () => {
+    try {
+      await call("guide", { on: true, walk: field("walk").checked });
+    } catch (error) {
+      field("walk").checked = !!state.walk;
+      throw error;
+    }
+  },
+  "change",
+);
+on(
+  "guide",
+  async () => {
+    const node = field("guide");
+    try {
+      await call("guide", { on: node.checked });
+    } catch (error) {
+      node.checked = !!state.guide;
+      throw error;
+    }
+  },
+  "change",
+);
 on(
   "auto",
   () => workspace(state.mode, state.target, field("auto").checked),
@@ -524,7 +611,12 @@ on("send", async () => {
   if (state.busy) await call("steer", { text: v });
   else {
     promised();
-    await call("submit", { text: v, voice: v === dictated });
+    await call("submit", {
+      text: v,
+      voice: v === dictated,
+      guide: field("guide").checked,
+      walk: field("walk").checked,
+    });
   }
   if (input.value.trim() === v) input.value = "";
   dictated = "";
@@ -1595,12 +1687,74 @@ question.oncancel = (e) => {
   e.preventDefault();
   btn("deny").click();
 };
+type TaskMetrics = {
+  ms: number;
+  captured: number;
+  sent: number;
+  known: number;
+  tokens: number | null;
+  calls: {
+    kind: string;
+    purpose: string;
+    first: number | null;
+    ms: number | null;
+    tokens: number | null;
+    image: boolean;
+  }[];
+};
+function logMetrics(m: TaskMetrics) {
+  const count = m.calls.length;
+  const tokens =
+    m.tokens === null
+      ? tr("unavailable")
+      : m.tokens.toLocaleString(language()) +
+        (m.known < count ? tr(" ({} of {} requests)", m.known, count) : "");
+  const line = tr(
+    "{} s · Requests {} · Frames captured {} · Images sent {} · Tokens {}",
+    (m.ms / 1000).toLocaleString(language(), { maximumFractionDigits: 2 }),
+    count,
+    m.captured,
+    m.sent,
+    tokens,
+  );
+  const row = log(line, "quiet");
+  if (!count) return;
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = line;
+  details.append(summary);
+  const labels: Record<string, string> = {
+    guide: "Show only",
+    route: "Routing",
+    early: "Early routing",
+    control: "App control",
+    step: "Task step",
+    remark: "Voice or text change",
+    risk: "Risk check",
+    lessons: "Lesson check",
+  };
+  m.calls.forEach((call, i) => {
+    const part = document.createElement("div");
+    part.textContent =
+      tr(
+        "#{} {} · First text {} ms · Total {} ms · Tokens {}",
+        i + 1,
+        (call.kind === "direct" ? "Direct" : "Harness") +
+          (labels[call.purpose] ? " · " + tr(labels[call.purpose]) : ""),
+        call.first ?? "—",
+        call.ms ?? "—",
+        call.tokens ?? "—",
+      ) + (call.image ? tr(" · Image") : "");
+    details.append(part);
+  });
+  row.querySelector("span")!.replaceChildren(details);
+}
 type EventData = {
   state: State;
   task: string;
   log: string;
   say: string;
-  result: { state: string; text: string };
+  result: { state: string; text: string; metrics?: TaskMetrics };
   listening: string | null;
   hearing: string;
   install: { part?: number; done?: boolean; ok?: boolean; text?: string };
@@ -1658,6 +1812,7 @@ async function init() {
           break;
         }
         log(data.text, data.state);
+        if (data.metrics) logMetrics(data.metrics);
         void play(ENDS[data.state] ?? "done");
         ended = Date.now() + 5000;
         finish = data.state === "done" ? tr("Done") : "";

@@ -1,4 +1,6 @@
 use super::*;
+#[path = "guide.rs"]
+pub mod guide;
 use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
@@ -151,7 +153,11 @@ pub fn emergency(rt: Core) {
 pub fn grab(handle: isize) -> Result<image::DynamicImage> {
     let img = shoot(handle, false);
     let dark = img.as_ref().map_or(true, |v| {
-        v.as_bytes().chunks_exact(4 * 61).all(|p| p[..3] == [0; 3])
+        v.as_bytes()
+            .as_chunks::<{ 4 * 61 }>()
+            .0
+            .iter()
+            .all(|p| p[..3] == [0; 3])
     });
     if dark && open(hwnd(handle)) {
         if let Ok(v) = shoot(handle, true) {
@@ -342,6 +348,9 @@ pub fn known(task: &str) -> bool {
 }
 /// Opens an exactly matching program without asking the model.
 pub fn quick(rt: &Runtime, task: &str, options: &V) -> Result<Option<String>> {
+    if rt.lock().guide {
+        return Ok(None);
+    }
     let Some(name) = simple(task) else {
         return Ok(None);
     };
@@ -352,6 +361,9 @@ pub fn quick(rt: &Runtime, task: &str, options: &V) -> Result<Option<String>> {
         return Ok(None);
     }
     policy::allowed(options, "computer", &json!({"action":"launch"}), &V::Null)?;
+    if rt.lock().guide {
+        return Ok(None);
+    }
     let fresh = start(rt, &title, &path, options["background"] == true)?;
     Ok(Some(if fresh.is_empty() {
         format!("Запустил «{title}», окно ещё не появилось.")
@@ -684,6 +696,11 @@ struct Shot {
     w: i32,
     h: i32,
 }
+impl Shot {
+    fn matches(&self, h: HWND, bounds: RECT) -> bool {
+        self.window == h.0 as isize && self.rect == bounds
+    }
+}
 pub struct Computer {
     ui: UIAutomation,
     targets: Vec<Target>,
@@ -752,6 +769,7 @@ pub struct Run {
     pub done: usize,
 }
 /// Where a step is aimed, in pixels of the screen.
+#[derive(PartialEq)]
 enum Aim {
     One(POINT),
     Two(POINT, POINT),
@@ -785,6 +803,10 @@ impl Computer {
             views: Views::default(),
             said: None,
         })
+    }
+    /// An HWND can be reused by a different process.
+    pub fn identity(&self) -> Option<(isize, u32)> {
+        self.current.as_ref().map(|t| (t.h, t.pid))
     }
     /// The program whose window is being worked with.
     pub fn place(&self) -> Option<String> {
@@ -874,12 +896,24 @@ impl Computer {
     }
     fn spot(&self, h: HWND, a: &V, x: &str, y: &str) -> Result<POINT> {
         if x == "x" && !a["id"].is_null() {
-            let r = area(&self.items.get(&choose(a)?).context("Устаревший ID")?.e)?;
+            let control = self.items.get(&choose(a)?).context("Устаревший ID")?;
+            ensure!(
+                !control.e.is_offscreen()?
+                    && ancestry(&self.ui, &control.e, h, false)?
+                    && control
+                        .e
+                        .get_name()?
+                        .chars()
+                        .take(145)
+                        .eq(control.name.chars()),
+                "Элемент изменился"
+            );
+            let r = area(&control.e)?;
             return Ok(middle(&r));
         }
         let shot = self.shot.as_ref().context("Нужен новый снимок")?;
         let r = rect(h)?;
-        ensure!(shot.rect == r, "Нужен новый снимок");
+        ensure!(shot.matches(h, r), "Нужен новый снимок");
         let (px, py) = (
             a[x].as_i64().with_context(|| x.to_owned())?,
             a[y].as_i64().with_context(|| y.to_owned())?,
@@ -954,7 +988,8 @@ impl Computer {
         })
     }
     /// Acts through window messages. The user's mouse and focus are not touched.
-    fn virtual_step(&mut self, rt: &Runtime, h: HWND, a: &V) -> Result<()> {
+    fn virtual_step(&mut self, rt: &Runtime, target: &Target, a: &V) -> Result<()> {
+        let h = target.valid()?;
         let op = s(a, "action");
         let text = s(a, "text");
         ensure!(!unsafe { IsIconic(h).as_bool() }, "Окно свёрнуто");
@@ -967,6 +1002,8 @@ impl Computer {
                 "Поле пароля"
             );
             rt.approve_step(a, &format!("Виртуальный ввод · {}\n{op} {text}", title(h)))?;
+            target.valid()?;
+            self.barred(a)?;
             return if op == "key" {
                 hand::key(h, hand, &codes(text)?)
             } else {
@@ -980,6 +1017,8 @@ impl Computer {
             a,
             &format!("Виртуальная мышь · {}\n{op} {}, {}", title(h), p.x, p.y),
         )?;
+        target.valid()?;
+        ensure!(self.aim(h, a)? == aim, "Элемент изменился");
         rt.lock().mouse = "own";
         rt.pointer(h, p, op);
         self.last = Some(p);
@@ -1038,6 +1077,7 @@ impl Computer {
             a,
             &format!("Прямое управление · {before}\n{op} {detail}\nОкно выйдет на передний план."),
         )?;
+        t.valid()?;
         unsafe {
             if IsIconic(h).as_bool() {
                 let _ = ShowWindow(h, SW_RESTORE);
@@ -1057,6 +1097,7 @@ impl Computer {
         };
         guard()?;
         if let Some(aim) = aim {
+            ensure!(self.aim(h, a)? == aim, "Элемент изменился");
             let (Aim::One(p) | Aim::Two(p, _)) = aim;
             let clear = || {
                 ensure!(
@@ -1104,6 +1145,7 @@ impl Computer {
                 _ => (),
             }
         } else if matches!(op, "key" | "type") {
+            self.barred(a)?;
             let focused = self.ui.get_focused_element()?;
             ensure!(!focused.is_password()?, "Поле пароля");
             guard()?;
@@ -1132,7 +1174,7 @@ impl Computer {
         }
         let mut look = || -> Result<()> {
             if self.eyes.is_none() {
-                self.eyes = Some(watch::Eyes::new()?)
+                self.eyes = Some(watch::Eyes::new(rt.lock().metrics.clone())?)
             }
             let eyes = self.eyes.as_mut().unwrap();
             eyes.look(h)?;
@@ -1333,7 +1375,7 @@ impl Computer {
                 },
             },
         )?;
-        rt.draw(h, &shapes, browser(h))
+        rt.draw(h, &shapes, browser(h), None)
     }
     fn act(&mut self, rt: &Core, a: &V) -> Result<()> {
         let op = s(a, "action");
@@ -1376,6 +1418,7 @@ impl Computer {
                         format!("Открыть доступ до конца задачи?\n{}", t.name)
                     })?
                 }
+                t.valid()?;
                 // A minimized window has no picture. It appears without taking the focus.
                 if self.bg && self.live && unsafe { IsIconic(hwnd(t.h)).as_bool() } {
                     let _ = unsafe { ShowWindowAsync(hwnd(t.h), SW_SHOWNOACTIVATE) };
@@ -1444,14 +1487,14 @@ impl Computer {
                             "Ввод одной строки до 1000 символов"
                         );
                         if self.bg || !self.borrow(rt)? {
-                            self.virtual_step(rt, h, a)?
+                            self.virtual_step(rt, &t, a)?
                         } else {
                             self.direct(rt, &t, a)?
                         }
                     }
                     op if pointing(op) => {
                         if self.bg || !self.borrow(rt)? {
-                            self.virtual_step(rt, h, a)?
+                            self.virtual_step(rt, &t, a)?
                         } else {
                             self.direct(rt, &t, a)?
                         }
@@ -1547,6 +1590,24 @@ impl Computer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn screenshot_belongs_to_one_window_and_position() {
+        let bounds = RECT {
+            left: -900,
+            top: 40,
+            right: -100,
+            bottom: 540,
+        };
+        let shot = Shot {
+            window: 17,
+            rect: bounds,
+            w: 800,
+            h: 500,
+        };
+        assert!(shot.matches(hwnd(17), bounds));
+        assert!(!shot.matches(hwnd(18), bounds));
+        assert!(!shot.matches(hwnd(17), RECT { top: 41, ..bounds }));
+    }
     #[test]
     fn combinations() {
         assert_eq!(codes("Ctrl+Shift+S").unwrap(), [17, 16, 83]);

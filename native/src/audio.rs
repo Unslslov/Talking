@@ -1017,6 +1017,14 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
             return true;
         }
     }
+    if d.guide_step > 0 && pc::guide::next(text) {
+        drop(d);
+        *ready = None;
+        if let Err(e) = remarks::hear(rt, text, true, held) {
+            rt.note(e)
+        }
+        return true;
+    }
     let asking = d.ask.is_some();
     let paused = d.busy && d.paused && !asking;
     let action = meaning(
@@ -1036,7 +1044,7 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
         Action::Chat(_) if asking => (),
         // The first stop makes the agent wait, the next one ends the task.
         Action::Task(cmd) | Action::Chat(cmd) if busy && !asking && brake(&cmd).is_some() => {
-            if paused && !held && brake(&cmd) == Some(true) {
+            if (paused && !held || rt.lock().walk) && brake(&cmd) == Some(true) {
                 *ready = None;
                 rt.cancel();
                 rt.note("Голосовая отмена")
@@ -1064,6 +1072,12 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
         Action::Hold => {
             rt.hold();
             *ready = Some(Instant::now())
+        }
+        Action::Task(cmd) if rt.lock().guide_step > 0 && pc::guide::next(&cmd) => {
+            *ready = None;
+            if let Err(e) = remarks::hear(rt, &cmd, true, held) {
+                rt.note(e)
+            }
         }
         Action::Task(cmd) | Action::Chat(cmd) if paused && word(&cmd, &GO) => {
             *ready = None;

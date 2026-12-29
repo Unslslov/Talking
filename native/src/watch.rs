@@ -138,7 +138,7 @@ pub struct Eyes {
     window: isize,
 }
 impl Eyes {
-    pub fn new() -> Result<Self> {
+    pub fn new(metrics: metrics::Metrics) -> Result<Self> {
         let mut child = process::Proc(
             process::cmd(std::env::current_exe()?)
                 .arg("--watch")
@@ -155,6 +155,7 @@ impl Eyes {
                 let Ok(mut v) = serde_json::from_str::<V>(&line) else {
                     continue;
                 };
+                metrics.capture();
                 let sign = STANDARD.decode(s(&v, "sign")).unwrap_or_default();
                 let mut d = shared.lock().unwrap();
                 let window = v["window"].as_i64().unwrap_or(0) as isize;

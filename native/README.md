@@ -49,3 +49,13 @@ Run these from `native` with the main window closed.
 The TLS test needs `python.exe` with the standard library. The `hand::tests::focus_returns` test checks that focus is returned, using two processes. The `hand::tests::window` test opens its own window and checks the virtual mouse. `overlay::tests::below_the_drawing` checks when a drawing must disappear. These window tests compete for the focus, so run them one at a time with `--test-threads=1`. `fixture.py` runs in WSL through `python3`.
 
 The second `cargo test` command also uses the speech model with WAV files from `bin`, the TLS certificate and the APK, and creates and resumes a Harness session without sending text to the model. The end-to-end test starts a copy of the EXE with temporary settings, a test Windows window, and local stand-ins for ACP and Chrome. The `--vm` parameter includes a real temporary Ubuntu.
+
+### Optional model comparison
+
+To run the network test from PowerShell in `native`, set `$env:TALKING_FREE_BENCH = "1"` for this session and run `cargo test --locked --bin talking -- --ignored --exact flow::free_benchmark --nocapture`. Clear the flag afterwards with `Remove-Item Env:TALKING_FREE_BENCH`. Leave it unset for normal test runs.
+
+The test uses the MiMo Free model over Direct (adapter 0) and WSL Harness (adapter 1). It sends five synthetic button choices per connection, checks each returned ID and never executes the reply. The first Harness sample includes session startup. A transport or quota error stops further requests on that connection. Compare only successful responses and report failures separately.
+
+### Show only checks
+
+Run `node smoke.cjs debug --guide-chrome` after building the debug binaries to include an isolated visible Chromium window. The test uses a local model and simulated native messaging responses. It checks refusal of a click and a mixed batch, a correction, drawing without input, local removal and loss of the target tab. It also checks an interrupted Chrome series, a no-op button with a click counter and a menu that opens after a delay. The Windows walkthrough uses simulated user actions to verify two successive hints, a checkbox change, manual confirmation and cancellation. The extension's actual tab and document checks run separately in `npm.cmd run check`.

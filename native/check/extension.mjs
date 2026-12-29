@@ -25,6 +25,8 @@ const PAGES = {
   // Listens only to real presses and asks before it deletes.
   "/ask": `<title>Ask</title><button id=b>Clean up</button><p id=p>waiting</p>
     <script>b.onclick=e=>{if(e.isTrusted)p.textContent=confirm('Delete everything?')?'deleted':'kept'}</script>`,
+  "/submit": `<title>Order</title><form><button>Continue</button></form>
+    <script>window.sent=0; document.onsubmit=e=>{e.preventDefault(); window.sent++}</script>`,
   "/draft": `<title>Draft</title><textarea>saved</textarea>`,
 };
 let server, folder, context, worker;
@@ -86,6 +88,51 @@ test("a page is described without secrets", async () => {
   assert.ok(list.includes("A Share [кнопка]"));
   assert.ok(list.includes("A Forward [кнопка]"));
 });
+test("an old view cannot click in another tab", async () => {
+  const first = await run("open", { text: server.url + "/other", new: true });
+  const next = await run("open", { text: server.url + "/other", new: true });
+  assert.notEqual(first.tabId, next.tabId);
+  const old = await run("click", {
+    id: id(first, "Press"),
+    expectedView: first.viewStamp,
+  });
+  assert.match(old.error, /Страница изменилась/);
+  assert.deepEqual(names(await run("inspect")), ["BUTTON Press"]);
+});
+test("form submission does not trigger a fallback press", async () => {
+  const view = await run("open", { text: server.url + "/submit", new: true });
+  const button = id(view, "Continue");
+  assert.deepEqual(view.submit, [button]);
+  await run("click", { id: button, expectedView: view.viewStamp, once: true });
+  const tab = context.pages().find((p) => p.url() === server.url + "/submit");
+  assert.equal(await tab.evaluate(() => window.sent), 1);
+});
+test("a split series keeps the original DOM references", async () => {
+  const view = await run("open", { text: server.url + "/chat", new: true });
+  const expectedView = view.viewStamp;
+  const first = await run("fill", {
+    id: id(view, "TEXTAREA"),
+    text: "draft",
+    expectedView,
+    more: true,
+  });
+  assert.equal(first.partial, true);
+  const tab = context.pages().findLast((p) => p.url() === server.url + "/chat");
+  assert.equal(await tab.locator("textarea").inputValue(), "draft");
+  await tab.evaluate(() => {
+    const button = document.querySelector("#send");
+    const replacement = button.cloneNode(true);
+    replacement.onclick = () => (document.title = "Wrong");
+    button.replaceWith(replacement);
+  });
+  const result = await run("click", {
+    id: view.controls.find((c) => c[1] === "BUTTON")[0],
+    expectedView,
+    once: true,
+  });
+  assert.match(result.status, /Страница изменилась/);
+  assert.equal(await tab.title(), "Chat");
+});
 test("a series writes and sends", async () => {
   const view = await run("open", { text: server.url + "/chat", new: true });
   const steps = [
@@ -146,5 +193,41 @@ test("unknown commands and addresses are refused", async () => {
   ]) {
     const view = await run("open", { text, new: true });
     assert.ok(view.error || view.problem, text);
+  }
+});
+
+test("guide_tab only identifies the active document and never takes it over", async () => {
+  const first = await context.newPage();
+  const second = await context.newPage();
+  try {
+    await first.goto(server.url + "/draft");
+    await first.bringToFront();
+    const before = await run("guide_tab");
+    assert.equal(before.title, "Draft");
+    assert.ok(before.document);
+    assert.deepEqual(await run("guide_tab"), before);
+    await second.goto(server.url + "/draft");
+    await second.bringToFront();
+    const after = await run("guide_tab");
+    assert.notEqual(after.id, before.id);
+    assert.ok(
+      (await run("guide_tab", { tab: before.id, document: before.document }))
+        .error,
+    );
+    assert.deepEqual(
+      await run("guide_tab", { tab: after.id, document: after.document }),
+      after,
+    );
+    assert.notEqual(after.document, before.document);
+    await second.reload();
+    assert.ok(
+      (await run("guide_tab", { tab: after.id, document: after.document }))
+        .error,
+    );
+    assert.notEqual((await run("guide_tab")).document, after.document);
+    assert.equal(await first.locator("textarea").inputValue(), "saved");
+  } finally {
+    await first.close();
+    await second.close();
   }
 });

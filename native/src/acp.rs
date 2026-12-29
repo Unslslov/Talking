@@ -112,7 +112,7 @@ impl Client {
         Ok(())
     }
     fn call(&mut self, stop: &AtomicBool, method: &str, params: V) -> Result<V> {
-        self.request(stop, method, params, &|| false)
+        self.request(stop, method, params, &|| false, None)
     }
     fn request(
         &mut self,
@@ -120,6 +120,7 @@ impl Client {
         method: &str,
         params: V,
         cut: &dyn Fn() -> bool,
+        attempt: Option<&metrics::Attempt>,
     ) -> Result<V> {
         check(stop)?;
         self.start = Instant::now();
@@ -142,7 +143,15 @@ impl Client {
                     let u = &msg["params"]["update"];
                     match s(u, "sessionUpdate") {
                         "usage_update" => self.usage = json!({"used":u["used"],"size":u["size"]}),
-                        "agent_message_chunk" => self.answer += s(&u["content"], "text"),
+                        "agent_message_chunk" => {
+                            let text = s(&u["content"], "text");
+                            if !text.is_empty() {
+                                if let Some(a) = attempt {
+                                    a.first();
+                                }
+                            }
+                            self.answer += text
+                        }
                         _ => (),
                     }
                 }
@@ -228,6 +237,7 @@ impl Client {
         image: Option<&String>,
         stop: &AtomicBool,
         cut: &dyn Fn() -> bool,
+        metrics: &metrics::Metrics,
     ) -> Result<V> {
         self.answer.clear();
         let mut blocks = vec![json!({"type":"text","text":text})];
@@ -240,6 +250,7 @@ impl Client {
             "session/prompt",
             json!({"sessionId":sid,"prompt":blocks}),
             cut,
+            Some(&metrics.begin("harness", image.is_some())),
         )?;
         ensure!(!self.answer.is_empty(), "Нет ответа Harness");
         self.used = Instant::now();
