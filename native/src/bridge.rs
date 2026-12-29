@@ -2,7 +2,7 @@ use anyhow::{ensure, Result};
 use serde_json::{json, Value as V};
 use std::io::{BufRead, Write};
 mod runner;
-fn rpc(q: V) -> V {
+fn rpc(q: V, client: &str) -> V {
     let id = &q["id"];
     let p = &q["params"];
     let result = match q["method"].as_str().unwrap_or("") {
@@ -11,7 +11,10 @@ fn rpc(q: V) -> V {
         }
         "ping" => json!({}),
         "tools/list" => json!({"tools":talking::tools()}),
-        "tools/call" => match talking::request("mcp", p.clone()) {
+        "tools/call" => match talking::request(
+            "mcp",
+            json!({"client":client,"name":p["name"],"arguments":p["arguments"]}),
+        ) {
             Ok(v) => {
                 json!({"content":[{"type":"text","text":v.to_string()}],"structuredContent":v})
             }
@@ -33,12 +36,14 @@ fn main() -> Result<()> {
         std::process::exit(runner::run()?)
     }
     ensure!(arg == "--mcp", "Use --mcp");
+    let client = talking::id();
     for line in std::io::stdin().lock().lines() {
         let q: V = serde_json::from_str(&line?)?;
         if q.get("id").is_some() {
-            println!("{}", rpc(q));
+            println!("{}", rpc(q, &client));
             std::io::stdout().flush()?
         }
     }
+    let _ = talking::request("mcp", json!({"name":"_disconnect","client":client}));
     Ok(())
 }

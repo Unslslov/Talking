@@ -100,10 +100,23 @@ type Options = {
   language: string;
   [key: string]: boolean | string;
 };
+type OutputSession = {
+  mode?: string;
+  mic?: boolean;
+  results?: string[];
+  key: string;
+  label: string;
+  lines: string[];
+  ready: boolean;
+  asking: boolean;
+};
+let output: OutputSession | null = null;
 type State = {
+  speaking: boolean;
   guide: boolean;
   walk: boolean;
   guideStep: number;
+  workspaces: number;
   mode: string;
   auto: boolean;
   paused: boolean;
@@ -371,6 +384,13 @@ function render(next: State) {
   text("area", tr(modes[mode][0]));
   text("subtitle", tr(modes[mode][1]));
   text("word", settings.wake);
+  outputStatus();
+  btn("silence").hidden = !state.speaking;
+  btn("releaseSpaces").hidden = !state.workspaces;
+  text(
+    "releaseSpaces",
+    tr("Disconnect MCP workspaces ({})", String(state.workspaces || 0)),
+  );
   const guide = !!state.guide;
   const walk = guide && !!state.walk;
   const waiting = walk && busy && state.guideStep > 0;
@@ -535,6 +555,174 @@ on(
   "change",
 );
 on("refresh", refresh);
+const roles: Record<string, [string, string]> = {
+  observer: [
+    "Observer",
+    "Local captions. Only a manual question sends them to the model.",
+  ],
+  assistant: [
+    "Assistant",
+    "Say “{}” with a question to send the conversation for an answer.",
+  ],
+  participant: [
+    "Participant",
+    "The model receives new speech and decides when to join in.",
+  ],
+  secretary: [
+    "Secretary",
+    "The model updates decisions, tasks and deadlines after pauses.",
+  ],
+  translator: [
+    "Translator",
+    "The model translates new speech into the interface language.",
+  ],
+};
+let consentModel = "";
+function dialogueControls() {
+  const mode = select("dialogueMode").value;
+  const auto = mode !== "observer";
+  const mic = field("dialogueMic");
+  if (mode === "assistant") mic.checked = true;
+  mic.disabled = mode === "assistant";
+  el("dialogueMicHelp").hidden = !mic.checked;
+  el("dialogueVoiceBox").hidden = !["assistant", "participant"].includes(mode);
+  el("dialogueConsent").hidden = !auto;
+  if (consentModel !== state.settings.model) {
+    consentModel = state.settings.model;
+    field("dialogueShare").checked = false;
+  }
+  text(
+    "dialogueConsentText",
+    tr(
+      "Automatically send the last 20 lines and previous reply to {} for this session",
+      consentModel,
+    ),
+  );
+  text("dialogueHelp", tr(roles[mode][1], state.settings.wake));
+  btn("outputStart").disabled =
+    (auto && !field("dialogueShare").checked) || (mic.checked && !state.chat);
+}
+for (const id of [
+  "dialogueMode",
+  "dialogueMic",
+  "dialogueShare",
+  "dialogueVoice",
+]) {
+  on(
+    id,
+    () => {
+      if (id !== "dialogueShare") field("dialogueShare").checked = false;
+      dialogueControls();
+    },
+    "change",
+  );
+}
+on("openOutput", () => settings("voice"));
+function outputStatus() {
+  dialogueControls();
+  btn("openOutput").hidden = !output;
+
+  btn("stopOutput").hidden = !output;
+  if (output) {
+    const role = tr(roles[output.mode ?? "observer"][0]);
+    text("openOutput", role + " · " + tr("View captions"));
+    text("stopOutput", tr("Computer audio · Stop"));
+    btn("stopOutput").title = output.label;
+    text(
+      "outputLabel",
+      role +
+        (output.mic ? " + " + tr("Microphone") : "") +
+        " · " +
+        tr(output.ready ? "Listening to {}" : "Connecting to {}", output.label),
+    );
+  }
+}
+function outputView(next: OutputSession | null) {
+  if (output?.key !== next?.key) {
+    field("dialogueShare").checked = false;
+    field("dialogueVoice").checked = false;
+    field("dialogueMic").checked = false;
+    select("dialogueMode").value = "observer";
+    text("outputAnswer", "");
+    field("outputQuestion").value = "";
+  }
+  output = next;
+  const results = el("dialogueResults");
+  const content = next?.results?.join("\n\n") ?? "";
+  if (results.textContent !== content) {
+    results.textContent = content;
+    results.scrollTop = results.scrollHeight;
+  }
+  results.hidden = !content;
+  el("dialogueProgress").hidden = !next?.asking;
+  outputStatus();
+  el("outputSetup").hidden = !!next;
+  el("outputLive").hidden = !next;
+  const lines = el("outputLines");
+  lines.textContent =
+    next?.lines.join("\n") || (next ? tr("Waiting for speech…") : "");
+  lines.scrollTop = lines.scrollHeight;
+  btn("outputAsk").disabled = !next?.lines.length || next.asking;
+}
+let audioTargets: Target[] = [];
+async function outputApps() {
+  const targets = (await call<Target[] | null>("windows")) ?? [];
+  audioTargets = targets.filter(
+    (v, i) => targets.findIndex((t) => t.pid === v.pid) === i,
+  );
+  el("outputWindows").replaceChildren(
+    ...audioTargets.map((t, i) => {
+      const label = document.createElement("label"),
+        box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = String(i);
+      label.append(box, document.createTextNode(t.name + " · " + t.pid));
+      return label;
+    }),
+  );
+}
+on(
+  "outputMode",
+  () => {
+    el("appSources").hidden = select("outputMode").value === "all";
+  },
+  "change",
+);
+on("outputRefresh", outputApps);
+on("outputStart", async () => {
+  const windows = Array.from(
+    document.querySelectorAll<HTMLInputElement>("#outputWindows input:checked"),
+    (b) => audioTargets[Number(b.value)],
+  );
+  const mode = select("dialogueMode").value;
+  const mic = field("dialogueMic").checked;
+  const share = field("dialogueShare").checked;
+  const speak =
+    !el("dialogueVoiceBox").hidden && field("dialogueVoice").checked;
+  await call("output_start", {
+    ...(select("outputMode").value === "all" ? { system: true } : { windows }),
+    ...(mic ? { mic } : {}),
+    ...(mode === "observer" ? {} : { mode, share, speak, model: consentModel }),
+  });
+});
+for (const button of ["outputEnd", "stopOutput"])
+  on(button, () => call("output_stop"));
+on("outputAsk", async () => {
+  if (!output) return;
+  const question = field("outputQuestion").value.trim();
+  if (!question) {
+    field("outputQuestion").focus();
+    return;
+  }
+  const reply = await call<{ key: string; text: string }>("output_ask", {
+    key: output.key,
+    lines: output.lines,
+    question,
+  });
+  if (output?.key === reply.key) text("outputAnswer", reply.text);
+});
+on("silence", () => call("silence"));
+on("releaseSpaces", () => call("release_spaces"));
 on("guideNext", () => call("guide_next", { step: state.guideStep }));
 on(
   "walk",
@@ -664,6 +852,7 @@ function category(key: string) {
   }
   if (!visited.has(key)) {
     visited.add(key);
+    if (key === "voice" && !output) void outputApps().catch(fail);
     if (key === "voice" && state.settings.engine === "hex") void hexLoad();
     if (key === "connections")
       void call<Terminal>("terminal").then(terminal, fail);
@@ -862,7 +1051,7 @@ function entries<T extends { id: number; place: string }>(
   words: (v: T) => string,
   drop: string,
   gone: (v: T) => unknown,
-  extra?: (v: T) => HTMLButtonElement | null,
+  extra?: (v: T) => HTMLElement | null,
 ) {
   el(id)
     .querySelector("ul")!
@@ -930,23 +1119,28 @@ function drawLessons(all: Lesson[]) {
       drawLessons(await call<Lesson[]>("forget", { id: v.id, route: v.route })),
     (v) => {
       if (!v.route) return null;
-      const show = document.createElement("button");
-      show.type = "button";
-      show.textContent = tr("Show steps");
-      show.disabled = state.busy;
-      show.onclick = async () => {
-        if (unsaved()) {
-          leave();
-          return;
-        }
-        panel.close();
-        try {
-          await call("replay", { route: v.route });
-        } catch (e) {
-          fail(e);
-        }
-      };
-      return show;
+      const actions = document.createElement("div");
+      for (const run of [false, true]) {
+        const show = document.createElement("button");
+        show.type = "button";
+        show.textContent = tr(run ? "Run steps" : "Show steps");
+        show.disabled =
+          state.busy || state.mode === "ubuntu" || (run && state.guide);
+        show.onclick = async () => {
+          if (unsaved()) {
+            leave();
+            return;
+          }
+          panel.close();
+          try {
+            await call(run ? "execute_route" : "replay", { route: v.route });
+          } catch (e) {
+            fail(e);
+          }
+        };
+        actions.append(show);
+      }
+      return actions;
     },
   );
 }
@@ -1784,6 +1978,7 @@ type EventData = {
   hearing: string;
   install: { part?: number; done?: boolean; ok?: boolean; text?: string };
   ready: null;
+  output: OutputSession | null;
   dictation: string;
   frame: { saved: string | null; image: string };
   pin: { pin: string; host: string };
@@ -1809,6 +2004,9 @@ async function init() {
   await listen<EventMessage>("talking", ({ payload }) => {
     const { kind, data } = payload;
     switch (kind) {
+      case "output":
+        outputView(data);
+        break;
       case "state":
         render(data);
         break;
@@ -1986,6 +2184,7 @@ async function init() {
     }
   });
   render(await call<State>("status"));
+  outputView(await call<OutputSession | null>("output_state"));
   void appearing.then((at) => play("launch", at));
   log(tr("F8 to dictate and check the text. Ctrl + Enter to run."));
 }

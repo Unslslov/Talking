@@ -1465,3 +1465,65 @@ dialog:has(#viewer:not([hidden])) {
   text-underline-offset: 2px;
   cursor: pointer;
 }
+
+#releaseSpaces {
+  align-self: center;
+  font-size: 12px;
+  color: var(--accent);
+  min-height: 26px;
+  padding: 3px 12px;
+}
+
+#outputPanel,
+#outputSetup,
+#outputLive,
+#appSources {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+}
+#outputPanel {
+  padding: 12px;
+  margin-bottom: 12px;
+  background: rgba(127, 127, 127, 0.09);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+#outputWindows,
+#outputLines,
+#outputAnswer {
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+}
+#outputWindows label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  cursor: pointer;
+}
+#outputWindows input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+#stopOutput {
+  color: var(--accent);
+  align-self: center;
+  min-height: 28px;
+}
+
+#dialogueResults {
+  max-height: 220px;
+  overflow: auto;
+  user-select: text;
+  white-space: pre-wrap;
+  border-left: 3px solid var(--accent);
+  padding: 6px 12px;
+}
+#openOutput {
+  align-self: center;
+  min-height: 28px;
+}

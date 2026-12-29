@@ -1,6 +1,7 @@
 //! A separate mouse and keyboard. Messages go straight to the window, so the
 //! user's own pointer and focus stay where they are.
 use super::*;
+use windows::Win32::UI::Controls::{EM_CHARFROMPOS, EM_GETPASSWORDCHAR, EM_GETSEL, EM_SETSEL};
 use windows::Win32::{
     Foundation::*, Graphics::Gdi::*, UI::Input::KeyboardAndMouse::*, UI::WindowsAndMessaging::*,
 };
@@ -19,7 +20,7 @@ fn client(h: HWND, p: POINT) -> POINT {
     p
 }
 /// The deepest child window under a point of the screen.
-fn child(h: HWND, p: POINT) -> HWND {
+pub(crate) fn child(h: HWND, p: POINT) -> HWND {
     let mut h = h;
     for _ in 0..32 {
         let next = unsafe {
@@ -61,8 +62,17 @@ pub fn click(root: HWND, p: POINT, op: &str) -> Result<HWND> {
 }
 /// Positive amounts scroll down.
 pub fn scroll(root: HWND, p: POINT, amount: i32) -> Result<()> {
+    scroll_checked(root, p, amount, || Ok(()))
+}
+pub fn scroll_checked(
+    root: HWND,
+    p: POINT,
+    amount: i32,
+    guard: impl Fn() -> Result<()>,
+) -> Result<()> {
     let h = hover(root, p)?;
     for _ in 0..amount.unsigned_abs().min(30) {
+        guard()?;
         let delta = (-120 * amount.signum()) as i16 as u16 as usize;
         post(h, WM_MOUSEWHEEL, delta << 16, pack(p.x, p.y))?;
         thread::sleep(Duration::from_millis(12))
@@ -77,22 +87,102 @@ pub fn path(a: POINT, b: POINT) -> Vec<POINT> {
         })
         .collect()
 }
+// A background edit can lose mouse capture between posted moves. For a
+// selection inside one standard EDIT, ask the control for both insertion
+// positions, set the range once and read it back without changing focus.
+// RichEdit uses a different EM_CHARFROMPOS ABI and must not enter this path.
+fn edit_message(h: HWND, msg: u32, w: usize, l: isize) -> Result<u32> {
+    let mut result = 0;
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            h,
+            msg,
+            WPARAM(w),
+            LPARAM(l),
+            SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+            500,
+            Some(&mut result),
+        )
+    };
+    ensure!(sent.0 != 0, "Поле не ответило");
+    Ok(result as u32)
+}
+fn edit_range(h: HWND, a: POINT, b: POINT) -> Result<Option<(u32, u32)>> {
+    let class = pc::class(h).to_ascii_lowercase();
+    if class != "edit" && !class.starts_with("windowsforms10.edit.") {
+        return Ok(None);
+    }
+    guard(h)?;
+    ensure!(
+        unsafe { IsWindowEnabled(h).as_bool() } && edit_message(h, EM_GETPASSWORDCHAR, 0, 0)? == 0,
+        "Поле недоступно"
+    );
+    let len = edit_message(h, WM_GETTEXTLENGTH, 0, 0)?;
+    // Packed character indices have only 16 bits.
+    if len >= u16::MAX as u32 {
+        return Ok(None);
+    }
+    let mut rect = RECT::default();
+    unsafe { GetClientRect(h, &mut rect)? };
+    let position = |mut p: POINT| -> Result<u32> {
+        ensure!(
+            unsafe { ScreenToClient(h, &mut p).as_bool() },
+            "Элемент изменился"
+        );
+        ensure!(
+            rect.right > 0 && rect.bottom > 0 && rect.right <= 32768 && rect.bottom <= 32768,
+            "Поле недоступно"
+        );
+        // Both endpoints are inside this HWND, possibly on its thin border.
+        let x = p.x.clamp(0, rect.right - 1);
+        let y = p.y.clamp(0, rect.bottom - 1);
+        let index = edit_message(h, EM_CHARFROMPOS, 0, pack(x, y))? & 0xffff;
+        ensure!(index <= len, "Элемент изменился");
+        Ok(index)
+    };
+    Ok(Some((position(a)?, position(b)?)))
+}
 pub fn drag(root: HWND, a: POINT, b: POINT, stop: &AtomicBool) -> Result<()> {
+    drag_checked(root, a, b, |_| check(stop)).map(drop)
+}
+pub fn drag_checked(
+    root: HWND,
+    a: POINT,
+    b: POINT,
+    mut guard: impl FnMut(POINT) -> Result<()>,
+) -> Result<bool> {
+    let h = child(root, a);
+    if child(root, b) == h {
+        if let Some((from, to)) = edit_range(h, a, b)? {
+            guard(b)?;
+            ensure!(
+                child(root, a) == h && child(root, b) == h,
+                "Элемент изменился"
+            );
+            edit_message(h, EM_SETSEL, from as usize, to as isize)?;
+            let actual = edit_message(h, EM_GETSEL, 0, 0)?;
+            ensure!(
+                actual == (from.min(to) | (from.max(to) << 16)),
+                "Выделение не подтверждено"
+            );
+            return Ok(from != to);
+        }
+    }
     let h = hover(root, a)?;
     let c = client(h, a);
     post(h, WM_LBUTTONDOWN, LEFT, pack(c.x, c.y))?;
     let mut last = c;
-    for p in path(a, b) {
-        if stop.load(SeqCst) {
-            break;
-        }
-        last = client(h, p);
-        post(h, WM_MOUSEMOVE, LEFT, pack(last.x, last.y))?;
-        thread::sleep(Duration::from_millis(16))
-    }
-    // The button is released even after a stop.
+    let result = path(a, b).into_iter().try_for_each(|p| -> Result<()> {
+        guard(p)?;
+        let next = client(h, p);
+        post(h, WM_MOUSEMOVE, LEFT, pack(next.x, next.y))?;
+        last = next;
+        thread::sleep(Duration::from_millis(16));
+        Ok(())
+    });
+    // Release even if a workspace is revoked or a move failed.
     post(h, WM_LBUTTONUP, 0, pack(last.x, last.y))?;
-    check(stop)
+    result.map(|_| false)
 }
 /// The field that has the focus inside the window, or the last clicked one.
 fn focus(root: HWND, last: Option<HWND>) -> HWND {
@@ -148,6 +238,41 @@ pub fn key(root: HWND, last: Option<HWND>, codes: &[u16]) -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires the disposable document created by check/word.ps1"]
+    fn word_document() -> Result<()> {
+        let n = |key: &str| -> Result<i32> { Ok(std::env::var(key)?.parse()?) };
+        let h = HWND(n("TALKING_WORD_HWND")? as isize as _);
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+        ensure!(
+            pid == n("TALKING_WORD_PID")? as u32
+                && pc::class(h) == "OpusApp"
+                && pc::title(h).contains("TalkingWordProbe"),
+            "Not the disposable document"
+        );
+        let p = POINT {
+            x: n("TALKING_WORD_X")?,
+            y: n("TALKING_WORD_Y")?,
+        };
+        let mut before = POINT::default();
+        unsafe { GetCursorPos(&mut before)? };
+        let front = unsafe { GetForegroundWindow() };
+        let child = click(h, p, "point")?;
+        thread::sleep(Duration::from_millis(220));
+        ensure!(pc::title(h).contains("TalkingWordProbe"), "Target changed");
+        text(h, Some(child), "TEST", &AtomicBool::new(false))?;
+        thread::sleep(Duration::from_millis(350));
+        let mut after = POINT::default();
+        unsafe { GetCursorPos(&mut after)? };
+        println!(
+            "child={}, pointer unchanged={}, focus unchanged={}",
+            pc::class(child),
+            before == after,
+            front == unsafe { GetForegroundWindow() }
+        );
+        Ok(())
+    }
+    #[test]
     fn coordinates() {
         assert_eq!(pack(1, 2), 0x0002_0001);
         // A second monitor on the left has negative coordinates.
@@ -179,6 +304,49 @@ mod tests {
             }
             thread::sleep(Duration::from_millis(5))
         }
+    }
+    // Check the selection independently of the slower desktop-wide mouse
+    // test, which also pumps other messages and takes a screenshot.
+    #[test]
+    fn edit_selection_without_activation() -> Result<()> {
+        unsafe {
+            let field = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("EDIT"),
+                w!("Привет, мир"),
+                WS_POPUP,
+                10,
+                10,
+                340,
+                32,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            let pos = |n| -> Result<POINT> {
+                let x = edit_message(field, windows::Win32::UI::Controls::EM_POSFROMCHAR, n, 0)?
+                    & 0xffff;
+                let mut p = POINT { x: x as i32, y: 8 };
+                ensure!(ClientToScreen(field, &mut p).as_bool(), "ClientToScreen");
+                Ok(p)
+            };
+            let (left, right) = (pos(2)?, pos(5)?);
+            let mut cursor = POINT::default();
+            let foreground = GetForegroundWindow();
+            GetCursorPos(&mut cursor)?;
+            for (a, b) in [(left, right), (right, left)] {
+                edit_message(field, EM_SETSEL, 0, 0)?;
+                assert!(drag_checked(field, a, b, |_| Ok(()))?);
+                assert_eq!(edit_message(field, EM_GETSEL, 0, 0)?, 2 | (5 << 16));
+            }
+            let mut after = POINT::default();
+            GetCursorPos(&mut after)?;
+            assert_eq!(foreground, GetForegroundWindow());
+            assert_eq!(cursor, after);
+            DestroyWindow(field)?;
+        }
+        Ok(())
     }
     #[test]
     #[ignore = "opens a test window"]
@@ -245,6 +413,21 @@ mod tests {
             let mut b = [0; 64];
             let n = GetWindowTextW(edit, &mut b);
             assert_eq!(String::from_utf16_lossy(&b[..n as usize]), "Привет, ми");
+            // Both directions, including a partial range with Cyrillic text.
+            for (a, b) in [(12, 290), (290, 12)] {
+                drag(root, at(a, 20), at(b, 20), &stop)?;
+                assert_eq!(edit_message(edit, EM_GETSEL, 0, 0)?, 10 << 16);
+            }
+            let pos = |n| -> Result<POINT> {
+                let x = edit_message(edit, windows::Win32::UI::Controls::EM_POSFROMCHAR, n, 0)?
+                    & 0xffff;
+                Ok(at(10 + x as i32, 20))
+            };
+            drag(root, pos(2)?, pos(5)?, &stop)?;
+            assert_eq!(edit_message(edit, EM_GETSEL, 0, 0)?, 2 | (5 << 16));
+            assert!(drag_checked(root, pos(0)?, pos(3)?, |_| bail!("cancelled")).is_err());
+            assert_eq!(edit_message(edit, EM_GETSEL, 0, 0)?, 2 | (5 << 16));
+            assert!(drag(root, at(15, 70), at(120, 70), &stop).is_err());
             // The password field is refused.
             let h = click(root, at(50, 70), "point")?;
             assert_eq!(h, secret);

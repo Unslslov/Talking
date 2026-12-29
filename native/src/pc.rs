@@ -1,6 +1,8 @@
 use super::*;
 #[path = "guide.rs"]
 pub mod guide;
+#[path = "workspace.rs"]
+pub mod workspace;
 use regex::Regex;
 use std::{
     collections::{HashMap, HashSet},
@@ -70,13 +72,40 @@ pub struct Target {
     pub name: String,
     monitor: String,
 }
+fn sensitive(exe: &str) -> bool {
+    matches!(
+        exe.to_ascii_lowercase().as_str(),
+        "1password"
+            | "1password7"
+            | "bitwarden"
+            | "keepass"
+            | "keepassxc"
+            | "dashlane"
+            | "proton pass"
+            | "protonpass"
+            | "lastpass"
+            | "credentialuibroker"
+            | "logonui"
+            | "consent"
+    )
+}
+fn protect(h: HWND) -> Result<()> {
+    let exe = process_name(pid(h))?;
+    ensure!(!sensitive(&exe), "Защищённое окно");
+    Ok(())
+}
 impl Target {
+    pub(crate) fn audio_source(&self) -> Result<(u32, String)> {
+        self.valid()?;
+        Ok((self.pid, process_name(self.pid)?))
+    }
     fn valid(&self) -> Result<HWND> {
         let h = hwnd(self.h);
         ensure!(
             self.pid != 0 && self.pid == pid(h) && self.pid != std::process::id(),
             "Окно закрыто или заменено"
         );
+        protect(h)?;
         Ok(h)
     }
 }
@@ -87,7 +116,12 @@ pub fn windows() -> Result<Vec<Target>> {
         if p != 0 && p != std::process::id() && IsWindowVisible(h).as_bool() {
             let t = title(h);
             if !t.is_empty() {
-                let exe = process_name(p).unwrap_or_default();
+                let Ok(exe) = process_name(p) else {
+                    return BOOL(1);
+                };
+                if sensitive(&exe) {
+                    return BOOL(1);
+                }
                 let mut mi = MONITORINFOEXW::default();
                 mi.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
                 let _ = GetMonitorInfoW(
@@ -114,6 +148,7 @@ pub fn windows() -> Result<Vec<Target>> {
 }
 pub fn emergency(rt: Core) {
     thread::spawn(move || {
+        let mut sweep = Instant::now();
         let mut was = false;
         let mut esc = false;
         let mut last: Option<Instant> = None;
@@ -124,6 +159,7 @@ pub fn emergency(rt: Core) {
             if down && !was {
                 rt.cancel();
                 rt.listen_stop.store(true, SeqCst);
+                loopback::stop(&rt);
                 rt.lock().auto = false;
                 rt.note("Экстренная остановка · голос и автоматический режим выключены");
                 rt.sync()
@@ -131,9 +167,10 @@ pub fn emergency(rt: Core) {
             was = down;
             let pressed = unsafe { GetAsyncKeyState(0x1b) < 0 };
             if pressed && !esc && !rt.synthetic() {
+                rt.silence();
                 if last.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
                     last = None;
-                    if rt.lock().busy {
+                    if rt.lock().busy || rt.spaces.active() {
                         rt.cancel();
                         rt.note("Остановлено двойным Esc")
                     }
@@ -142,6 +179,10 @@ pub fn emergency(rt: Core) {
                 }
             }
             esc = pressed;
+            if sweep.elapsed() > Duration::from_secs(5) {
+                rt.spaces.prune(&rt);
+                sweep = Instant::now()
+            }
             rt.rest();
             thread::sleep(Duration::from_millis(25));
         }
@@ -151,6 +192,7 @@ pub fn emergency(rt: Core) {
 /// Some games draw past the window system and give a black picture. They are
 /// copied from the screen, but only if nothing covers the window.
 pub fn grab(handle: isize) -> Result<image::DynamicImage> {
+    protect(hwnd(handle))?;
     let img = shoot(handle, false);
     let dark = img.as_ref().map_or(true, |v| {
         v.as_bytes()
@@ -815,18 +857,23 @@ impl Computer {
     }
     /// Refuses to enter anything where it would become a command.
     pub fn barred(&self, a: &V) -> Result<()> {
+        self.barred_at(a, None)
+    }
+    fn barred_at(&self, a: &V, point: Option<POINT>) -> Result<()> {
         let Some(t) = &self.current else {
             return Ok(());
         };
         let Ok(h) = t.valid() else { return Ok(()) };
         let (class, exe) = (class(h), self.place().unwrap_or_default());
-        let inside = || class == "Chrome_WidgetWin_1" && self.built_in(h, a).unwrap_or(false);
+        let inside = || {
+            class == "Chrome_WidgetWin_1" && self.built_in(h, a, point).unwrap_or(point.is_some())
+        };
         ensure!(!shell::enters(&class, &exe, a) && !inside(), shell::REFUSAL);
         Ok(())
     }
     /// The terminal inside an editor such as VS Code. The rest of its window is
     /// used as usual, so the place where the text will go decides.
-    fn built_in(&self, h: HWND, a: &V) -> Result<bool> {
+    fn built_in(&self, h: HWND, a: &V, point: Option<POINT>) -> Result<bool> {
         let op = s(a, "action");
         let ours = |e: &UIElement| e.get_classname().is_ok_and(|c| c.contains("xterm"));
         if op == "fill" {
@@ -849,7 +896,9 @@ impl Computer {
         if found.is_empty() {
             return Ok(false);
         }
-        let aimed = if op == "right" {
+        let aimed = if point.is_some() && op == "right" {
+            point
+        } else if op == "right" {
             let Aim::One(p) = self.aim(h, a)? else {
                 return Ok(false);
             };
@@ -951,6 +1000,9 @@ impl Computer {
     fn hit(&self, a: &V) -> Option<&Control> {
         let h = self.current.as_ref()?.valid().ok()?;
         let (Aim::One(p) | Aim::Two(_, p)) = self.aim(h, a).ok()?;
+        self.at_point(p)
+    }
+    fn at_point(&self, p: POINT) -> Option<&Control> {
         self.items
             .values()
             .filter_map(|c| Some((area(&c.e).ok()?, c)))
@@ -1166,7 +1218,8 @@ impl Computer {
         let force = std::mem::take(&mut self.force);
         let Some(t) = &self.current else { return };
         let h = t.h;
-        if !self.images
+        if t.valid().is_err()
+            || !self.images
             || !(force || self.live && !rt.blind())
             || unsafe { IsIconic(hwnd(h)).as_bool() }
         {
@@ -1589,6 +1642,19 @@ impl Computer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn protected_apps() {
+        for name in [
+            "KeePassXC",
+            "Bitwarden",
+            "1Password",
+            "CredentialUIBroker",
+            "Proton Pass",
+        ] {
+            assert!(super::sensitive(name))
+        }
+        assert!(!super::sensitive("notepad"));
+    }
     use super::*;
     #[test]
     fn screenshot_belongs_to_one_window_and_position() {

@@ -26,10 +26,54 @@ Call `status` and check `connected`. The tools work only while the main app is r
 | `edit_source` | Proposes replacing one unique fragment, `old`, with `new` in the file at `path` |
 | `restore_source` | Proposes restoring the previous version of the file at `path` |
 
+## Direct Windows workspaces
+
+Restart the desktop app and reconnect the MCP client after upgrading both executables. These calls use the local named pipe and Windows UI Automation. They do not invoke a planner or take screenshots. The separate `run_task` command still uses the selected environment and one task at a time.
+
+| Tool | Arguments and result |
+| --- | --- |
+| `list_windows` | Returns visible windows with handle `h`, process `pid`, `name` and monitor. |
+| `create_workspace` | Pass integer `h` and `pid` from the same row. Returns `workspace`. One window can be bound once. |
+| `list_workspaces` | Lists this bridge connection's bindings, pointer IDs, numbers and positions. |
+| `inspect_window` | Pass `workspace`. Returns a `revision`, title, window bounds, minimized state and up to 110 visible controls from a bounded scan. Each control has an `element` ID, role, name, supported actions, available state, runtime ID and bounds. Password fields are excluded. |
+| `watch_window` | Pass `workspace`, `revision` and optional `timeout_ms` (0–10000, default 3000). Polls locally every 200 ms plus scan time. Returns the current observation with `changed` and `revision`. A timeout with no change keeps the revision. |
+| `create_cursor` | Pass `workspace`, `x` and `y`. Returns `cursor` and its visible number. |
+| `move_cursor` | Pass `workspace`, `cursor`, `x` and `y`. The pointer follows its window and hides behind other windows. Moving this visual marker sends no mouse input. |
+| `destroy_cursor` | Pass `workspace` and `cursor`. |
+| `window_action` | Pass `workspace`, `revision` and `action`. Use `click` or `fill` with `element` and optionally `cursor` to point at the target. Fill requires `text`. Use `minimize` or `restore` without an element. |
+| `close_workspace` | Pass `workspace` to release the window and its pointers. |
+| `list_tasks` | Returns recent Talking task IDs and states, newest first. Direct window operations return synchronously and do not create planner jobs. |
+
+Window bounds use Windows desktop coordinates. Controls and virtual pointers use physical pixels relative to the window's top left. A pointer is a numbered overlay. Use a control ID for accessible controls or send a reviewed gesture at the current cursor position inside the client area. A workspace is a window binding, not an isolated virtual machine. Different MCP processes can monitor different windows concurrently. One bridge processes requests in order. A maximum of 16 workspaces and eight pointers per workspace is supported.
+
+### Cursor gestures
+
+Pass workspace, revision, cursor and action to window_action. The cursor belongs to that window. Use point for a left click, double for a double click, right for a context click and hover for a mouse move. Scroll takes dy from −30 through −1 (up) or 1 through 30 (down). Drag takes x2 and y2 in the same window and leaves the cursor at the endpoint. To select text, position the cursor at the beginning of the text and drag across it. For example, preview a drag with the following arguments.
+
+~~~json
+{"workspace":"…","revision":"…","cursor":"…","action":"drag","x2":260,"y2":94,"dry_run":true}
+~~~
+
+Talking checks the pointer, window geometry, receiving child window and accessibility snapshot again after approval. It sends background Windows messages. The application may ignore them or take focus. Custom drawings can change without an accessibility update. For a drag inside a standard Windows EDIT or WinForms TextBox with fewer than 65,535 UTF-16 code units, Talking maps both points to insertion positions and sets the selection once. It checks the resulting range without reading the selected text. A nonempty match yields `verified` unless an explicit `expect` takes precedence. For other controls, including RichEdit, the drag still uses mouse messages. A selection or scroll in these controls can succeed without an observable change. The cursor positions are independent, while selection, focus and mouse capture are shared within the application.
+
+### Example
+
+After inspecting a window, substitute the returned workspace, revision and element. Preview the step first.
+
+```json
+{"workspace":"…","revision":"…","action":"click","element":1002,"dry_run":true,"expect":"Apply options"}
+```
+
+A preview checks the current target without consuming its revision. Remove `dry_run` to request approval. Every real action requires review in Talking, including when Auto is on. The control is checked again after approval. Reinspect after each attempted write, including a refusal. A stale revision cannot be replayed.
+
+An optional `expect` names a control that should appear. Talking checks for it for up to 1.8 seconds plus scan time. The result `verified` confirms this observation, a checked text selection or the requested window state. `changed` means the UI changed without a specific postcondition. `unconfirmed` and `unavailable` require inspection before deciding what to do next. Never retry a submission solely because its outcome is uncertain.
+
+The standard confirmation setting applies to window discovery and binding. A binding permits repeated reads of the window, including content changes in that window. Use **Disconnect MCP workspaces**, double Esc or Ctrl + Alt + F12 to revoke bindings. Idle bindings expire after 15 minutes. A clean bridge shutdown releases its own bindings. Show only and running planner tasks block direct inspection and actions. Applications without accessible controls may return an empty list.
+
 ## Controlling Talking itself by voice
 
 In My Computer mode with automatic selection, say the wake word followed by "Show Talking settings", "Change the Talking wake word to Comet" or "In the Talking source code, change the label of the Run button to Start". These requests use the same handlers as MCP, with access to the settings, the status, the themes and the source files. They cannot start a nested task. Code fragments and settings the agent needs are sent to the selected model. This toolset is not used for ordinary tasks in Windows and Chrome.
 
 Changes to settings and source files through MCP must be reviewed in the Talking window, even in No confirmations mode. A theme that you ask Talking itself for is put on right away, because it is easy to change back. An external client needs your approval for it, unless No confirmations is on. A proposal from an external client is cancelled after 90 seconds without an answer. Settings apply immediately. To apply changes to Rust and TypeScript, close the app, run `native\build.cmd` and start Talking again.
 
-When `status.guide` is true, the next accepted task, including one submitted through `run_task`, is restricted to [Show only](guide.md#show-only). The user controls that switch in the main window. Check the current status before submitting a new task. With `status.walk` enabled, [Step by step](guide.md#step-by-step) waits for the user. A positive `status.guideStep` is the current hint number while waiting. Use `cancel_task` to end the walkthrough. Guidance requests have `purpose: "guide"` in the task metrics.
+When `status.guide` is true, the next accepted task, including one submitted through `run_task`, is restricted to [Show only](guide.md#show-only). The user controls that switch in the main window. Check the current status before submitting a new task. With both guide and walk enabled, [Step by step](guide.md#step-by-step) waits for the user. When walk is true and guide is false, the user is running saved steps with per-click confirmation. Only the local Memory panel can start this mode. A positive `status.guideStep` is the current hint number while waiting. Use `cancel_task` to end the walkthrough. Guidance requests have `purpose: "guide"` in the task metrics.

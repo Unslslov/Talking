@@ -269,6 +269,17 @@ pub fn tools() -> V {
             "Create a theme and put it on at once. With the id of the user's own theme change that one, with the id of a bundled theme start from its copy. theme is the whole theme.json, css is theme.css, shader is orb.glsl, pictures is an object of file names in the theme and https links or full Windows paths. What is left out stays as it was. wrong in the result lists mistakes to fix",
             "name id theme css shader pictures",
         ),
+        ("list_tasks","List recent task IDs and states without task contents.",""),
+        ("list_windows","List visible Windows targets with handles and process IDs. Requires desktop access.",""),
+        ("create_workspace","Bind a private workspace to a listed window and process for this MCP connection.","h pid"),
+        ("list_workspaces","List this connection's workspaces and virtual cursors.",""),
+        ("close_workspace","Release this workspace and all its virtual cursors.","workspace"),
+        ("inspect_window","Get a fresh UI Automation snapshot. Bounds and pointer positions are window-relative physical pixels.","workspace"),
+        ("watch_window","Wait for a change since a snapshot, up to 10000 ms. Returns the current snapshot.","workspace revision timeout_ms"),
+        ("create_cursor","Create a virtual pointer in a workspace at x,y. Does not move the system pointer.","workspace x y"),
+        ("move_cursor","Move one virtual pointer independently in window-relative pixels.","workspace cursor x y"),
+        ("destroy_cursor","Remove one virtual pointer.","workspace cursor"),
+        ("window_action","Request a reviewed click or fill of a control from the current revision. Supply element and optionally cursor. For a cursor use point (left click), double, right, hover, scroll (dy 1..30 down, negative up), or drag (x2,y2 window-relative endpoint, including text selection). Also supports minimize and restore. dry_run validates without dispatch. expect checks for a newly visible control by exact name.","workspace revision action element text cursor x2 y2 dy dry_run expect"),
         ("list_sources", "List editable project sources", ""),
         (
             "search_sources",
@@ -295,13 +306,21 @@ pub fn tools() -> V {
         let mut required = vec![];
         for k in fields.split_whitespace() {
             let t = match k {
-                "start" | "lines" | "monitor" | "x" | "y" => "integer",
+                "start" | "lines" | "monitor" | "x" | "y" | "x2" | "y2" | "dy" | "h" | "pid" | "element" | "timeout_ms" => "integer",
+                "dry_run"=>"boolean",
                 "changes" | "theme" | "pictures" => "object",
                 _ => "string",
             };
             properties[k] = json!({"type":t});
             let free = k == "set" || name == "save_theme" && k != "name";
-            if t != "integer" && !free {
+            if k=="action" {properties[k]["enum"]=json!(["click","fill","minimize","restore","point","double","right","hover","scroll","drag"])}
+            if k=="timeout_ms" {properties[k]=json!({"type":"integer","minimum":0,"maximum":10000})}
+            let needed=match name{
+                "window_action"=>matches!(k,"workspace"|"revision"|"action"),
+                "create_workspace"|"create_cursor"|"move_cursor"=>true,
+                _=>t!="integer" && !free
+            };
+            if needed {
                 required.push(k)
             }
         }

@@ -135,6 +135,10 @@
       <button id="latest" hidden title="Open the journal">
         <b></b><span></span><time></time><i data-lucide="chevron-right"></i>
       </button>
+      <button id="openOutput" hidden></button>
+      <button id="stopOutput" hidden></button>
+      <button id="silence" hidden>Stop speaking</button>
+      <button id="releaseSpaces" hidden></button>
       <div class="hint">Stop: press Esc twice or Ctrl + Alt + F12</div>
     </main>
     <aside id="drawer" aria-label="Journal" inert>
@@ -220,6 +224,14 @@
               /></label>
             </section>
             <section data-page="voice">
+              <label class="toggle"
+                >Speak replies in Conversation<input
+                  type="checkbox"
+                  name="duplex"
+              /></label>
+              <small
+                >Interrupt by speaking. Use headphones to prevent echo.</small
+              >
               <label
                 >Wake word<input name="wake" maxlength="36" required /></label
               ><label
@@ -228,6 +240,78 @@
                 >As soon as Talking hears or gets this word, it stops, whatever
                 else is in the phrase.</small
               >
+              <div id="outputPanel">
+                <strong>Computer audio</strong>
+                <small
+                  >Get permission from participants. Stopping clears captions
+                  and replies.</small
+                >
+                <div id="outputSetup">
+                  <select id="outputMode" aria-label="Computer audio">
+                    <option value="apps">Selected apps</option>
+                    <option value="all">
+                      All computer audio except Talking
+                    </option>
+                  </select>
+                  <div id="appSources">
+                    <small
+                      >Pick up to four apps. Other windows of the same process
+                      can be heard too.</small
+                    >
+                    <div id="outputWindows"></div>
+                    <button type="button" id="outputRefresh">
+                      Refresh apps
+                    </button>
+                  </div>
+                  <label
+                    >Conversation mode<select id="dialogueMode">
+                      <option value="observer">Observer</option>
+                      <option value="assistant">Assistant</option>
+                      <option value="participant">Participant</option>
+                      <option value="secretary">Secretary</option>
+                      <option value="translator">Translator</option>
+                    </select></label
+                  >
+                  <small id="dialogueHelp"></small>
+                  <label class="toggle"
+                    >Include Conversation microphone<input
+                      type="checkbox"
+                      id="dialogueMic"
+                  /></label>
+                  <small id="dialogueMicHelp" hidden
+                    >Turn on Conversation first. Microphone speech goes to
+                    captions and cannot run tasks during this session.</small
+                  >
+                  <label id="dialogueVoiceBox" class="toggle" hidden
+                    >Speak answers on this computer<input
+                      type="checkbox"
+                      id="dialogueVoice"
+                  /></label>
+                  <label id="dialogueConsent" class="toggle" hidden
+                    ><span id="dialogueConsentText"></span
+                    ><input type="checkbox" id="dialogueShare"
+                  /></label>
+                  <button type="button" id="outputStart">Start captions</button>
+                </div>
+                <div id="outputLive" hidden>
+                  <small id="outputLabel"></small>
+                  <button type="button" id="outputEnd">Stop and clear</button>
+                  <div id="outputLines" role="log"></div>
+                  <small id="dialogueProgress" hidden
+                    >Waiting for the model…</small
+                  >
+                  <div id="dialogueResults" role="log" hidden></div>
+                  <label
+                    >Question about the audio<input
+                      id="outputQuestion"
+                      maxlength="1000"
+                  /></label>
+                  <button type="button" id="outputAsk">
+                    Send captions and question to model
+                  </button>
+                  <div id="outputAnswer"></div>
+                </div>
+              </div>
               <input name="engine" type="hidden" />
               <input name="hex_model" type="hidden" />
               <input name="hex_language" type="hidden" />

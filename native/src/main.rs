@@ -4,6 +4,7 @@ mod agent;
 mod audio;
 mod direct;
 mod draw;
+mod duplex;
 mod files;
 #[cfg(test)]
 mod flow;
@@ -15,6 +16,7 @@ mod keeper;
 mod keys;
 mod lang;
 mod lessons;
+mod loopback;
 mod metrics;
 mod models;
 mod overlay;
@@ -68,7 +70,7 @@ const MODELS: [&str; 3] = [
     "MiMo-V2.6-Flash · Go",
 ];
 fn defaults() -> V {
-    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","talk":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_new":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
+    json!({"model":MODELS[0],"language":"en","wake":"DeepSeek","halt":"Stop, DeepSeek","background":true,"live":true,"theme":"dark","talk":false,"duplex":false,"volume":"60","cursor":"system","connection":"auto","compute":"auto","engine":"built","hex_model":"","hex_language":"auto","pause":true,"ask_new":true,"no_edit":false,"no_delete":false,"no_send":false,"no_image":false,"no_launch":false})
 }
 fn validate(mut v: V) -> Result<V> {
     let d = defaults();
@@ -291,6 +293,9 @@ struct State {
     mouse: &'static str,
 }
 struct Runtime {
+    output: Mutex<Option<loopback::Session>>,
+    playback: Mutex<duplex::Playback>,
+    spaces: pc::workspace::Hub,
     link: Mutex<Option<acp::Client>>,
     /// A second one that understands remarks while the first one thinks.
     side: Mutex<Option<acp::Client>>,
@@ -320,7 +325,7 @@ impl Runtime {
     fn status(&self) -> V {
         let (keys, straight) = (keys::state(), self.straight());
         let d = self.lock();
-        json!({"connected":true,"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"named":d.named && d.mic=="voice","stray":d.stray,"mode":d.mode,"target":d.target,"guide":d.guide,"walk":d.walk,"guideStep":d.guide_step,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
+        json!({"connected":true,"speaking":self.playback.lock().unwrap().speaking,"workspaces":self.spaces.count(),"busy":d.busy,"recording":d.mic=="record","voice":d.mic=="voice","mic":d.mic,"source":d.source,"auto":d.auto,"paused":d.paused,"chat":audio::chatting(&d),"named":d.named && d.mic=="voice","stray":d.stray,"mode":d.mode,"target":d.target,"guide":d.guide,"walk":d.walk,"guideStep":d.guide_step,"settings":d.options,"models":MODELS,"modelName":models::title(s(&d.options,"model")),"reviewing":d.ask.is_some(),"session":d.session,"usage":d.usage,"key":keys::any(),"keys":keys,"direct":straight,"speech":speech::ready(&d.options),"built":install::ready(),"speechSource":install::source(),"bridge":bridge(),"extension":root().join("chrome_extension")})
     }
     fn agent_status(&self) -> V {
         let mut v = self.status();
@@ -475,7 +480,14 @@ impl Runtime {
                 "labels": choices.as_ref().map(|c| c.iter().map(|v| tr(v)).collect::<Vec<_>>()),
             }),
         );
+        let spoken_question = choices.is_some() && limit.is_none();
+        if spoken_question {
+            self.speak(&tr(message))
+        }
         let reply = wait(&rx, &self.stop, limit.map(Duration::from_secs));
+        if spoken_question {
+            self.silence()
+        }
         keeper::REST.store(false, SeqCst);
         {
             let mut d = self.lock();
@@ -677,6 +689,7 @@ impl Runtime {
             return;
         }
         self.emit("say", json!(tr(&text)));
+        self.speak(&tr(&text));
         let main = self.app.get_webview_window("main");
         if main.is_some_and(|w| !w.is_focused().unwrap_or(true)) {
             let _ = self.notice("", &text, "");
@@ -773,6 +786,9 @@ impl Runtime {
         d.skin = false;
         d.ignore = Instant::now();
         drop(d);
+        if values["duplex"] != true || values["talk"] != true || values["volume"] == "0" {
+            self.silence()
+        }
         self.sync();
         if dress {
             self.dress()
@@ -791,6 +807,8 @@ impl Runtime {
         Ok(values)
     }
     fn cancel(&self) {
+        self.silence();
+        self.spaces.revoke(self, None);
         let mut d = self.lock();
         if d.busy || d.ask.is_some() {
             self.stop.store(true, SeqCst);
@@ -820,7 +838,7 @@ impl Runtime {
         voice: bool,
         stray: bool,
         expected: Option<(bool, bool)>,
-        route: Option<V>,
+        route: Option<(V, bool)>,
     ) -> Result<V> {
         let text = text.trim().to_owned();
         ensure!(
@@ -846,12 +864,14 @@ impl Runtime {
             !d.busy && d.ask.is_none() && d.mic != "record",
             "Talking занят"
         );
-        let guide = d.guide || route.is_some();
+        let executing = route.as_ref().is_some_and(|(_, execute)| *execute);
+        ensure!(!executing || !d.guide, "Сначала выключи подсказки");
+        let guide = d.guide || route.is_some() && !executing;
         ensure!(
             expected.is_none_or(|value| value == (guide, d.walk)),
             "Режим изменился. Повтори команду"
         );
-        if guide {
+        if guide || executing {
             ensure!(
                 d.mode != "ubuntu",
                 "Подсказки доступны для окна Windows и активной вкладки Chrome"
@@ -861,7 +881,7 @@ impl Runtime {
         let key = id();
         if route.is_some() {
             d.walk = true;
-            d.guide = true;
+            d.guide = guide;
         }
         d.draft_route = None;
         d.busy = true;
@@ -888,19 +908,20 @@ impl Runtime {
         let target = d.target.clone();
         let options = d.options.clone();
         drop(d);
+        self.silence();
         if stray {
             self.sync()
         } else {
             self.accept(&text)
         }
-        if !guide {
+        if !guide && !executing {
             remarks::warm(self);
         }
         let rt = self.clone();
         let job_id = key.clone();
         let work = move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if guide {
+                if guide || executing {
                     pc::guide::run(&rt, text, &mode, target, route)
                 } else {
                     agent::run(&rt, text, voice, mode, target, options)
@@ -919,6 +940,9 @@ impl Runtime {
                 Err(e) => ("error", format!("{e:#}")),
             };
             let msg = tr(&msg);
+            if voice && state == "done" {
+                rt.speak(&msg)
+            }
             let mut d = rt.lock();
             d.busy = false;
             if state != "done" {
@@ -928,7 +952,7 @@ impl Runtime {
                 .draft_route
                 .as_ref()
                 .map(|v| json!({"route":v["route"],"place":v["place"],"how":v["how"]}));
-            if guide && state != "ignored" {
+            if (guide || executing) && state != "ignored" {
                 d.guide = false;
                 d.walk = false;
                 d.guide_step = 0;
@@ -978,6 +1002,16 @@ impl Runtime {
                     v["monitors"] = screens::describe(&screens::list());
                     v
                 })
+            }
+            "list_tasks" if !internal => {
+                let d = self.lock();
+                let tasks: Vec<_> = d
+                    .jobs
+                    .iter()
+                    .rev()
+                    .map(|(key, v)| json!({"task_id":key,"state":v["state"]}))
+                    .collect();
+                return Ok(json!({"tasks":tasks}));
             }
             "task_result" => {
                 return self
@@ -1111,6 +1145,11 @@ impl Runtime {
     }
     fn ui(self: &Arc<Self>, op: &str, a: &V) -> Result<V> {
         match op {
+            "output_start" => loopback::start(self, a)?,
+            "output_stop" => loopback::stop(self),
+            "output_state" => return Ok(loopback::snapshot(self)),
+            "output_ask" => return loopback::answer(self, a),
+            "silence" => self.silence(),
             "reply" => {
                 let d = self.lock();
                 let p = d.ask.as_ref().context("Диалог уже закрыт")?;
@@ -1142,6 +1181,7 @@ impl Runtime {
             "hold" => self.hold(),
             "resume" => self.resume(),
             "cancel" => self.cancel(),
+            "release_spaces" => self.spaces.revoke(self, None),
             "reset" => return self.tool("new_session", a, false),
             "status" => return Ok(self.status()),
             "windows" => return Ok(json!(pc::windows()?)),
@@ -1230,10 +1270,16 @@ impl Runtime {
                 }
                 return Ok(V::Null);
             }
-            "replay" => {
+            "replay" | "execute_route" => {
                 let route = lessons::saved_route(s(a, "route"))?;
                 let name = s(&route, "how").to_owned();
-                return self.start_checked(&name, false, false, None, Some(route));
+                return self.start_checked(
+                    &name,
+                    false,
+                    false,
+                    None,
+                    Some((route, op == "execute_route")),
+                );
             }
             "lessons" => return Ok(lessons::list()),
             "forget" => {
@@ -1379,6 +1425,9 @@ async fn command(
 /// The state of an app that has just started.
 fn fresh(app: AppHandle, options: V) -> Core {
     Arc::new(Runtime {
+        output: Mutex::default(),
+        playback: Default::default(),
+        spaces: Default::default(),
         app,
         state: Mutex::new(State {
             options,
@@ -1477,7 +1526,11 @@ fn main() {
             pc::emergency(rt.clone());
             pc::prepare();
             let ep = talking::serve("mcp", move |q| {
-                rt.tool(s(&q, "name"), &q["arguments"], false)
+                let name = s(&q, "name");
+                if pc::workspace::handles(name) {
+                    return rt.spaces.call(&rt, s(&q, "client"), name, &q["arguments"]);
+                }
+                rt.tool(name, &q["arguments"], false)
                     .map_err(|e| anyhow::anyhow!(tr(&format!("{e:#}"))))
             })?;
             app.manage(Mutex::new(Some(ep)));
@@ -1501,6 +1554,7 @@ fn main() {
                     let rt = app.state::<Core>().inner().clone();
                     rt.cancel();
                     rt.listen_stop.store(true, SeqCst);
+                    loopback::stop(&rt);
                     let _ = w.hide();
                     thread::spawn(move || {
                         for _ in 0..120 {

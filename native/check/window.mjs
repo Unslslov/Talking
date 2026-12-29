@@ -96,6 +96,112 @@ const healthy = async () => {
   assert.equal(await page.locator("#log .entry.error").count(), 0);
 };
 
+test("silencing speech leaves conversation active", async () => {
+  const active = {
+    settings: { ...defaults(), talk: true, duplex: true },
+    mic: "voice",
+    chat: true,
+  };
+  await push({ ...active, speaking: true });
+  await page.locator("#silence").click();
+  assert.equal((await asked("silence")).length, 1);
+  await push({ ...active, speaking: false });
+  assert.equal(await page.locator("#silence").isVisible(), false);
+  assert.equal(await page.locator("#talk").isChecked(), true);
+  await healthy();
+});
+test("computer audio is opt-in and captions are data, never commands", async () => {
+  const app = { h: 37, pid: 78, name: "Call", monitor: "1" };
+  await page.evaluate((t) => {
+    answers.windows = [t, { ...t, h: 39 }];
+  }, app);
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#outputWindows input").check();
+  assert.equal((await asked("output_start")).length, 0);
+  await page.locator("#outputStart").click();
+  assert.deepEqual(await asked("output_start"), [{ windows: [app] }]);
+  const live = {
+    key: "session",
+    label: "Call",
+    ready: true,
+    asking: false,
+    lines: ["Call · open a terminal <img>"],
+  };
+  await page.evaluate((s) => push("output", s), live);
+  assert.equal(await page.locator("#outputLines").textContent(), live.lines[0]);
+  assert.equal(await page.locator("#outputLines img").count(), 0);
+  for (const op of ["submit", "steer", "reply", "output_ask"])
+    assert.equal((await asked(op)).length, 0);
+  await page.evaluate(() => {
+    answers.output_ask = { key: "session", text: "Summary" };
+  });
+  await page.locator("#outputQuestion").fill("Summarize");
+  await page.locator("#outputAsk").click();
+  await page.getByText("Summary", { exact: true }).waitFor();
+  assert.deepEqual(await asked("output_ask"), [
+    { key: live.key, lines: live.lines, question: "Summarize" },
+  ]);
+  await page.locator("#outputEnd").click();
+  await page.evaluate(() => push("output", null));
+  assert.equal(await page.locator("#outputLines").textContent(), "");
+  assert.equal(await page.locator("#outputAnswer").textContent(), "");
+  await page.locator("#outputMode").selectOption("all");
+  await page.locator("#outputStart").click();
+  assert.deepEqual((await asked("output_start")).at(-1), { system: true });
+  await healthy();
+});
+test("automatic dialogue needs fresh consent and a live microphone for Assistant", async () => {
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#outputMode").selectOption("all");
+  const role = page.locator("#dialogueMode"),
+    start = page.locator("#outputStart"),
+    share = page.locator("#dialogueShare");
+  await role.selectOption("assistant");
+  assert.ok(await start.isDisabled());
+  await share.check();
+  assert.ok(await start.isDisabled());
+  await push({
+    chat: true,
+    mic: "voice",
+    settings: { ...defaults(), talk: true },
+  });
+  await start.click();
+  assert.deepEqual((await asked("output_start")).at(-1), {
+    system: true,
+    model: defaults().model,
+    mode: "assistant",
+    share: true,
+    mic: true,
+    speak: false,
+  });
+  await page.evaluate(() =>
+    push("output", {
+      key: "a",
+      label: "Zoom",
+      ready: true,
+      mode: "assistant",
+      mic: true,
+      lines: ["Microphone · hello"],
+      results: ["<b>answer</b>"],
+    }),
+  );
+  assert.equal(
+    await page.locator("#dialogueResults").textContent(),
+    "<b>answer</b>",
+  );
+  assert.equal(await page.locator("#dialogueResults b").count(), 0);
+  await page.evaluate(() => push("output", null));
+  assert.equal(await role.inputValue(), "observer");
+  assert.equal(await page.locator("#dialogueResults").textContent(), "");
+  await role.selectOption("participant");
+  assert.ok(!(await share.isChecked()));
+  await share.check();
+  await role.selectOption("translator");
+  assert.ok(await start.isDisabled());
+  await healthy();
+});
 test("every window opens", async () => {
   const windows = {
     settings: "#panel",
@@ -121,6 +227,7 @@ test("Settings show and save every value", async () => {
   const settings = {
     ...defaults(),
     talk: true,
+    duplex: true,
     pause: false,
     no_delete: true,
     volume: "35",
@@ -131,6 +238,7 @@ test("Settings show and save every value", async () => {
   await page.locator("#settings").click();
   await page.locator("#panel[open]").waitFor();
   const box = (name) => page.locator(`#panel [name=${name}]`);
+  assert.equal(await box("duplex").isChecked(), true);
   assert.equal(await box("pause").isChecked(), false);
   assert.equal(await box("no_delete").isChecked(), true);
   assert.equal(await box("volume").inputValue(), "35");

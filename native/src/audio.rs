@@ -119,7 +119,8 @@ impl Resampler {
         out
     }
 }
-struct Phrases {
+pub(crate) struct Phrases {
+    limit: usize,
     vad: Vad,
     input: Resampler,
     frame: Vec<i16>,
@@ -131,8 +132,15 @@ struct Phrases {
     start: Instant,
 }
 impl Phrases {
-    fn new() -> Self {
+    pub(crate) fn captions() -> Self {
         Self {
+            limit: 16000 * 8,
+            ..Self::new()
+        }
+    }
+    pub(crate) fn new() -> Self {
+        Self {
+            limit: 16000 * 45,
             vad: Vad::new_with_rate_and_mode(
                 webrtc_vad::SampleRate::Rate16kHz,
                 VadMode::Aggressive,
@@ -156,7 +164,12 @@ impl Phrases {
     fn draft(&self) -> Option<&[i16]> {
         (self.quiet >= 10 && self.voiced >= 7).then_some(self.phrase.as_slice())
     }
-    fn feed(&mut self, rate: u32, data: &[i16], stamp: Instant) -> Vec<(Instant, Vec<i16>)> {
+    pub(crate) fn feed(
+        &mut self,
+        rate: u32,
+        data: &[i16],
+        stamp: Instant,
+    ) -> Vec<(Instant, Vec<i16>)> {
         let mut done = vec![];
         if self.input.rate != rate {
             self.input = Resampler::new(rate)
@@ -187,7 +200,7 @@ impl Phrases {
                 self.phrase.extend(block);
                 self.voiced += speech as usize;
                 self.quiet = if speech { 0 } else { self.quiet + 1 };
-                if self.quiet >= 28 || self.phrase.len() >= 16000 * 45 {
+                if self.quiet >= 28 || self.phrase.len() >= self.limit {
                     if self.voiced >= 7 {
                         done.push((self.start, std::mem::take(&mut self.phrase)))
                     } else {
@@ -309,6 +322,12 @@ pub fn attend(rt: &Core, talk: bool, on: bool, source: &str) -> Result<()> {
     d.named = named;
     d.options["talk"] = json!(chat);
     drop(d);
+    if !chat {
+        if loopback::sharing(rt) {
+            loopback::stop(rt)
+        }
+        rt.silence()
+    }
     rt.sync();
     Ok(())
 }
@@ -475,7 +494,7 @@ const AROUND: [&str; 24] = [
     "on",
     "a",
 ];
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase()
         .replace('ё', "е")
         .split(|c: char| !c.is_alphanumeric())
@@ -762,7 +781,9 @@ fn listen(rt: &Core, record: bool, source: &str) -> Result<()> {
                 });
                 h.feed(&phrases.phrase);
                 if let Some(text) = h.news() {
-                    overhear(rt, h, &text, &phrases, ready)
+                    if !rt.interrupt(&text, phrases.start) {
+                        overhear(rt, h, &text, &phrases, ready)
+                    }
                 }
                 // The stop word does not wait for the end of the phrase.
                 let halt = {
@@ -910,7 +931,7 @@ fn meaning(d: &State, text: &str, active: bool, busy: bool) -> Action {
 /// Acts on words before the phrase is over.
 fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Option<Instant>) {
     let d = rt.lock();
-    if phrases.start < d.ignore {
+    if loopback::sharing(rt) || phrases.start < d.ignore {
         return;
     }
     let active = expected(&d, phrases.start, ready);
@@ -919,7 +940,10 @@ fn overhear(rt: &Core, h: &mut Hearing, text: &str, phrases: &Phrases, ready: Op
     let working = d.busy && !paused && !asking;
     let action = meaning(&d, text, active, (d.busy || asking) && !paused);
     let choices = d.ask.as_ref().is_some_and(|p| p.choices.is_some());
-    let free = !d.busy && !asking && d.mode == "computer";
+    let free = !d.busy
+        && !asking
+        && d.mode == "computer"
+        && !rt.playback.lock().unwrap().overlaps(phrases.start);
     drop(d);
     match action {
         Action::None if choices => h.show(rt, text),
@@ -961,7 +985,13 @@ fn beginning(cmd: &str) -> Option<&str> {
 /// and the answer is used if nothing else is said.
 fn foresee(rt: &Core, h: &mut Hearing, text: &str, began: Instant, ready: Option<Instant>) {
     let d = rt.lock();
-    if d.busy || d.ask.is_some() || began < d.ignore || h.asked > 1 {
+    if d.busy
+        || d.ask.is_some()
+        || began < d.ignore
+        || loopback::sharing(rt)
+        || h.asked > 1
+        || rt.playback.lock().unwrap().overlaps(began)
+    {
         return;
     }
     let action = meaning(&d, text, expected(&d, began, ready), false);
@@ -980,9 +1010,38 @@ fn foresee(rt: &Core, h: &mut Hearing, text: &str, began: Instant, ready: Option
 }
 /// Acts on a finished phrase. Returns false if it was not for Talking.
 fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<Instant>) -> bool {
+    if rt.interrupt(text, began) {
+        return false;
+    }
     let d = rt.lock();
     if began < d.ignore || text.is_empty() {
         return false;
+    }
+    if loopback::sharing(rt) {
+        if halted(s(&d.options, "halt"), text) {
+            drop(d);
+            loopback::stop(rt);
+            return true;
+        }
+        let addressed = match activate(
+            s(&d.options, "wake"),
+            text,
+            expected(&d, began, *ready),
+            false,
+        ) {
+            Action::Ready => {
+                *ready = Some(Instant::now());
+                rt.emit("ready", V::Null);
+                return true;
+            }
+            Action::Task(cmd) => Some(cmd),
+            _ => None,
+        };
+        *ready = None;
+        if chatting(&d) && d.ask.is_none() && remark(text).is_some() {
+            loopback::microphone(rt, text, began, addressed);
+        }
+        return true;
     }
     if halted(s(&d.options, "halt"), text) {
         if d.busy || d.ask.is_some() {
@@ -1153,6 +1212,10 @@ pub fn toggle(rt: &Core, mode: &str, source: &str) -> Result<()> {
             }
             d.mic.clear()
         }
+        if loopback::sharing(&r) {
+            loopback::stop(&r)
+        }
+        r.silence();
         r.emit("listening", V::Null);
         r.emit("paired", V::Null);
         r.sync()

@@ -124,7 +124,7 @@ async function main() {
     const tool = async (name, args = {}) =>
       (await rpc("tools/call", { name, arguments: args })).structuredContent;
     await rpc("initialize", { protocolVersion: "2025-11-25" });
-    assert.equal((await rpc("tools/list")).tools.length, 17);
+    assert.equal((await rpc("tools/list")).tools.length, 28);
     assert.equal((await tool("status")).auto, false);
     assert.ok((await tool("list_sources")).files["native/src/main.rs"]);
     await assert.rejects(tool("read_source", { path: "../private" }));
@@ -452,10 +452,21 @@ async function main() {
             "[void]$form.ShowDialog()",
             `$other=New-Object Windows.Forms.Form
           $other.Text=$form.Text
+          $editor=New-Object Windows.Forms.TextBox
+          $editor.AccessibleName='Test entry'
+          $editor.Add_MouseWheel({param($sender,$eventArgs) [Console]::WriteLine("gesture wheel " + $eventArgs.Delta)})
+          $other.Controls.Add($editor)
+          $private=New-Object Windows.Forms.TextBox
+          $private.UseSystemPasswordChar=$true
+          $private.Top=45
+          $private.Text='hidden-fixture'
+          $private.AccessibleName='Secret entry'
+          $other.Controls.Add($private)
           $idle=New-Object Windows.Forms.Button
           $idle.Text='Idle'
           $idle.Top=40
           $idle.Add_Click({[Console]::WriteLine('idle-click')})
+          $idle.Add_MouseDown({param($sender,$eventArgs) [Console]::WriteLine("gesture idle " + $eventArgs.Button)})
           $form.Controls.Add($idle)
           $menu=New-Object Windows.Forms.Button
           $menu.Text='Menu'
@@ -485,7 +496,10 @@ async function main() {
             if ([IO.File]::Exists($env:TALKING_TEST_STEP)) {
               $request=[IO.File]::ReadAllText($env:TALKING_TEST_STEP)
               [IO.File]::Delete($env:TALKING_TEST_STEP)
-              if ($request -eq 'reset') {$stepButton.Text='Open options'} elseif ($request -eq 'check') {$option.Checked=$true} else {$stepButton.PerformClick()}
+              if ($request -eq 'selection') {
+                [Console]::WriteLine("gesture selected [" + $editor.SelectedText + "]")
+                $editor.Select(3,0)
+              } elseif ($request -eq 'reset') {$stepButton.Text='Open options'} elseif ($request -eq 'check') {$option.Checked=$true} else {$stepButton.PerformClick()}
             }
           })
           $userTimer.Start()
@@ -514,11 +528,14 @@ async function main() {
       },
     );
     const clicks = [];
-    form.stdout.on("data", (d) => {
-      const value = d.toString().trim();
-      if (value.endsWith("-click")) clicks.push(value);
-      else formHandle = Number(value);
-    });
+    const gestures = [];
+    require("node:readline")
+      .createInterface({ input: form.stdout })
+      .on("line", (value) => {
+        if (value.startsWith("gesture ")) return gestures.push(value);
+        if (value.endsWith("-click")) clicks.push(value);
+        else formHandle = Number(value);
+      });
     form.stderr.on("data", (d) => console.log(d.toString()));
     await wait(2500);
     await page.locator("[data-mode=window]").click();
@@ -553,6 +570,301 @@ async function main() {
     const selected = (await tool("status")).target;
     assert.equal(selected.pid, form.pid);
     assert.equal(selected.h, formHandle);
+    {
+      const twins = (await tool("list_windows")).windows.filter(
+        (w) => w.pid === form.pid,
+      );
+      assert.equal(twins.length, 2);
+      const bind = ({ h, pid }) => tool("create_workspace", { h, pid });
+      const { workspace } = await bind(selected);
+      const other = await bind(twins.find((w) => w.h !== selected.h));
+      assert.equal((await tool("list_workspaces")).workspaces.length, 2);
+      await page.locator("#releaseSpaces").waitFor();
+      const outsider = require("node:child_process").spawnSync(
+        path.join(dir, "talking-bridge.exe"),
+        ["--mcp"],
+        {
+          env,
+          windowsHide: true,
+          encoding: "utf8",
+          timeout: 5000,
+          input:
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name: "inspect_window", arguments: { workspace } },
+            }) + "\n",
+        },
+      );
+      assert.equal(JSON.parse(outsider.stdout).result.isError, true);
+      const inspect = () => tool("inspect_window", { workspace });
+      const snap = await inspect();
+      const open = snap.controls.find((c) => c.name === "Open options");
+      assert.ok(open.actions.includes("click"));
+      const { cursor } = await tool("create_cursor", {
+        workspace,
+        x: 50,
+        y: 55,
+      });
+      const secondPointer = await tool("create_cursor", {
+        workspace,
+        x: 90,
+        y: 100,
+      });
+      await tool("move_cursor", { workspace, cursor, x: 75, y: 65 });
+      const active = (await tool("list_workspaces")).workspaces.find(
+        (w) => w.workspace === workspace,
+      );
+      assert.deepEqual(
+        active.cursors.map((c) => c.x).sort((a, b) => a - b),
+        [75, 90],
+      );
+      const layer = browser
+        .contexts()[0]
+        .pages()
+        .find((p) => p.url().includes("agents.html"));
+      await layer.locator("body > div").nth(1).waitFor({ state: "attached" });
+      await assert.rejects(
+        tool("move_cursor", {
+          workspace: other.workspace,
+          cursor,
+          x: 12,
+          y: 12,
+        }),
+      );
+      await assert.rejects(
+        tool("move_cursor", { workspace, cursor, x: -1, y: 0 }),
+      );
+      await tool("destroy_cursor", { workspace, cursor: secondPointer.cursor });
+      assert.equal(
+        (
+          await tool("watch_window", {
+            workspace,
+            revision: snap.revision,
+            timeout_ms: 250,
+          })
+        ).changed,
+        false,
+      );
+      const press = (revision) =>
+        tool("window_action", {
+          workspace,
+          revision,
+          element: open.element,
+          action: "click",
+          cursor,
+        });
+      const preview = await tool("window_action", {
+        workspace,
+        revision: snap.revision,
+        action: "click",
+        element: open.element,
+        dry_run: true,
+      });
+      assert.equal(preview.dispatched, false);
+      assert.equal(preview.target.name, "Open options");
+      assert.ok((await tool("list_tasks")).tasks.length > 0);
+      const denied = assert.rejects(press(snap.revision));
+      await page.locator("#deny").click();
+      await denied;
+      assert.equal(clicks.length, 0);
+      const before = await inspect();
+      const approved = tool("window_action", {
+        workspace,
+        revision: before.revision,
+        action: "click",
+        element: open.element,
+        cursor,
+        expect: "Apply options",
+      });
+      await page.locator("#allow").click();
+      assert.equal((await approved).outcome, "verified");
+      await assert.rejects(press(before.revision));
+      await wait(300);
+      assert.deepEqual(clicks, ["step-click"]);
+      const changedView = await inspect();
+      assert.ok(changedView.controls.some((c) => c.name === "Apply options"));
+      const watching = tool("watch_window", {
+        workspace,
+        revision: changedView.revision,
+        timeout_ms: 3000,
+      });
+      await wait(300);
+      fs.writeFileSync(path.join(temp, "user-step"), "reset");
+      const fresh = await watching;
+      assert.ok(
+        fresh.changed && fresh.controls.some((c) => c.name === "Open options"),
+      );
+      await assert.rejects(press(changedView.revision));
+      const idle = fresh.controls.find((c) => c.name === "Idle").bounds;
+      await tool("move_cursor", {
+        workspace,
+        cursor,
+        x: idle.x + 8,
+        y: idle.y + 8,
+      });
+      const gesture = {
+        workspace,
+        cursor,
+        revision: fresh.revision,
+        action: "point",
+      };
+      assert.match(
+        (await tool("window_action", { ...gesture, dry_run: true })).gesture,
+        /Idle/,
+      );
+      assert.equal(gestures.length, 0);
+      await assert.rejects(
+        tool("window_action", {
+          ...gesture,
+          dry_run: true,
+          action: "drag",
+          x2: -1,
+          y2: 40,
+        }),
+      );
+      await assert.rejects(
+        tool("window_action", {
+          ...gesture,
+          dry_run: true,
+          action: "scroll",
+          dy: 0,
+        }),
+      );
+      const pendingPoint = tool("window_action", gesture);
+      await page.locator("#allow").click();
+      assert.equal((await pendingPoint).dispatched, true);
+      assert.deepEqual(gestures, ["gesture idle Left"]);
+      await assert.rejects(tool("window_action", gesture));
+      const otherView = () =>
+        tool("inspect_window", { workspace: other.workspace });
+      const start = await otherView();
+      assert.doesNotMatch(JSON.stringify(start), /Secret entry|hidden-fixture/);
+      const entry = start.controls.find((c) => c.actions.includes("fill"));
+      assert.ok(entry, JSON.stringify(start));
+      const otherAction = async (view, action, fields = {}) => {
+        const pending = tool("window_action", {
+          workspace: other.workspace,
+          revision: view.revision,
+          action,
+          ...fields,
+        });
+        await page.locator("#allow").click();
+        return pending;
+      };
+      assert.equal(
+        (
+          await otherAction(start, "fill", {
+            element: entry.element,
+            text: "fixture",
+          })
+        ).dispatched,
+        true,
+      );
+      const { x, y, height } = entry.bounds;
+      const rowY = y + Math.floor(height / 2);
+      const pointer = await tool("create_cursor", {
+        workspace: other.workspace,
+        x: x + 2,
+        y: rowY,
+      });
+      const drag = { cursor: pointer.cursor, x2: x + 70, y2: rowY };
+      const ready = await otherView();
+      await assert.rejects(
+        tool("window_action", {
+          workspace: other.workspace,
+          revision: ready.revision,
+          action: "point",
+          cursor,
+          dry_run: true,
+        }),
+      );
+      // Check the selection held by the field after dispatch. MouseUp can
+      // also fire on capture loss and does not prove a range was selected.
+      const attempts = Number(process.env.TALKING_DRAG_TRIALS || 3);
+      assert.ok(Number.isInteger(attempts) && attempts > 0);
+      const selections = () =>
+        gestures.filter((v) => v.startsWith("gesture selected "));
+      for (let n = 0; n < attempts; n++) {
+        const reverse = n % 2 === 1;
+        const x1 = reverse ? drag.x2 : x + 2;
+        const x2 = reverse ? x + 2 : drag.x2;
+        if (n)
+          await tool("move_cursor", {
+            workspace: other.workspace,
+            cursor: pointer.cursor,
+            x: x1,
+            y: rowY,
+          });
+        const current = n ? await otherView() : ready;
+        const result = await otherAction(current, "drag", {
+          ...drag,
+          x2,
+        }).catch(async (error) => {
+          console.log(
+            "Trial",
+            n + 1,
+            JSON.stringify(current),
+            JSON.stringify(await otherView()),
+          );
+          throw error;
+        });
+        assert.equal(result.dispatched, true);
+        assert.equal(result.outcome, "verified");
+        fs.writeFileSync(path.join(temp, "user-step"), "selection");
+        for (let i = 0; i < 80 && selections().length <= n; i++) await wait(25);
+        assert.equal(selections().length, n + 1);
+      }
+      console.log("Verified text selections", selections().length);
+      assert.deepEqual(
+        selections(),
+        Array(attempts).fill("gesture selected [fixture]"),
+        JSON.stringify(gestures),
+      );
+      assert.equal(
+        (
+          await otherAction(await otherView(), "scroll", {
+            cursor: pointer.cursor,
+            dy: 1,
+          })
+        ).dispatched,
+        true,
+      );
+      assert.ok(
+        gestures.includes("gesture wheel -120"),
+        JSON.stringify(gestures),
+      );
+      const positions = (await tool("list_workspaces")).workspaces;
+      assert.equal(
+        positions.find((w) => w.workspace === workspace).cursors[0].x,
+        idle.x + 8,
+      );
+      assert.equal(
+        positions.find((w) => w.workspace === other.workspace).cursors[0].x,
+        attempts % 2 ? drag.x2 : x + 2,
+      );
+      await tool("close_workspace", { workspace });
+      console.log("Coordinate click, text selection, scroll and isolation OK");
+      assert.equal(
+        (await otherAction(await otherView(), "minimize")).outcome,
+        "verified",
+      );
+      assert.equal(
+        (await otherAction(await otherView(), "restore")).outcome,
+        "verified",
+      );
+      await page.locator("#releaseSpaces").click();
+      await page.locator("#releaseSpaces").waitFor({ state: "hidden" });
+      await assert.rejects(otherView());
+      await layer.locator("body > div").first().waitFor({ state: "detached" });
+      await assert.rejects(inspect());
+      assert.equal((await tool("list_workspaces")).workspaces.length, 0);
+      clicks.length = 0;
+      console.log(
+        "MCP workspaces, cursor separation, snapshots, watch and stale actions OK",
+      );
+    }
     const capture = require("node:child_process").spawnSync(
       path.join(dir, "talking.exe"),
       ["--capture=" + selected.h],
@@ -714,12 +1026,57 @@ async function main() {
       .getByText(/End of walkthrough/)
       .waitFor({ timeout: 8000 });
     assert.equal(clicks.filter((c) => c === "step-click").length, 4);
+    const execute = async () => {
+      fs.writeFileSync(path.join(temp, "user-step"), "reset");
+      await wait(350);
+      await openMemory();
+      await page.locator("#lessons").getByText("Run steps").click();
+      await page
+        .locator("#question")
+        .getByText(/Run step 1\/2/)
+        .first()
+        .waitFor();
+    };
+    await execute();
+    await page.locator("#deny").click();
+    await page.locator("#deny").waitFor({ state: "hidden" });
+    assert.equal(clicks.filter((c) => c === "step-click").length, 4);
+    await execute();
+    fs.writeFileSync(path.join(temp, "user-step"), "");
+    for (
+      let i = 0;
+      i < 40 && clicks.filter((c) => c === "step-click").length === 4;
+      i++
+    )
+      await wait(100);
+    await page.locator("#allow").click();
+    await page
+      .locator("#latest")
+      .getByText(/control is missing or ambiguous/)
+      .waitFor();
+    assert.equal(clicks.filter((c) => c === "step-click").length, 5);
+    await execute();
+    await page.locator("#allow").click();
+    await page
+      .locator("#question")
+      .getByText(/Run step 2\/2/)
+      .first()
+      .waitFor();
+    await page.locator("#allow").click();
+    await page
+      .locator("#latest")
+      .getByText(/Steps completed/)
+      .waitFor({ timeout: 8000 });
+    assert.equal(clicks.filter((c) => c === "step-click").length, 7);
+    assert.equal((await tool("status")).walk, false);
     await openMemory();
     await page.locator("#lessons").getByText("Forget").click();
     await page.locator("#emptyMemory").waitFor();
     assert.deepEqual(JSON.parse(fs.readFileSync(memoryFile, "utf8")), []);
     await page.locator("#panel .close").first().click();
-    console.log("Save, replay and forget OK");
+    console.log(
+      "Save, replay, deny, reject stale approval, execute and forget OK",
+    );
     await run("test-form", "Windows OK");
     if (process.argv.includes("--vm")) {
       await page.locator("[data-mode=ubuntu]").click();

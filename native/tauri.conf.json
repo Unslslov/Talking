@@ -33,6 +33,20 @@
         "height": 228
       },
       {
+        "label": "agents",
+        "create": false,
+        "url": "agents.html",
+        "title": "Talking · Agents",
+        "visible": false,
+        "transparent": true,
+        "shadow": false,
+        "decorations": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "focus": false,
+        "alwaysOnTop": true
+      },
+      {
         "label": "hints",
         "create": false,
         "url": "hints.html",
@@ -54,7 +68,8 @@
           "windows": [
             "main",
             "overlay",
-            "hints"
+            "hints",
+            "agents"
           ],
           "permissions": [
             "core:event:allow-listen",

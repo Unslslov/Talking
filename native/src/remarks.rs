@@ -26,7 +26,17 @@ pub fn hear(rt: &Core, text: &str, named: bool, held: bool) -> Result<()> {
         return Ok(());
     }
     // A refinement cannot become an executable follow-up when guidance ends.
-    if rt.lock().guide {
+    let (guide, walk) = {
+        let d = rt.lock();
+        (d.guide, d.walk)
+    };
+    if walk && !guide {
+        if named || held {
+            rt.cancel();
+        }
+        return Ok(());
+    }
+    if guide {
         if named {
             rt.steer(&text, true)?;
             added(rt, &text);

@@ -116,7 +116,14 @@ impl View {
         )?;
         self.items.clear();
         self.actions.clear();
-        let walk = rt.lock().walk;
+        let (walk, executing) = {
+            let d = rt.lock();
+            (d.walk, d.walk && !d.guide)
+        };
+        ensure!(
+            !executing || nodes.len() <= 450,
+            "Слишком много элементов для безопасного выполнения"
+        );
         let mut rows = vec![];
         for e in nodes.into_iter().take(450) {
             check(&rt.stop)?;
@@ -157,7 +164,7 @@ impl View {
             }
             rows.push(row);
             self.items.push(item);
-            if rows.len() == 110 {
+            if !executing && rows.len() == 110 {
                 break;
             }
         }
@@ -343,6 +350,84 @@ impl View {
         rt.sync();
         changed
     }
+    fn resolve(&mut self, rt: &Core, pair: &V) -> Result<usize> {
+        let current = self.read(rt)?;
+        let id = self
+            .unique(pair)
+            .context("Элемент сценария отсутствует или неоднозначен")?;
+        ensure!(
+            current["controls"][id][3] == pair[2],
+            "Состояние элемента изменилось. Проверь настройку"
+        );
+        let a = json!({"action":"click","id":id,"effects":[]});
+        let options = rt.lock().options.clone();
+        policy::allowed(&options, "window", &a, &current)?;
+        Computer::new(Some(self.target.clone()), &options)?.barred(&a)?;
+        Ok(id)
+    }
+    fn execute(&mut self, rt: &Core, route: &V) -> Result<String> {
+        ensure!(
+            self.place().as_deref() == route["place"].as_str(),
+            "Открой программу или сайт сохранённого сценария"
+        );
+        let steps = route["steps"].as_array().context("Нет шагов")?;
+        for (i, pair) in steps.iter().enumerate() {
+            rt.idle()?;
+            let id = self.resolve(rt, pair)?;
+            let e = &self.items[id].e;
+            let uid = e.get_runtime_id()?;
+            let bounds = area(e)?;
+            let before = self.actions.clone();
+            let prompt = format!(
+                "{} {}/{} · {}\n{}\n{} · {}",
+                tr("Выполнить шаг"),
+                i + 1,
+                steps.len(),
+                s(route, "place"),
+                self.title,
+                pair[0],
+                pair[1]
+            );
+            ensure!(
+                rt.ask(&prompt, None, false)? == "yes",
+                "Сценарий остановлен. Начни новую задачу"
+            );
+            rt.idle()?;
+            let id = self.resolve(rt, pair)?;
+            let item = &self.items[id];
+            ensure!(
+                !uid.is_empty()
+                    && item.e.get_runtime_id()? == uid
+                    && area(&item.e)? == bounds
+                    && before == self.actions,
+                CHANGED
+            );
+            let h = self.check(rt)?;
+            ensure!(!rt.lock().paused, CHANGED);
+            check(&rt.stop)?;
+            item.act(&self.ui, h, true, "click", "")?;
+            // A click is never retried, even when its outcome is unknown.
+            let start = Instant::now();
+            loop {
+                thread::sleep(Duration::from_millis(150));
+                rt.idle()?;
+                let state = self.read(rt)?;
+                if before != self.actions
+                    && steps.get(i + 1).is_none_or(|next| {
+                        self.unique(next)
+                            .is_some_and(|n| state["controls"][n][3] == next[2])
+                    })
+                {
+                    break;
+                }
+                ensure!(
+                    start.elapsed() < Duration::from_secs(4),
+                    "Клик отправлен. Изменение не подтверждено, проверь результат"
+                );
+            }
+        }
+        Ok("Шаги выполнены. Проверь результат".into())
+    }
     fn replay(&mut self, rt: &Core, route: &V) -> Result<String> {
         ensure!(
             self.place().as_deref() == route["place"].as_str(),
@@ -385,7 +470,7 @@ pub fn run(
     mut task: String,
     mode: &str,
     selected: Option<Target>,
-    route: Option<V>,
+    route: Option<(V, bool)>,
 ) -> Result<String> {
     agent::forget(rt);
     if rt.lock().stray {
@@ -401,7 +486,11 @@ pub fn run(
     } else {
         "Только показать"
     });
-    if let Some(route) = route {
+    if let Some((route, execute)) = route {
+        if execute {
+            rt.approve("Прочитать элементы для выполнения сценария?")?;
+            return View::open(rt, mode, selected)?.execute(rt, &route);
+        }
         rt.approve("Прочитать элементы для локального показа сценария?")?;
         return View::open(rt, mode, selected)?.replay(rt, &route);
     }

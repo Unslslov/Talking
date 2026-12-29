@@ -1,13 +1,62 @@
 // The interface is written in English. Russian comes from this table.
 const russian: Record<string, string> = {
   "Recognition device": "Устройство распознавания",
+  "Computer audio": "Звук компьютера",
+  "Get permission from participants. Captions stay local until you send them. Stopping clears the last 20 lines.":
+    "Получи согласие участников. До отправки расшифровка остаётся на компьютере. При остановке последние 20 реплик удаляются.",
+  "Selected apps": "Выбранные приложения",
+  "All computer audio except Talking": "Весь звук компьютера, кроме Talking",
+  "Pick up to four apps. Other windows of the same process can be heard too.":
+    "Выбери до четырёх приложений. Будет слышно и другие окна того же процесса.",
+  "Refresh apps": "Обновить список",
+  "Start captions": "Начать расшифровку",
+  "Stop and clear": "Остановить и очистить",
+  "Computer audio · Stop": "Звук компьютера · Остановить",
+  "Listening to {}": "Слушаю · {}",
+  "Connecting to {}": "Подключаюсь · {}",
+  "Waiting for speech…": "Жду речь…",
+  "Question about the audio": "Вопрос по разговору",
+  "Send captions and question to model":
+    "Отправить расшифровку и вопрос модели",
+  "Get permission from participants. Stopping clears captions and replies.":
+    "Получи согласие участников. При остановке расшифровка и ответы удаляются.",
+  "Conversation mode": "Режим диалога",
+  Observer: "Наблюдатель",
+  Assistant: "Ассистент",
+  Participant: "Собеседник",
+  Secretary: "Секретарь",
+  Translator: "Переводчик",
+  "Local captions. Only a manual question sends them to the model.":
+    "Локальная расшифровка. Только ручной вопрос отправляет её модели.",
+  "Say “{}” with a question to send the conversation for an answer.":
+    "Скажи «{}» и задай вопрос, чтобы отправить разговор модели и получить ответ.",
+  "The model receives new speech and decides when to join in.":
+    "Модель получает новые реплики и решает, когда вступить в разговор.",
+  "The model updates decisions, tasks and deadlines after pauses.":
+    "После пауз модель обновляет список решений, задач и сроков.",
+  "The model translates new speech into the interface language.":
+    "Модель переводит новые реплики на язык интерфейса.",
+  "Include Conversation microphone": "Добавить микрофон режима «Разговор»",
+  "Turn on Conversation first. Microphone speech goes to captions and cannot run tasks during this session.":
+    "Сначала включи «Разговор». Во время сеанса речь с микрофона попадёт в расшифровку и не запустит задачи.",
+  "Speak answers on this computer": "Озвучивать ответы на этом компьютере",
+  "Automatically send the last 20 lines and previous reply to {} for this session":
+    "Разрешаю автоматически отправлять до 20 последних реплик и предыдущий ответ модели {} на время сеанса",
+  "Waiting for the model…": "Жду ответа модели…",
+  "View captions": "Открыть расшифровку",
   General: "Общие",
   Models: "Модели",
   Control: "Управление",
   Permissions: "Разрешения",
   Memory: "Память",
+  "Disconnect MCP workspaces ({})": "Отключить рабочие пространства MCP ({})",
   "Save steps?": "Сохранить шаги?",
   "Walkthrough · {}": "Сценарий · {}",
+  "Stop speaking": "Замолчать",
+  "Run steps": "Выполнить",
+  "Speak replies in Conversation": "Озвучивать ответы в режиме «Разговор»",
+  "Interrupt by speaking. Use headphones to prevent echo.":
+    "Можно перебить голосом. Используй наушники, чтобы избежать эха.",
   "Show steps": "Показать шаги",
   "Did these steps work? {} · {}": "Эти шаги помогли? {} · {}",
   "Yes, check and save": "Да, проверить и сохранить",
@@ -352,7 +401,7 @@ export function tr(text: string, ...values: (string | number)[]) {
 }
 /** Text that belongs to the user or is drawn by its own code. */
 const OWN =
-  "#log, #word, #status span, #question pre, #question h2, #choices, #config, #saved, #body";
+  "#outputLines, #outputAnswer, #dialogueResults, #log, #word, #status span, #question pre, #question h2, #choices, #config, #saved, #body";
 function translate() {
   const table = current === "ru" ? russian : english;
   const swap = (text: string) => {
