@@ -238,6 +238,7 @@ struct State {
     guide: bool,
     walk: bool,
     guide_step: usize,
+    draft_route: Option<V>,
     auto: bool,
     busy: bool,
     session: V,
@@ -811,7 +812,7 @@ impl Runtime {
     /// With `stray` the phrase has no wake word, and the model decides first
     /// whether it was meant for Talking. Until then nothing changes on screen.
     fn start(self: &Arc<Self>, text: &str, voice: bool, stray: bool) -> Result<V> {
-        self.start_checked(text, voice, stray, None)
+        self.start_checked(text, voice, stray, None, None)
     }
     fn start_checked(
         self: &Arc<Self>,
@@ -819,6 +820,7 @@ impl Runtime {
         voice: bool,
         stray: bool,
         expected: Option<(bool, bool)>,
+        route: Option<V>,
     ) -> Result<V> {
         let text = text.trim().to_owned();
         ensure!(
@@ -844,7 +846,7 @@ impl Runtime {
             !d.busy && d.ask.is_none() && d.mic != "record",
             "Talking занят"
         );
-        let guide = d.guide;
+        let guide = d.guide || route.is_some();
         ensure!(
             expected.is_none_or(|value| value == (guide, d.walk)),
             "Режим изменился. Повтори команду"
@@ -857,6 +859,11 @@ impl Runtime {
             ensure!(d.mode != "window" || d.target.is_some(), "Выбери окно");
         }
         let key = id();
+        if route.is_some() {
+            d.walk = true;
+            d.guide = true;
+        }
+        d.draft_route = None;
         d.busy = true;
         d.notes.clear();
         d.paused = false;
@@ -894,7 +901,7 @@ impl Runtime {
         let work = move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if guide {
-                    pc::guide::run(&rt, text, &mode, target)
+                    pc::guide::run(&rt, text, &mode, target, route)
                 } else {
                     agent::run(&rt, text, voice, mode, target, options)
                 }
@@ -914,6 +921,13 @@ impl Runtime {
             let msg = tr(&msg);
             let mut d = rt.lock();
             d.busy = false;
+            if state != "done" {
+                d.draft_route = None
+            }
+            let offer = d
+                .draft_route
+                .as_ref()
+                .map(|v| json!({"route":v["route"],"place":v["place"],"how":v["how"]}));
             if guide && state != "ignored" {
                 d.guide = false;
                 d.walk = false;
@@ -946,6 +960,9 @@ impl Runtime {
                 let _ = rt.popup(&msg, "");
             }
             rt.emit("result", report);
+            if let Some(offer) = offer {
+                rt.emit("route", offer)
+            }
             rt.sync();
         };
         thread::Builder::new().name(AGENT.into()).spawn(work)?;
@@ -1028,7 +1045,9 @@ impl Runtime {
             // Only for the agent inside: another program looks at files by itself.
             "files" if internal => files::look(self, s(args, "text")),
             "reveal" if internal => files::reveal(self, s(args, "text")),
-            "list_lessons" if internal => Ok(json!({"lessons":lessons::list()})),
+            "list_lessons" if internal => Ok(
+                json!({"lessons":lessons::list().as_array().into_iter().flatten().filter(|v|v["route"].is_null()).collect::<Vec<_>>()}),
+            ),
             "remember" if internal => {
                 let (place, how) = (s(args, "where"), s(args, "how"));
                 let place = lessons::site(place).unwrap_or_else(|| place.to_owned());
@@ -1112,6 +1131,7 @@ impl Runtime {
                     a["voice"] == true,
                     false,
                     a["guide"].as_bool().map(|g| (g, a["walk"] == true)),
+                    None,
                 )
             }
             // The stop word works in writing too.
@@ -1191,9 +1211,36 @@ impl Runtime {
             "trusted" => return Ok(trust::list()),
             "trust" => return trust::add(s(a, "place"), s(a, "what")),
             "distrust" => return trust::remove(a["id"].as_u64().context("id")?),
+            "save_route" => {
+                let draft = {
+                    let d = self.lock();
+                    ensure!(!d.busy, "Talking занят");
+                    d.draft_route
+                        .clone()
+                        .filter(|v| v["route"] == a["route"])
+                        .context("Подсказка уже изменилась")?
+                };
+                lessons::store_route(self, draft)?;
+                let mut d = self.lock();
+                if d.draft_route
+                    .as_ref()
+                    .is_some_and(|v| v["route"] == a["route"])
+                {
+                    d.draft_route = None
+                }
+                return Ok(V::Null);
+            }
+            "replay" => {
+                let route = lessons::saved_route(s(a, "route"))?;
+                let name = s(&route, "how").to_owned();
+                return self.start_checked(&name, false, false, None, Some(route));
+            }
             "lessons" => return Ok(lessons::list()),
             "forget" => {
-                lessons::forget(a["id"].as_u64().context("Такой записи в памяти нет")?)?;
+                lessons::remove(
+                    a["id"].as_u64().context("Такой записи в памяти нет")?,
+                    a["route"].as_str(),
+                )?;
                 return Ok(lessons::list());
             }
             "cursorSet" => {
@@ -1341,6 +1388,7 @@ fn fresh(app: AppHandle, options: V) -> Core {
             guide: false,
             walk: false,
             guide_step: 0,
+            draft_route: None,
             auto: false,
             busy: false,
             session: V::Null,

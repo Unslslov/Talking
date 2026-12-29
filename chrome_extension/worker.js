@@ -664,9 +664,9 @@ async function guideTab(q) {
   if (q.tab!==undefined && q.tab!==tab.id) return {error:'Вкладка изменилась'}
   const target={tabId:tab.id}
   if (q.document) target.documentIds=[q.document]
-  const [doc]=await chrome.scripting.executeScript({target,func:()=>({title:document.title,view:[scrollX,scrollY,innerWidth,innerHeight]})})
+  const [doc]=await chrome.scripting.executeScript({target,func:()=>({host:location.host,title:document.title,view:[scrollX,scrollY,innerWidth,innerHeight]})})
   if (!doc?.documentId || (await active())?.id!==tab.id) return {error:'Вкладка изменилась'}
-  return {id:tab.id, document:doc.documentId, title:doc.result.title, view:doc.result.view}
+  return {id:tab.id, host:doc.result.host, document:doc.documentId, title:doc.result.title, view:doc.result.view}
 }
 async function run(q) {
   if (q.action==='guide_tab') return guideTab(q).catch(()=>({error:'Нет доступа к активной странице Chrome'}))

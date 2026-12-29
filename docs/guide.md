@@ -75,6 +75,14 @@ If the next hint does not appear, press **Next**, type “next” or say it whil
 
 Keep the same visible window and title. Changing the Chrome tab, document or scroll position can end the walkthrough. Each step waits up to two minutes. A task allows up to 24 model turns including clarifications and retries. The walkthrough never performs the steps or saves a recipe.
 
+### Save and reuse a walkthrough
+
+After a successful **Step by step** task, open **Save steps?** below the input or open the journal. Review the labels and the app or site. If the sequence worked and contains no private information, choose **Yes, check and save** before starting another task. A separate model request checks the proposed labels and destination. If it fails or rejects them, nothing is saved.
+
+The offer is limited to 2–8 unambiguous controls with short labels and visible changes after every step. Corrections, text fields and many sensitive or dynamic labels exclude a sequence. Saved entries share the local lessons file. They contain control roles, names, available states and the app name or website host. They omit the task, field values, screenshots, page contents, coordinates and executable actions. The limit is 40 saved walkthroughs.
+
+Select the window or make the website active, then open **Settings → Memory → Show steps**. Talking looks for each control locally, without a model request. You perform each action. If the app or website differs, the control is missing or ambiguous, or its recorded state changed, the walkthrough stops. Check the final result yourself. Choose **Forget** to delete the entry. Saved sequences are excluded from ordinary model prompts.
+
 ## How Talking carries out commands
 
 

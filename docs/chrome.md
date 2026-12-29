@@ -9,7 +9,7 @@ Talking uses your open Google Chrome profile with its existing sign-ins. You nee
 3. In Chrome's extensions menu, open Talking, connect all sites and approve the general HTTP and HTTPS permission. You can disconnect it in the same place. Do not enable the extension in several profiles at once.
 4. Press Check in Connections. In My Computer mode say "Open example.com and read the heading". You do not need to switch environments for websites.
 
-Reload the unpacked extension after upgrading to 1.12.0. Talking checks the page version between steps and avoids repeating a click on a form submission button.
+Reload the unpacked extension after upgrading to 1.13.0. Saved walkthroughs use the active website host, including a non-default port, without the URL path or query. Talking checks the page version between steps and avoids repeating a click on a form submission button.
 
 For **Show only**, open the desired website in the active tab and leave it visible. Talking checks the active tab and document without activating or reloading a page. It matches the title to a Chrome window and reads the visible document through Windows UI Automation. If several Chrome windows share a title, make their titles distinct before asking. Switching tabs, reloading or scrolling the page clears the marker. Chrome markers expire after one minute.
 

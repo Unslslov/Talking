@@ -309,7 +309,84 @@ fn reply(rt: &Runtime, prompt: &str) -> Result<Guidance> {
     };
     policy::guidance(s(&v, "answer"))
 }
-pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) -> Result<String> {
+impl View {
+    fn place(&self) -> Option<String> {
+        if let Some(tab) = &self.tab {
+            let host = tab["host"].as_str()?;
+            return Some(format!("site:{host}"));
+        }
+        Some(format!(
+            "app:{}",
+            process_name(self.target.pid).ok()?.to_lowercase()
+        ))
+    }
+    fn unique(&self, pair: &V) -> Option<usize> {
+        let mut matches = self.items.iter().enumerate().filter(|(_, c)| {
+            !c.fill
+                && !c.click.is_empty()
+                && c.name == pair[1]
+                && c.e
+                    .get_localized_control_type()
+                    .is_ok_and(|role| role == pair[0])
+        });
+        let index = matches.next()?.0;
+        matches.next().is_none().then_some(index)
+    }
+    fn follow(&mut self, rt: &Core, step: usize, id: usize, text: &str) -> Result<bool> {
+        self.mark(rt, id)?;
+        rt.lock().guide_step = step;
+        rt.sync();
+        rt.tell(text);
+        let changed = self.wait_for_user(rt, id);
+        rt.clear_marks();
+        rt.lock().guide_step = 0;
+        rt.sync();
+        changed
+    }
+    fn replay(&mut self, rt: &Core, route: &V) -> Result<String> {
+        ensure!(
+            self.place().as_deref() == route["place"].as_str(),
+            "Открой программу или сайт сохранённого сценария"
+        );
+        let steps = route["steps"].as_array().context("Нет шагов")?;
+        for (i, pair) in steps.iter().enumerate() {
+            rt.idle()?;
+            let current = self.read(rt)?;
+            let id = self
+                .unique(pair)
+                .context("Элемент сценария отсутствует или неоднозначен")?;
+            ensure!(
+                current["controls"][id][3] == pair[2],
+                "Состояние элемента изменилось. Проверь настройку"
+            );
+            let label = format!("{} · {}", i + 1, pair[1].as_str().unwrap_or_default());
+            let changed = self.follow(rt, i + 1, id, &label)?;
+            let notes = rt.heed();
+            ensure!(
+                notes.iter().all(|n| next(n)),
+                "Сценарий остановлен. Начни новую задачу"
+            );
+            if !changed {
+                let yes = tr("Шаг выполнен");
+                ensure!(
+                    rt.help(
+                        "Не вижу результата шага. Что изменилось?",
+                        vec![yes.clone()]
+                    )? == yes,
+                    "Сценарий остановлен. Начни новую задачу"
+                );
+            }
+        }
+        Ok("Подсказки закончились. Проверь результат".into())
+    }
+}
+pub fn run(
+    rt: &Core,
+    mut task: String,
+    mode: &str,
+    selected: Option<Target>,
+    route: Option<V>,
+) -> Result<String> {
     agent::forget(rt);
     if rt.lock().stray {
         // Classify ambient speech before requesting access to any window.
@@ -324,6 +401,10 @@ pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) ->
     } else {
         "Только показать"
     });
+    if let Some(route) = route {
+        rt.approve("Прочитать элементы для локального показа сценария?")?;
+        return View::open(rt, mode, selected)?.replay(rt, &route);
+    }
     agent::connect(
         rt,
         if mode == "computer" {
@@ -335,12 +416,15 @@ pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) ->
     let mut view = View::open(rt, mode, selected)?;
     let mut asked = false;
     let mut trail = Vec::new();
+    let mut path = vec![];
+    let mut verified = walk;
     let mut last = None;
     let mut turns = 0;
     let mut stale = 0;
     loop {
         rt.idle()?;
         for note in rt.heed() {
+            verified = false;
             task += &format!("\nУточнение пользователя: {note}");
         }
         let state = view.read(rt)?;
@@ -394,7 +478,17 @@ pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) ->
             stale = 0;
         }
         match answer? {
-            Guidance::Answer { text } => return Ok(text),
+            Guidance::Answer { text } => {
+                if verified && path.len() == trail.len() {
+                    if let Some(mut draft) =
+                        view.place().and_then(|place| lessons::route(&place, &path))
+                    {
+                        draft["route"] = json!(id());
+                        rt.lock().draft_route = Some(draft);
+                    }
+                }
+                return Ok(text);
+            }
             Guidance::Show { id, text } => {
                 if !walk {
                     view.mark(rt, id)?;
@@ -403,6 +497,7 @@ pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) ->
                 let row = state["controls"].get(id).context("Устаревший ID")?;
                 let key = json!([row[1], row[2], view.actions]);
                 if last.as_ref() == Some(&key) {
+                    verified = false;
                     ensure!(
                         !asked,
                         "Не вижу результата шага. Проверь окно и начни заново"
@@ -412,18 +507,15 @@ pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) ->
                     task += &format!("\nОтвет пользователя: {response}");
                     continue;
                 }
-                view.mark(rt, id)?;
+                let pair = json!([row[1], row[2], row[3]]);
+                if view.unique(&pair) == Some(id) {
+                    path.push(pair)
+                }
                 last = Some(key);
                 asked = false;
                 trail.push(json!({"element":row[2],"hint":text}));
-                rt.lock().guide_step = trail.len();
-                rt.sync();
-                rt.tell(&text);
-                let changed = view.wait_for_user(rt, id);
-                rt.clear_marks();
-                rt.lock().guide_step = 0;
-                rt.sync();
-                let changed = changed?;
+                let changed = view.follow(rt, trail.len(), id, &text)?;
+                verified &= changed;
                 let mut manual = false;
                 let mut corrected = false;
                 for note in rt.heed() {
@@ -440,10 +532,12 @@ pub fn run(rt: &Core, mut task: String, mode: &str, selected: Option<Target>) ->
                     asked = true;
                 }
                 if corrected {
+                    verified = false;
                     last = None;
                 }
             }
             Guidance::Ask { text } => {
+                verified = false;
                 ensure!(!asked, "Уточни команду целиком");
                 asked = true;
                 let response = rt.help(&text, vec![])?;

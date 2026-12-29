@@ -204,6 +204,7 @@ test("guide_tab only identifies the active document and never takes it over", as
     await first.bringToFront();
     const before = await run("guide_tab");
     assert.equal(before.title, "Draft");
+    assert.equal(before.host, new URL(server.url).host);
     assert.ok(before.document);
     assert.deepEqual(await run("guide_tab"), before);
     await second.goto(server.url + "/draft");

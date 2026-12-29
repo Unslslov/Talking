@@ -485,7 +485,7 @@ async function main() {
             if ([IO.File]::Exists($env:TALKING_TEST_STEP)) {
               $request=[IO.File]::ReadAllText($env:TALKING_TEST_STEP)
               [IO.File]::Delete($env:TALKING_TEST_STEP)
-              if ($request -eq 'check') {$option.Checked=$true} else {$stepButton.PerformClick()}
+              if ($request -eq 'reset') {$stepButton.Text='Open options'} elseif ($request -eq 'check') {$option.Checked=$true} else {$stepButton.PerformClick()}
             }
           })
           $userTimer.Start()
@@ -679,6 +679,47 @@ async function main() {
     assert.equal((await tool("status")).walk, false);
     await arrow.waitFor({ state: "detached" });
     console.log("Step-by-step, manual check and stop OK");
+    const memoryFile = path.join(temp, "Talking", "lessons.json");
+    assert.equal(fs.existsSync(memoryFile), false);
+    await page.locator("#latest").click();
+    await page.locator(".saveRoute").click();
+    await page
+      .getByText("Saved in Memory", { exact: true })
+      .waitFor({ timeout: 10000 });
+    const memory = JSON.parse(fs.readFileSync(memoryFile, "utf8"));
+    assert.equal(memory.length, 1);
+    assert.equal(memory[0].how, "Open options → Apply options");
+    assert.doesNotMatch(
+      JSON.stringify(memory),
+      /walk-options|Talking Test Only|Confirmed locally/,
+    );
+    await page.locator("#closeJournal").click();
+    const openMemory = async () => {
+      await page.locator("#settings").click();
+      await page.locator('[data-section="memory"]').click();
+    };
+    fs.writeFileSync(path.join(temp, "user-step"), "reset");
+    await openMemory();
+    await page.locator("#lessons").getByText("Show steps").click();
+    for (const n of [1, 2]) {
+      for (let i = 0; i < 60 && (await tool("status")).guideStep !== n; i++)
+        await wait(100);
+      assert.equal((await tool("status")).guideStep, n);
+      assert.equal(clicks.filter((c) => c === "step-click").length, n + 1);
+      await arrow.waitFor({ state: "attached" });
+      fs.writeFileSync(path.join(temp, "user-step"), "");
+    }
+    await page
+      .locator("#latest")
+      .getByText(/End of walkthrough/)
+      .waitFor({ timeout: 8000 });
+    assert.equal(clicks.filter((c) => c === "step-click").length, 4);
+    await openMemory();
+    await page.locator("#lessons").getByText("Forget").click();
+    await page.locator("#emptyMemory").waitFor();
+    assert.deepEqual(JSON.parse(fs.readFileSync(memoryFile, "utf8")), []);
+    await page.locator("#panel .close").first().click();
+    console.log("Save, replay and forget OK");
     await run("test-form", "Windows OK");
     if (process.argv.includes("--vm")) {
       await page.locator("[data-mode=ubuntu]").click();

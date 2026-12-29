@@ -862,6 +862,7 @@ function entries<T extends { id: number; place: string }>(
   words: (v: T) => string,
   drop: string,
   gone: (v: T) => unknown,
+  extra?: (v: T) => HTMLButtonElement | null,
 ) {
   el(id)
     .querySelector("ul")!
@@ -876,7 +877,10 @@ function entries<T extends { id: number; place: string }>(
         button.type = "button";
         button.textContent = tr(drop);
         button.onclick = () => gone(v);
-        row.append(text, button);
+        row.append(text);
+        const action = extra?.(v);
+        if (action) row.append(action);
+        row.append(button);
         return row;
       }),
     );
@@ -913,16 +917,37 @@ field("trustPlace").addEventListener("keydown", (e) => {
   e.preventDefault();
   btn("trustAdd").click();
 });
-type Lesson = { id: number; place: string; how: string };
+type Lesson = { id: number; place: string; how: string; route?: string };
 function drawLessons(all: Lesson[]) {
   el("lessons").hidden = !all.length;
   el("emptyMemory").hidden = !!all.length;
   entries(
     "lessons",
     all,
-    (v) => v.how,
+    (v) => (v.route ? tr("Walkthrough · {}", v.how) : v.how),
     "Forget",
-    async (v) => drawLessons(await call<Lesson[]>("forget", { id: v.id })),
+    async (v) =>
+      drawLessons(await call<Lesson[]>("forget", { id: v.id, route: v.route })),
+    (v) => {
+      if (!v.route) return null;
+      const show = document.createElement("button");
+      show.type = "button";
+      show.textContent = tr("Show steps");
+      show.disabled = state.busy;
+      show.onclick = async () => {
+        if (unsaved()) {
+          leave();
+          return;
+        }
+        panel.close();
+        try {
+          await call("replay", { route: v.route });
+        } catch (e) {
+          fail(e);
+        }
+      };
+      return show;
+    },
   );
 }
 type Look = { src: string[]; ms?: number[]; w: number };
@@ -1772,6 +1797,7 @@ type EventData = {
     title: string;
     offer: { place: string; site: boolean } | null;
   };
+  route: { route: string; place: string; how: string };
   learned: { id: number; text: string };
   dismiss: string;
 };
@@ -1787,6 +1813,9 @@ async function init() {
         render(data);
         break;
       case "task":
+        el("log")
+          .querySelectorAll(".saveRoute:not(:disabled)")
+          .forEach((b) => b.remove());
         log(data, "task");
         // What is added to a running task is not a new start.
         if (!/^(Change|Уточнение) · /.test(data)) {
@@ -1898,6 +1927,37 @@ async function init() {
         if (!data.choices) btn("deny").focus();
         else if (el("aloud").hidden) field("answer").focus();
         else question.focus();
+        break;
+      }
+      case "route": {
+        btn("latest").querySelector("b")!.textContent = tr("Save steps?");
+        const row = log(
+          tr("Did these steps work? {} · {}", data.place, data.how),
+          "learned",
+        );
+        const save = document.createElement("button");
+        save.className = "saveRoute";
+        save.textContent = tr("Yes, check and save");
+        const note = document.createElement("small");
+        note.textContent = tr(
+          "The model checks these labels before saving. Skip if they contain private information.",
+        );
+        note.style.display = "block";
+        save.onclick = async () => {
+          save.disabled = true;
+          try {
+            await call("save_route", { route: data.route });
+            save.textContent = tr("Saved in Memory");
+            if (!state.busy)
+              btn("latest").querySelector("b")!.textContent = tr("Done");
+            note.remove();
+          } catch (e) {
+            save.disabled = false;
+            fail(e);
+          }
+        };
+        row.lastElementChild!.append(note, save);
+        el("log").scrollTop = el("log").scrollHeight;
         break;
       }
       case "learned": {

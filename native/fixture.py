@@ -4,6 +4,8 @@ import sys
 import time
 
 def generate(prompt):
+    if "Talking запоминает короткие подсказки" in prompt and "Open options → Apply options" in prompt:
+        return dict(keep=[0])
     if prompt.startswith("Режим «По шагам»"):
         state=json.loads(prompt.split("\nЭлементы: ")[-1])
         buttons={row[2]:row[0] for row in state["controls"]}

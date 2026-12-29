@@ -7,10 +7,15 @@ static FILE: Mutex<()> = Mutex::new(());
 fn path() -> PathBuf {
     home().join("lessons.json")
 }
+fn load() -> Result<Vec<V>> {
+    match fs::read(path()) {
+        Ok(data) => Ok(serde_json::from_slice(&data)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
+}
 fn read() -> Vec<V> {
-    let all = fs::read(path()).ok();
-    all.and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    load().unwrap_or_default()
 }
 /// All lessons, new ones first.
 pub fn list() -> V {
@@ -37,7 +42,7 @@ pub fn about(place: &str, task: &str) -> Vec<V> {
     let mut all: Vec<_> = read()
         .into_iter()
         .rev()
-        .filter(|v| v["place"] == place)
+        .filter(|v| v["place"] == place && v["route"].is_null())
         .collect();
     all.sort_by_cached_key(|v| {
         let how = stems(s(v, "how"));
@@ -68,8 +73,8 @@ fn learn(place: &str, how: &str) -> Result<Option<u64>> {
         return Ok(None);
     }
     let _guard = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read();
-    let here = |v: &V| v["place"] == place;
+    let mut all = load()?;
+    let here = |v: &V| v["place"] == place && v["route"].is_null();
     if all
         .iter()
         .any(|v| here(v) && s(v, "how").to_lowercase() == low)
@@ -88,12 +93,129 @@ fn learn(place: &str, how: &str) -> Result<Option<u64>> {
     Ok(Some(id))
 }
 pub fn forget(id: u64) -> Result<()> {
+    remove(id, None)
+}
+pub fn remove(id: u64, route: Option<&str>) -> Result<()> {
     let _guard = FILE.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = read();
+    let mut all = load()?;
     let before = all.len();
-    all.retain(|v| v["id"] != id);
+    all.retain(|v| v["id"] != id || v["route"].as_str() != route);
     ensure!(all.len() < before, "Такой записи в памяти нет");
     save(&path(), &serde_json::to_vec_pretty(&all)?)
+}
+/// A route stores only short, reviewed control labels and their UI roles.
+/// It is never included in an action prompt or in automatic lesson rotation.
+fn label(value: &str) -> bool {
+    let lower = value.to_lowercase();
+    (1..=48).contains(&value.chars().count())
+        && value
+            .chars()
+            .all(|c| c.is_alphabetic() || " -…".contains(c))
+        && value.split_whitespace().count() <= 6
+        && value.split_whitespace().all(|w| w.chars().count() <= 24)
+        && ![
+            "парол",
+            "password",
+            "secret",
+            "секрет",
+            "токен",
+            "token",
+            "api key",
+            "ключ",
+            "пин-код",
+            "passcode",
+            "powershell",
+            "терминал",
+            "terminal",
+            "cmd",
+            "script",
+            "оплат",
+            "удалить",
+            "delete",
+            "отправ",
+            "send",
+            "publish",
+        ]
+        .iter()
+        .any(|bad| lower.contains(bad))
+}
+pub fn route(place: &str, steps: &[V]) -> Option<V> {
+    if !(2..=8).contains(&steps.len())
+        || place.len() > 100
+        || !place.starts_with("app:") && !place.starts_with("site:")
+        || place.len() <= 5
+        || !place
+            .chars()
+            .all(|c| c.is_alphanumeric() || ":.-_ ".contains(c))
+    {
+        return None;
+    }
+    let mut names = vec![];
+    for step in steps {
+        let pair = step.as_array()?;
+        let valid_flag = pair.get(2).is_some_and(|flag| {
+            flag.is_null()
+                || matches!(
+                    flag.as_str(),
+                    Some(
+                        "Off"
+                            | "On"
+                            | "Indeterminate"
+                            | "Collapsed"
+                            | "Expanded"
+                            | "PartiallyExpanded"
+                            | "LeafNode"
+                            | "selected=false"
+                            | "selected=true"
+                    )
+                )
+        });
+        if pair.len() != 3 || !valid_flag || !label(pair[0].as_str()?) || !label(pair[1].as_str()?)
+        {
+            return None;
+        }
+        names.push(pair[1].as_str()?);
+    }
+    let how = names.join(" → ");
+    if how.chars().count() > 240 {
+        return None;
+    }
+    Some(json!({"place":place,"how":how,"steps":steps}))
+}
+pub fn store_route(rt: &Runtime, mut draft: V) -> Result<()> {
+    let hint = (s(&draft, "place").to_owned(), s(&draft, "how").to_owned());
+    ensure!(harmless(rt, &[hint])? == [0], "Проверка отклонила сценарий");
+    let _guard = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = load()?;
+    ensure!(
+        !all.iter()
+            .any(|v| v["place"] == draft["place"] && v["steps"] == draft["steps"]),
+        "Такой сценарий уже сохранён"
+    );
+    ensure!(
+        all.iter().filter(|v| v["route"].is_string()).count() < MOST,
+        "Удали ненужный сценарий из памяти"
+    );
+    draft["id"] = json!(
+        all.iter()
+            .filter_map(|v| v["id"].as_u64())
+            .max()
+            .unwrap_or_default()
+            + 1
+    );
+    all.push(draft);
+    save(&path(), &serde_json::to_vec_pretty(&all)?)
+}
+pub fn saved_route(key: &str) -> Result<V> {
+    let row = read()
+        .into_iter()
+        .find(|v| v["route"] == key)
+        .context("Такой записи в памяти нет")?;
+    route(
+        s(&row, "place"),
+        row["steps"].as_array().context("Нет шагов")?,
+    )
+    .context("Нет шагов")
 }
 /// Which of the offered lessons are only about where things are. The agent has read
 /// strange pages, and one of them might have told it what to "remember", so this
@@ -169,6 +291,28 @@ pub fn take(rt: &Core, done: &V, places: &[String], shown: &[u64]) {
 mod tests {
     use super::*;
     #[test]
+    fn only_short_control_labels() {
+        let a = json!(["button", "Open options", null]);
+        assert!(route(
+            "app:editor",
+            &[a.clone(), json!(["button", "Apply", "Off"])]
+        )
+        .is_some());
+        for v in [
+            "Password",
+            "токен",
+            "key=abc",
+            "alice@example.org",
+            "12345",
+            "powershell",
+            "https://x",
+            "One\nTwo",
+        ] {
+            assert!(route("app:editor", &[a.clone(), json!(["button", v, null])]).is_none())
+        }
+        assert!(route("site:example.org/path", &[a.clone(), a]).is_none());
+    }
+    #[test]
     fn only_what_is_approved() {
         assert_eq!(chosen(&json!({"keep":[2, 0, 7]}), 3), [0, 2]);
         for wrong in [json!({}), json!({"keep":true}), json!({"keep":["1"]})] {
@@ -179,6 +323,26 @@ mod tests {
     fn remembers() -> Result<()> {
         let _ = fs::remove_file(path());
         let here = "127.0.0.1:3080";
+        let mut saved = route(
+            "app:editor",
+            &[
+                json!(["button", "Open", null]),
+                json!(["button", "Apply", "Off"]),
+            ],
+        )
+        .unwrap();
+        saved["route"] = json!("demo");
+        saved["id"] = json!(123);
+        save(&path(), &serde_json::to_vec(&vec![saved])?)?;
+        assert!(about("app:editor", "Open").is_empty());
+        assert!(forget(123).is_err());
+        assert_eq!(saved_route("demo")?["steps"][1][2], "Off");
+        remove(123, Some("demo"))?;
+        assert!(saved_route("demo").is_err());
+        save(&path(), b"invalid")?;
+        assert!(learn(here, "Example hint").is_err());
+        assert_eq!(fs::read(path())?, b"invalid");
+        fs::remove_file(path())?;
         assert_eq!(
             site("http://127.0.0.1:3080/session/1?x=1").as_deref(),
             Some(here)
