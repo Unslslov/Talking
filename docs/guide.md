@@ -150,6 +150,19 @@ On Windows build 20348 or later, open **Settings → Voice → Computer audio**.
 
 Automatic requests include up to 20 recent segments and the previous automatic response. The secretary's summary may cover earlier parts of the conversation. Replies only go to the local UI and optional Windows speaker output. Talking does not inject audio into another app's microphone. These requests cannot dispatch computer actions. Stopping clears local captions and responses, but cannot recall a request already sent to a provider. Check the provider's retention settings before sharing sensitive material.
 
+### Reproducing the two-speaker check
+
+Use [LibriSpeech dev-clean](https://www.openslr.org/12/) (CC BY 4.0, V. Panayotov, G. Chen, D. Povey and S. Khudanpur). Convert these FLACs to 16 kHz mono PCM16 WAV without trimming.
+
+| File | LibriSpeech segment |
+| --- | --- |
+| a1.wav | 2277-149896-0026 |
+| b1.wav | 2035-147960-0008 |
+| a2.wav | 2277-149896-0005 |
+| b2.wav | 2035-147960-0014 |
+
+Put the four files and the verified wespeaker.onnx model in a directory and set TALKING_SPEAKER_TEST to its path. From native run `cargo test --locked --bin talking alternating_caption_stream -- --ignored`. It feeds one stream in 20 ms chunks with a second of silence between turns through the caption detector and speaker model. The expected labels are 1, 2, 1, 2. This tests alternating readers. A conference with noise, overlap and codecs needs its own check.
+
 ## Conversation
 
 Turn on **Conversation** to talk without the wake word. Listen does not have to be on: these are two separate switches, and the microphone works while at least one of them is on. Every phrase continues the conversation: a new request, a question, an answer to Talking or a change to the running task. You can speak while Talking works. Its answers appear on the screen.

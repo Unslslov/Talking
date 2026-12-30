@@ -169,3 +169,34 @@ fn two_voices() -> Result<()> {
     assert_eq!(ids, vec![Some(1), Some(2), Some(1), Some(2)]);
     Ok(())
 }
+
+#[test]
+#[ignore = "local speaker model and four single-utterance WAVs in TALKING_SPEAKER_TEST"]
+fn alternating_caption_stream() -> Result<()> {
+    let dir = PathBuf::from(std::env::var("TALKING_SPEAKER_TEST")?);
+    let path = dir.join("wespeaker.onnx");
+    ensure!(verified(&path), "Model mismatch");
+    let mut net = Speakers::from_file(&path)?;
+    let mut vad = crate::audio::Phrases::captions();
+    let mut labels = Vec::new();
+    let mut stream = vec![0i16; 16000];
+    for file in ["a1", "b1", "a2", "b2"] {
+        let mut wav = hound::WavReader::open(dir.join(format!("{file}.wav")))?;
+        ensure!(
+            wav.spec().sample_rate == 16000 && wav.spec().channels == 1,
+            "Expected mono 16 kHz"
+        );
+        stream.extend(wav.samples::<i16>().collect::<Result<Vec<_>, _>>()?);
+        stream.extend([0; 16000]);
+    }
+    let start = std::time::Instant::now();
+    for (i, chunk) in stream.chunks(320).enumerate() {
+        let stamp = start + std::time::Duration::from_millis(i as u64 * 20);
+        for (_, pcm) in vad.feed(16000, chunk, stamp) {
+            labels.push(net.identify("call", &pcm)?);
+        }
+    }
+    let expected = [1, 2, 1, 2].map(|i| format!("call · {} {i}", tr("Голос")));
+    assert_eq!(labels, expected);
+    Ok(())
+}

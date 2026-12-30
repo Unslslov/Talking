@@ -1,6 +1,8 @@
-# Talking · My Chrome — Privacy policy draft
+# Talking · My Chrome — Privacy policy
 
-Effective date and publisher contact must be confirmed before posting. Project contact for general questions: [Talking](https://github.com/Unslslov/Talking). Do not post private browsing data in public issues.
+Effective December 30, 2026
+
+For questions about this extension or requests about your data, contact the Talking maintainers through [project support](https://github.com/Unslslov/Talking/issues). Issues are public. Do not include private browsing data, passwords, API keys or personal information.
 
 Talking connects the Chrome profile where you enable access to the Talking desktop application through Chrome Native Messaging. The extension requires the Windows desktop companion. You can turn access off in the popup or remove the extension.
 
