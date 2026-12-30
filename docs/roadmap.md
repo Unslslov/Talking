@@ -18,4 +18,4 @@ The goal is a counterpart to Skydive for Windows. Talking does not build its own
 | Corrections on the go | Local Windows speech with barge-in in Conversation, voice and text corrections, interruption between Chrome steps, repeated action checks | Editing a single step of a series |
 | Hints | Drawing tools and [Show only](guide.md#show-only) for one task in a Windows window or the active Chrome tab and [step-by-step guidance](guide.md#step-by-step) with parameters and conditional execution of [saved walkthroughs](guide.md#save-and-reuse-a-walkthrough) | Measure reuse across app versions and languages |
 | Protection | Rules based on the action and the place, a separate check of unclear buttons, a pause before risky steps | A check of the whole plan of a task |
-| Installation | Windows x64 installer, optional VB-CABLE, in-app audio check | Signed releases, extension in the Chrome Web Store |
+| Installation | Windows x64 installer, optional VB-CABLE, in-app audio check | Signed releases |
