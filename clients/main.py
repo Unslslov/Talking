@@ -96,6 +96,8 @@ class Talking(QMainWindow):
             QPushButton:disabled { color:#8e8eab; }
         """)
         self.send.setStyleSheet("background:#bfa5ff;color:#151620;font-weight:bold")
+        # A token supplied for one API must never follow an edited server URL.
+        self.base.textChanged.connect(self.key.clear)
         for field in (self.base, self.key, self.model):
             field.textEdited.connect(self.clear)
 
