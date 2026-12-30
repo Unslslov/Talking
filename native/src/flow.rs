@@ -156,7 +156,7 @@ fn tasks() -> Result<()> {
         stage.sent.lock().unwrap().clear();
         *stage.page.lock().unwrap() = Box::new(move |q| {
             if q["more"] == true && q["expectedView"] == "test-view" {
-                json!({"partial":true})
+                json!({"partial":true,"valueVerified":true})
             } else {
                 json!({"viewStamp":"test-view","url":"https://chat.test/","title":"Чат","body":"","controls":controls})
             }
@@ -200,6 +200,16 @@ fn tasks() -> Result<()> {
     reply(&rt, "yes");
     assert_eq!(pause(&rt), ("done".into(), "Готово null".into()));
     assert_eq!((done("batch"), done("fill"), done("click")), (0, 1, 1));
+    assert_eq!(rt.lock().jobs.back().unwrap().1["needs_review"], true);
+    let checks = rt.lock().jobs.back().unwrap().1["action_checks"].clone();
+    let checks = checks.as_array().unwrap();
+    assert!(checks
+        .iter()
+        .any(|c| c["action"] == "fill" && c["evidence"] == "field_readback"));
+    assert!(checks
+        .iter()
+        .any(|c| c["action"] == "click" && c["outcome"] == "unconfirmed"));
+    assert!(!json!(checks).to_string().contains("привет"));
     let requests = stage.asked.lock().unwrap().len();
     assert_eq!(summary()["known"], requests);
     assert_eq!(summary()["tokens"], 100 * requests);
@@ -259,6 +269,13 @@ fn tasks() -> Result<()> {
     assert_eq!(done("click"), 1);
     assert_eq!((done("active"), done("inspect")), (1, 1));
     assert!(message.contains("BUTTON Saved"), "{message}");
+    let failed = rt.lock().jobs.back().unwrap().1["action_checks"].clone();
+    assert!(failed
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["action"] == "click" && c["outcome"] == "unconfirmed"));
+    assert!(!failed.to_string().contains("BUTTON Saved"));
 
     // Leaving the browser needs one answer, and a refusal does not end the task.
     let leave = json!([{"action":"files","text":"отчёт"},{"action":"switch","text":"computer"}]);

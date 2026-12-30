@@ -8,6 +8,9 @@ use std::{
 use windows::Win32::{
     Storage::FileSystem::GetDriveTypeW, System::Com::CoTaskMemFree, UI::Shell::*,
 };
+pub fn plan_folders() -> V {
+    json!({"downloads":known(&FOLDERID_Downloads),"documents":known(&FOLDERID_Documents),"desktop":known(&FOLDERID_Desktop)})
+}
 const MOST: usize = 40;
 /// The user's own folder, such as Downloads, wherever it has been moved.
 pub fn known(id: &windows::core::GUID) -> Option<PathBuf> {
@@ -219,6 +222,43 @@ pub fn look(rt: &Runtime, text: &str) -> Result<V> {
     found.sort_by_key(|f| std::cmp::Reverse((f.score, f.time)));
     Ok(json!({"found":describe(&found),"total":found.len(),"whole_computer":whole}))
 }
+// Query the shell view, not the title: two directories may have the same leaf.
+// No shell paths are interpolated as code or returned to the model.
+fn explorer_shows(path: &Path, folder: bool, stop: &AtomicBool) -> Result<bool> {
+    let mut command = process::cmd("powershell.exe");
+    command
+        .env("TALKING_REVEAL_TARGET", path)
+        .env("TALKING_REVEAL_FOLDER", if folder { "1" } else { "0" })
+        .args([
+            "-NonInteractive",
+            "-NoProfile",
+            "-Command",
+            r#"
+$target = $env:TALKING_REVEAL_TARGET
+$shell = New-Object -ComObject Shell.Application
+for ($n = 0; $n -lt 12; $n++) {
+    foreach ($view in $shell.Windows()) {
+        try {
+            if ([IO.Path]::GetFileName($view.FullName) -ne 'explorer.exe') { continue }
+            $doc = $view.Document
+            if ($env:TALKING_REVEAL_FOLDER -eq '1') {
+                if ($doc.Folder.Self.Path.TrimEnd('\') -eq $target.TrimEnd('\')) { exit 0 }
+            } else {
+                foreach ($item in $doc.SelectedItems()) {
+                    if ($item.Path -eq $target) { exit 0 }
+                }
+            }
+        } catch { continue }
+    }
+    Start-Sleep -Milliseconds 160
+}
+exit 1
+"#,
+        ]);
+    let found = process::run(&mut command, vec![], stop, 5).is_ok();
+    check(stop)?;
+    Ok(found)
+}
 /// Shows a file or a folder in Explorer. Nothing is run.
 pub fn reveal(rt: &Runtime, text: &str) -> Result<V> {
     use std::os::windows::process::CommandExt;
@@ -233,11 +273,25 @@ pub fn reveal(rt: &Runtime, text: &str) -> Result<V> {
         c.raw_arg(format!("/select,\"{}\"", path.display()));
     }
     c.spawn()?;
-    Ok(json!({"shown":path.to_string_lossy()}))
+    if explorer_shows(&path, info.is_dir(), &rt.stop)? {
+        Ok(json!({"shown":path.to_string_lossy(),"selectionVerified":true}))
+    } else {
+        Ok(json!({"selectionVerified":false}))
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unobserved_explorer_path_is_not_success() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        assert!(!explorer_shows(
+            &dir.path().join("not-shown.txt"),
+            false,
+            &AtomicBool::new(false)
+        )?);
+        Ok(())
+    }
     #[test]
     fn finds() -> Result<()> {
         let place = tempfile::tempdir()?;

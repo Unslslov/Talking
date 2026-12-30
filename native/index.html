@@ -53,11 +53,52 @@
         <p id="subtitle">Windows and your Chrome · Automatic</p>
       </div>
       <div id="targetBox" hidden>
+        <select id="scope" aria-label="Task scope">
+          <option value="window">Window</option>
+          <option value="chrome">Chrome tab</option>
+          <option value="files">Files</option>
+        </select>
+        <input
+          hidden
+          id="folderPath"
+          placeholder="Local folder path"
+          aria-label="Local folder path"
+          autocomplete="off"
+        />
+        <select hidden id="tabChoice" aria-label="Chrome tab"></select>
         <select id="target" aria-label="Select a window"></select
         ><button id="refresh" title="Refresh the list">
           <i data-lucide="refresh-cw"></i>
         </button>
+        <button
+          type="button"
+          class="small"
+          id="addSource"
+          title="Add this resource to one shared plan"
+        >
+          + Add to plan
+        </button>
+        <button
+          id="parallelStart"
+          class="small"
+          title="Run independently in the selected window, tab or folder"
+        >
+          Run in parallel
+        </button>
       </div>
+      <section id="planTools" hidden>
+        <button id="suggestPlan">Suggest resources</button>
+        <button id="savePlan" hidden>Save plan</button>
+        <button id="browsePlans">Saved plans</button>
+        <select id="savedPlans" hidden aria-label="Saved plans"></select>
+        <button id="loadPlan" hidden>Load plan</button>
+        <button id="forgetPlan" hidden>Delete plan</button>
+        <button id="cancelTemplate" hidden>Exit replay</button>
+        <small id="planHint" role="status"></small>
+      </section>
+      <section id="planSources" hidden aria-label="Plan resources"></section>
+      <section id="parallelJobs" aria-live="polite" hidden></section>
+      <ol id="planSteps" hidden aria-live="polite"></ol>
       <section class="composer">
         <div class="guideRow">
           <label class="toggle" for="guide"
@@ -248,14 +289,104 @@
                   output as the microphone in Discord or Zoom. This replaces
                   your microphone.</small
                 >
+                <details id="callGuide">
+                  <summary>Set up Discord or Zoom</summary>
+                  <small
+                    >1. Check VB-CABLE. Installation needs administrator access
+                    and a restart. Your computer will not restart
+                    automatically.</small
+                  >
+                  <button type="button" id="driverCheck">Check devices</button>
+                  <small role="status" id="driverInfo"></small>
+                  <button type="button" id="driverInstall" hidden>
+                    Install VB-CABLE
+                  </button>
+                  <button type="button" id="driverOrigin">
+                    VB-CABLE · VB-Audio · www.vb-cable.com · Donationware
+                  </button>
+                  <small>Support VB-Audio with a donation or license.</small>
+                  <small
+                    >2. Leave calls before playing the test phrase through CABLE
+                    Input. The meter checks CABLE Output locally.</small
+                  >
+                  <button type="button" id="driverTest" disabled>
+                    Play test phrase
+                  </button>
+                  <meter
+                    id="testPeak"
+                    aria-label="Cable level"
+                    min="0"
+                    max="1"
+                    value="0"
+                  ></meter>
+                  <small role="status" id="testResult"></small>
+                  <small
+                    >3. Choose your app and set the input manually. Keep
+                    headphones as the output.</small
+                  >
+                  <select id="callApp" aria-label="Call app">
+                    <option>Discord</option>
+                    <option>Zoom</option>
+                  </select>
+                  <small id="discordSteps"
+                    >Discord → User Settings → Voice &amp; Video → Input Device
+                    → CABLE Output.</small
+                  >
+                  <small id="zoomSteps" hidden
+                    >Zoom → Settings → Audio → Microphone → CABLE Output.</small
+                  >
+                  <small
+                    >In Talking, select CABLE Input below, choose who speaks and
+                    apply. Ask a participant to confirm what they heard.</small
+                  >
+                </details>
                 <button type="button" id="listCables">
                   Find virtual cables
                 </button>
                 <select id="cables" aria-label="Voice in calls">
                   <option value="">Local playback</option>
                 </select>
+                <select id="callMode" aria-label="Voices in the call" disabled>
+                  <option value="assistant">Talking only</option>
+                  <option value="mic">My microphone only</option>
+                  <option value="both">My microphone and Talking</option>
+                </select>
+                <small id="micNotice" hidden
+                  >Apply to share your Windows default microphone continuously
+                  until stopped. Use headphones. Realtime is separate.</small
+                >
+                <div id="mixLevels" hidden>
+                  <label id="micLevelRow"
+                    ><span>My microphone</span
+                    ><input
+                      id="micGain"
+                      type="range"
+                      min="0"
+                      max="100"
+                      value="100"
+                    /><output id="micValue">100%</output></label
+                  >
+                  <label id="voiceLevelRow"
+                    ><span>Talking speech</span
+                    ><input
+                      id="voiceGain"
+                      type="range"
+                      min="0"
+                      max="100"
+                      value="100"
+                    /><output id="voiceValue">100%</output></label
+                  >
+                  <meter
+                    id="micPeak"
+                    aria-label="Microphone level"
+                    min="0"
+                    max="1"
+                    value="0"
+                    hidden
+                  ></meter>
+                </div>
                 <button type="button" id="routeVoice">
-                  Apply to spoken replies
+                  Apply voice routing
                 </button>
                 <small role="status" id="routeState"></small>
                 <strong>OpenAI Realtime</strong>
@@ -308,6 +439,27 @@
                     </select></label
                   >
                   <small id="dialogueHelp"></small>
+                  <label
+                    >Window for visual context<select id="sceneWindow">
+                      <option value="">No screen sharing</option>
+                    </select></label
+                  >
+                  <label class="toggle" id="sceneConsent" hidden
+                    >Send one frame near the latest utterance to the selected
+                    model with each question or automatic reply<input
+                      id="sceneShare"
+                      type="checkbox"
+                  /></label>
+                  <label class="toggle"
+                    >Group voices within each audio source<input
+                      type="checkbox"
+                      id="speakerLabels"
+                  /></label>
+                  <small
+                    >Experimental. Downloads WeSpeaker once (27 MB). Voice
+                    groups are local to this session. Overlapping voices may be
+                    mixed.</small
+                  >
                   <label class="toggle"
                     >Include Conversation microphone<input
                       type="checkbox"
@@ -732,9 +884,30 @@
         ><button type="button" class="primary" id="leaveSave">Save</button>
       </div>
     </dialog>
+    <dialog id="editStep">
+      <h2>Change pending step</h2>
+      <p id="stepScope"></p>
+      <textarea
+        id="stepInstruction"
+        maxlength="500"
+        rows="4"
+        aria-label="Step instruction"
+      ></textarea>
+      <small
+        >Removing a step also skips its dependent steps. Review changes before
+        the next steps start.</small
+      >
+      <small role="status" id="stepError"></small>
+      <div class="row">
+        <button id="leaveStep">Cancel</button
+        ><button id="removeStep">Remove step</button
+        ><button id="saveStep">Queue change</button>
+      </div>
+    </dialog>
     <dialog id="question" tabindex="-1">
       <h2></h2>
       <pre></pre>
+      <div id="stepButtons" hidden></div>
       <div id="aloud" hidden>
         <i data-lucide="mic"></i>
         <span aria-live="polite"></span>

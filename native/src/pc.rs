@@ -95,6 +95,14 @@ fn protect(h: HWND) -> Result<()> {
     Ok(())
 }
 impl Target {
+    pub(crate) fn visual_handle(&self) -> Result<isize> {
+        let h = self.valid()?;
+        ensure!(
+            unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() },
+            "Window is hidden"
+        );
+        Ok(self.h)
+    }
     pub(crate) fn audio_source(&self) -> Result<(u32, String)> {
         self.valid()?;
         Ok((self.pid, process_name(self.pid)?))
@@ -159,7 +167,8 @@ pub fn emergency(rt: Core) {
             if down && !was {
                 rt.cancel();
                 rt.listen_stop.store(true, SeqCst);
-                rt.cable.lock().unwrap().clear();
+                rt.testing.store(false, SeqCst);
+                *rt.cable.lock().unwrap() = Default::default();
                 rt.silence();
                 rt.emit("voice_stop", V::Null);
                 loopback::stop(&rt);
@@ -575,6 +584,42 @@ fn press(keys: &[u16]) -> Vec<INPUT> {
         .chain(keys.iter().rev().map(|&k| key(k, false, true)))
         .collect()
 }
+// Send an actual Windows movement packet to foreground clients that ignore
+// cursor warps. Windows still marks this input as synthetic.
+fn absolute_axis(pixel: i32, origin: i32, span: i32) -> Result<i32> {
+    let delta = i64::from(pixel) - i64::from(origin);
+    ensure!(
+        (1..=65536).contains(&span) && (0..i64::from(span)).contains(&delta),
+        "Outside virtual desktop"
+    );
+    Ok((((2 * delta + 1) * 32768) / i64::from(span)) as i32)
+}
+fn move_shared(p: POINT) -> Result<()> {
+    let metric = |which| unsafe { GetSystemMetrics(which) };
+    let dx = absolute_axis(p.x, metric(SM_XVIRTUALSCREEN), metric(SM_CXVIRTUALSCREEN))?;
+    let dy = absolute_axis(p.y, metric(SM_YVIRTUALSCREEN), metric(SM_CYVIRTUALSCREEN))?;
+    let mut packet = mouse(
+        MOUSEEVENTF_MOVE
+            | MOUSEEVENTF_ABSOLUTE
+            | MOUSEEVENTF_VIRTUALDESK
+            | MOUSEEVENTF_MOVE_NOCOALESCE,
+        0,
+    );
+    packet.Anonymous.mi.dx = dx;
+    packet.Anonymous.mi.dy = dy;
+    input(&[packet])?;
+    // Absolute packets can land one pixel off on an offset desktop.
+    // Correct only a stationary rounding error, before any click.
+    if let Some((x, y)) = cursor() {
+        if (x, y) != (p.x, p.y) && x.abs_diff(p.x) <= 1 && y.abs_diff(p.y) <= 1 {
+            thread::sleep(Duration::from_millis(8));
+            ensure!(cursor() == Some((x, y)), "Pointer moved");
+            unsafe { SetCursorPos(p.x, p.y)? };
+        }
+    }
+    ensure!(cursor() == Some((p.x, p.y)), "Pointer moved or constrained");
+    Ok(())
+}
 fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
@@ -868,6 +913,7 @@ pub struct Computer {
     seq: usize,
     bg: bool,
     shared: Option<(isize, u32)>,
+    effect_verified: bool,
     images: bool,
     pub image: Option<String>,
     shot: Option<Shot>,
@@ -923,6 +969,44 @@ pub struct Run {
     /// Something was entered in the background and should have changed the screen.
     quiet: bool,
     pub done: usize,
+    confirmed: bool,
+}
+// Standard EDIT controls report selection endpoints as UTF-16 offsets.
+// Keep the expected value private and discard it immediately after checking.
+struct EditProbe {
+    target: HWND,
+    value: UIValuePattern,
+    expected: String,
+}
+fn inserted(before: &str, range: (usize, usize), text: &str) -> Option<String> {
+    let mut units: Vec<_> = before.encode_utf16().collect();
+    if range.0 > range.1 || range.1 > units.len() || text.is_empty() {
+        return None;
+    }
+    units.splice(range.0..range.1, text.encode_utf16());
+    let after = String::from_utf16(&units).ok()?;
+    (before != after).then_some(after)
+}
+impl EditProbe {
+    fn new(ui: &UIAutomation, target: HWND, text: &str) -> Option<Self> {
+        let range = hand::edit_selection(target)?;
+        let item = ui.element_from_handle((target.0 as isize).into()).ok()?;
+        if item.is_password().ok()? {
+            return None;
+        }
+        let value = item.get_pattern::<UIValuePattern>().ok()?;
+        let expected = inserted(&value.get_value().ok()?, range, text)?;
+        Some(Self {
+            target,
+            value,
+            expected,
+        })
+    }
+    fn matches(self, target: HWND) -> bool {
+        self.target == target
+            && hand::edit_selection(target).is_some()
+            && self.value.get_value().is_ok_and(|v| v == self.expected)
+    }
 }
 /// Where a step is aimed, in pixels of the screen.
 #[derive(PartialEq)]
@@ -944,6 +1028,7 @@ impl Computer {
             seq: 1000,
             bg: options["background"] == true,
             shared: None,
+            effect_verified: false,
             images: options["no_image"] != true,
             image: None,
             shot: None,
@@ -1172,9 +1257,27 @@ impl Computer {
             target.valid()?;
             self.barred(a)?;
             return if op == "key" {
-                hand::key(h, hand, &codes(text)?)
+                let keys = codes(text)?;
+                let probe = hand::SelectionProbe::keys(hand::focus(h, hand), &keys);
+                hand::key(h, hand, &keys)?;
+                if let Some(probe) = probe {
+                    thread::sleep(Duration::from_millis(80));
+                    self.effect_verified = probe.confirmed(hand::focus(h, hand));
+                }
+                Ok(())
             } else {
-                hand::text(h, hand, text, &rt.stop)
+                let field = hand::focus(h, hand);
+                let probe = EditProbe::new(&self.ui, field, text);
+                ensure!(
+                    target.valid()? == h && hand::focus(h, hand) == field,
+                    "Поле ввода изменилось"
+                );
+                hand::text(h, hand, text, &rt.stop)?;
+                if let Some(probe) = probe {
+                    thread::sleep(Duration::from_millis(80));
+                    self.effect_verified = probe.matches(hand::focus(h, hand));
+                }
+                Ok(())
             };
         }
         let aim = self.aim(h, a)?;
@@ -1192,13 +1295,26 @@ impl Computer {
         match aim {
             Aim::Two(from, to) => {
                 rt.pointer(h, to, "drag");
-                hand::drag(h, from, to, &rt.stop)?
+                self.effect_verified = hand::drag_checked(h, from, to, |_| check(&rt.stop))?;
             }
-            _ if op == "scroll" => hand::scroll(h, p, amount)?,
+            _ if op == "scroll" => self.effect_verified = hand::scroll(h, p, amount)?,
             _ if op == "hover" => {
                 hand::hover(h, p)?;
             }
-            _ => self.hand = Some(hand::click(h, p, op)?.0 as isize),
+            _ => {
+                let probe = hand::SelectionProbe::pointer(h, p, p, op);
+                let check_menu = op == "right" && hand::popup(h) == Some(false);
+                let child = hand::click(h, p, op)?;
+                self.hand = Some(child.0 as isize);
+                if check_menu {
+                    thread::sleep(Duration::from_millis(120));
+                    self.effect_verified = target.valid()? == h && hand::popup(h) == Some(true);
+                }
+                if let Some(probe) = probe {
+                    thread::sleep(Duration::from_millis(80));
+                    self.effect_verified = probe.confirmed(hand::child(h, p));
+                }
+            }
         }
         Ok(())
     }
@@ -1247,11 +1363,10 @@ impl Computer {
         }
         Ok(self.borrowed)
     }
-    fn direct(&self, rt: &Runtime, t: &Target, a: &V) -> Result<()> {
+    fn direct(&mut self, rt: &Runtime, t: &Target, a: &V) -> Result<()> {
         let op = s(a, "action");
         let text = s(a, "text");
         let h = t.valid()?;
-        rt.lock().mouse = "shared";
         let before = title(h);
         let keys = if op == "key" { codes(text)? } else { vec![] };
         let aim = if pointing(op) {
@@ -1292,6 +1407,8 @@ impl Computer {
             rt.approve_step(a, &message)?;
         }
         t.valid()?;
+        ensure!(title(h) == before, "Window changed during approval");
+        rt.lock().mouse = "shared";
         unsafe {
             if IsIconic(h).as_bool() {
                 let _ = ShowWindow(h, SW_RESTORE);
@@ -1322,14 +1439,24 @@ impl Computer {
             };
             clear()?;
             rt.touch();
-            unsafe { SetCursorPos(p.x, p.y)? }
+            move_shared(p)?;
+            let end = match aim {
+                Aim::One(p) => p,
+                Aim::Two(_, to) => to,
+            };
+            let selection = hand::SelectionProbe::pointer(h, p, end, op);
+            let check_menu = op == "right" && hand::popup(h) == Some(false);
             guard()?;
             clear()?;
+            ensure!(cursor() == Some((p.x, p.y)), "Pointer moved");
             let left = [mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)];
             match (op, aim) {
                 ("point", _) => input(&left)?,
                 ("double", _) => {
                     input(&left)?;
+                    guard()?;
+                    clear()?;
+                    ensure!(cursor() == Some((p.x, p.y)), "Pointer moved");
                     input(&left)?
                 }
                 ("right", _) => input(&[
@@ -1338,7 +1465,14 @@ impl Computer {
                 ])?,
                 ("scroll", _) => {
                     let n = a["dy"].as_i64().unwrap_or(5).clamp(-30, 30) as i32;
-                    input(&[mouse(MOUSEEVENTF_WHEEL, -120 * n)])?
+                    let probe = hand::ScrollProbe::begin(h, p, n);
+                    guard()?;
+                    input(&[mouse(MOUSEEVENTF_WHEEL, -120 * n)])?;
+                    if let Some(probe) = probe {
+                        thread::sleep(Duration::from_millis(80));
+                        guard()?;
+                        self.effect_verified = probe.confirmed();
+                    }
                 }
                 (_, Aim::Two(from, to)) => {
                     input(&left[..1])?;
@@ -1349,7 +1483,14 @@ impl Computer {
                             break;
                         }
                         rt.touch();
-                        unsafe { SetCursorPos(q.x, q.y)? }
+                        if unsafe { GetAncestor(WindowFromPoint(q), GA_ROOT) } != h {
+                            result = Err(anyhow::anyhow!("Место клика перекрыто"));
+                            break;
+                        }
+                        if let Err(e) = move_shared(q) {
+                            result = Err(e);
+                            break;
+                        }
                         thread::sleep(Duration::from_millis(16))
                     }
                     // Never leave the button pressed.
@@ -1358,6 +1499,16 @@ impl Computer {
                 }
                 _ => (),
             }
+            if check_menu {
+                thread::sleep(Duration::from_millis(120));
+                guard()?;
+                self.effect_verified = hand::popup(h) == Some(true);
+            }
+            if let Some(probe) = selection {
+                thread::sleep(Duration::from_millis(80));
+                guard()?;
+                self.effect_verified = probe.confirmed(hand::child(h, p));
+            }
         } else if matches!(op, "key" | "type") {
             self.barred(a)?;
             let focused = self.ui.get_focused_element()?;
@@ -1365,11 +1516,28 @@ impl Computer {
             guard()?;
             rt.touch();
             if op == "key" {
-                input(&press(&keys))?
+                let field = hand::focus(h, None);
+                let probe = hand::SelectionProbe::keys(field, &keys);
+                guard()?;
+                ensure!(field == hand::focus(h, None), "Поле ввода изменилось");
+                input(&press(&keys))?;
+                if let Some(probe) = probe {
+                    thread::sleep(Duration::from_millis(80));
+                    guard()?;
+                    self.effect_verified = probe.confirmed(hand::focus(h, None));
+                }
             } else {
+                let field = hand::focus(h, None);
+                let probe = EditProbe::new(&self.ui, field, text);
                 for c in text.encode_utf16() {
                     guard()?;
+                    ensure!(field == hand::focus(h, None), "Поле ввода изменилось");
                     input(&[key(c, true, false), key(c, true, true)])?
+                }
+                if let Some(probe) = probe {
+                    thread::sleep(Duration::from_millis(80));
+                    guard()?;
+                    self.effect_verified = probe.matches(hand::focus(h, None));
                 }
             }
         }
@@ -1450,6 +1618,7 @@ impl Computer {
             fault: None,
             halted: false,
             quiet: false,
+            confirmed: false,
             done: 0,
         })
     }
@@ -1491,8 +1660,27 @@ impl Computer {
         }
         // The final look waits for a picture taken after the last step.
         run.since = Instant::now();
+        self.effect_verified = false;
         match self.act(rt, a) {
             Ok(()) => {
+                run.confirmed = match op {
+                    "show" => rt.drawn(),
+                    "pointer" => rt.presented(),
+                    "click" | "drag" | "launch" | "scroll" | "type" | "point" | "double"
+                    | "key" | "right" => self.effect_verified,
+                    "select" => self.current.as_ref().is_some_and(|t| t.valid().is_ok()),
+                    "focus" => {
+                        self.current.as_ref().and_then(|t| t.valid().ok())
+                            == Some(unsafe { GetForegroundWindow() })
+                    }
+                    "hover" if self.shared_input() || !self.bg => self
+                        .current
+                        .as_ref()
+                        .and_then(|t| t.valid().ok())
+                        .and_then(|h| self.aim(h, a).ok())
+                        .is_some_and(|aim| matches!(aim,Aim::One(p) if cursor()==Some((p.x,p.y)))),
+                    _ => false,
+                };
                 run.done += 1;
                 run.quiet |= self.bg
                     && !self.shared_input()
@@ -1553,6 +1741,9 @@ impl Computer {
         }
         if let Some(v) = self.said.take() {
             state["note"] = json!(v)
+        }
+        if run.confirmed && !halted && fault.is_none() {
+            state["targetVerified"] = json!(true);
         }
         state["completed_steps"] = json!(done);
         if halted {
@@ -1669,7 +1860,19 @@ impl Computer {
                     .apps
                     .get(choose(a)?)
                     .context("Устаревший номер программы")?;
-                start(rt, name, path, self.bg)?;
+                let fresh = start(rt, name, path, self.bg)?;
+                let exe = std::path::Path::new(path);
+                if exe
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+                {
+                    if let Some(stem) = exe.file_stem().and_then(|v| v.to_str()) {
+                        self.effect_verified = fresh.iter().any(|t| {
+                            t.valid().is_ok()
+                                && process_name(t.pid).is_ok_and(|n| n.eq_ignore_ascii_case(stem))
+                        });
+                    }
+                }
                 self.apps.clear();
                 self.current = None
             }
@@ -1685,7 +1888,44 @@ impl Computer {
                             rt.pointer(h, middle(&r), op);
                             self.last = Some(middle(&r))
                         }
-                        item.act(&self.ui, t.valid()?, self.bg, op, text)?
+                        let toggle = || {
+                            item.e
+                                .get_pattern::<UITogglePattern>()
+                                .and_then(|v| v.get_toggle_state())
+                                .ok()
+                        };
+                        let expanded = || {
+                            item.e
+                                .get_pattern::<UIExpandCollapsePattern>()
+                                .and_then(|v| v.get_state())
+                                .ok()
+                        };
+                        let prior_toggle = if op == "click" && item.click == "toggle" {
+                            toggle()
+                        } else {
+                            None
+                        };
+                        let prior_expand = if op == "click" && item.click == "expand" {
+                            expanded()
+                        } else {
+                            None
+                        };
+                        item.act(&self.ui, t.valid()?, self.bg, op, text)?;
+                        if op == "click" {
+                            self.effect_verified = match item.click {
+                                "select" => {
+                                    item.e
+                                        .get_pattern::<UISelectionItemPattern>()
+                                        .and_then(|v| v.is_selected())
+                                        == Ok(true)
+                                }
+                                "toggle" => prior_toggle.zip(toggle()).is_some_and(|(a, b)| a != b),
+                                "expand" => {
+                                    prior_expand.zip(expanded()).is_some_and(|(a, b)| a != b)
+                                }
+                                _ => false,
+                            };
+                        }
                     }
                     "screenshot" => {
                         ensure!(self.images, "Снимки запрещены");
@@ -1810,6 +2050,79 @@ impl Computer {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "moves the shared mouse in a disposable foreground Word document"]
+    fn word_shared_click() -> Result<()> {
+        // Unlike the Tauri app, the test runner has no DPI manifest.
+        unsafe {
+            let _ = SetProcessDPIAware();
+        }
+        let n = |key: &str| -> Result<i32> { Ok(std::env::var(key)?.parse()?) };
+        let h = HWND(n("TALKING_WORD_HWND")? as isize as _);
+        let p = POINT {
+            x: n("TALKING_WORD_X")?,
+            y: n("TALKING_WORD_Y")?,
+        };
+        let check = || -> Result<()> {
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+            ensure!(
+                pid == n("TALKING_WORD_PID")? as u32
+                    && class(h) == "OpusApp"
+                    && title(h).contains("TalkingWordProbe"),
+                "Unexpected Word document"
+            );
+            Ok(())
+        };
+        check()?;
+        keeper::restore(h);
+        thread::sleep(Duration::from_millis(250));
+        let check_front = || -> Result<()> {
+            check()?;
+            ensure!(
+                unsafe {
+                    GetForegroundWindow() == h && GetAncestor(WindowFromPoint(p), GA_ROOT) == h
+                },
+                "Disposable Word document is not in front"
+            );
+            Ok(())
+        };
+        check_front()?;
+        let (x, y) = cursor().context("No cursor")?;
+        move_shared(p)?;
+        let result = check_front().and_then(|_| {
+            ensure!(cursor() == Some((p.x, p.y)), "Pointer moved");
+            input(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])
+        });
+        thread::sleep(Duration::from_millis(250));
+        if cursor() == Some((p.x, p.y)) {
+            move_shared(POINT { x, y })?;
+        }
+        result
+    }
+
+    #[test]
+    fn typed_text_requires_an_exact_utf16_replacement() {
+        assert_eq!(inserted("A🙂BC", (3, 4), "Я").as_deref(), Some("A🙂ЯC"));
+        assert!(inserted("A🙂BC", (2, 3), "x").is_none());
+        assert!(inserted("Test", (0, 4), "Test").is_none());
+        assert!(inserted("Test", (4, 6), "wrong").is_none());
+    }
+    #[test]
+    fn absolute_packets_address_negative_monitors_and_edges() -> Result<()> {
+        for (origin, span) in [(-1920, 3840), (0, 1920), (-1280, 5376), (0, 65536)] {
+            for px in origin..origin + span {
+                let axis = absolute_axis(px, origin, span)?;
+                assert_eq!(
+                    i64::from(axis) * i64::from(span) / 65536,
+                    i64::from(px - origin)
+                );
+            }
+            assert!(absolute_axis(origin - 1, origin, span).is_err());
+            assert!(absolute_axis(origin + span, origin, span).is_err());
+        }
+        Ok(())
+    }
     #[test]
     fn foreground_exceptions_are_exact() {
         assert!(shared_app("winword.exe, EDITOR.EXE", "editor"));

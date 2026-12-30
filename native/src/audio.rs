@@ -38,6 +38,9 @@ fn local(out: Output) -> Result<cpal::Stream> {
     let dev = cpal::default_host()
         .default_input_device()
         .context("Нет микрофона")?;
+    capture_device(dev, out)
+}
+pub(crate) fn capture_device(dev: cpal::Device, out: Output) -> Result<cpal::Stream> {
     let format = dev.default_input_config()?;
     let cfg = format.config();
     let stream = match format.sample_format() {
@@ -995,6 +998,10 @@ fn foresee(rt: &Core, h: &mut Hearing, text: &str, began: Instant, ready: Option
         return;
     }
     let action = meaning(&d, text, expected(&d, began, ready), false);
+    if matches!(&action,Action::Task(cmd)|Action::Chat(cmd) if clear_answer(cmd)||plan_command(cmd).is_some())
+    {
+        return;
+    }
     drop(d);
     match action {
         Action::Task(cmd) => {
@@ -1009,6 +1016,65 @@ fn foresee(rt: &Core, h: &mut Hearing, text: &str, began: Instant, ready: Option
     }
 }
 /// Acts on a finished phrase. Returns false if it was not for Talking.
+type StepEdit = (usize, Option<String>);
+fn step_number(s: &str) -> Option<usize> {
+    let s = s.to_lowercase().replace('ё', "е");
+    [
+        "первый",
+        "второй",
+        "третий",
+        "четвертый",
+        "пятый",
+        "шестой",
+        "седьмой",
+        "восьмой",
+    ]
+    .iter()
+    .position(|v| *v == s)
+    .map(|i| i + 1)
+    .or_else(|| s.parse().ok())
+}
+fn clear_answer(text: &str) -> bool {
+    matches!(
+        tokens(text).join(" ").as_str(),
+        "очисти ответ" | "убери ответ" | "скрой ответ" | "clear answer" | "clear the answer"
+    )
+}
+#[test]
+fn exact_clear_answer() {
+    assert!(clear_answer("Очисти ответ!"));
+    assert!(!clear_answer("Очисти ответ и файлы"));
+    assert!(!clear_answer("Убери стрелку"));
+}
+fn plan_command(text: &str) -> Option<Vec<StepEdit>> {
+    let re=Regex::new(r"(?i)^(измени|замени|удали|убери|edit|remove|delete) (?:(?:шаг|step) (\w+)|(\w+) шаг)(?:[\s,:—-]+(.*))?$").ok()?;
+    let caps = re.captures(text.trim().trim_end_matches(['.', '!', '?']))?;
+    let n = step_number(caps.get(2).or_else(|| caps.get(3))?.as_str())?;
+    let rest = caps.get(4).map_or("", |v| v.as_str()).trim();
+    if matches!(
+        caps[1].to_lowercase().as_str(),
+        "удали" | "убери" | "remove" | "delete"
+    ) {
+        return rest.is_empty().then_some(vec![(n, None)]);
+    }
+    let tail = Regex::new(r"(?i),?\s+(?:а|и) (\w+)(?: шаг)? (?:вообще )?(?:убери|удали)$").ok()?;
+    if let Some(t) = tail.captures(rest) {
+        return Some(vec![
+            (n, Some(rest[..t.get(0)?.start()].trim().to_owned())),
+            (step_number(&t[1])?, None),
+        ]);
+    }
+    Some(vec![(n, Some(rest.into()))])
+}
+#[test]
+fn edit_commands() {
+    assert_eq!(
+        plan_command("Измени четвёртый шаг, сохрани в DOCX, а пятый вообще убери."),
+        Some(vec![(4, Some("сохрани в DOCX".into())), (5, None)])
+    );
+    assert_eq!(plan_command("удали шаг 3"), Some(vec![(3, None)]));
+    assert!(plan_command("удали файлы 3").is_none());
+}
 fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<Instant>) -> bool {
     if rt.interrupt(text, began) {
         return false;
@@ -1016,6 +1082,36 @@ fn react(rt: &Core, text: &str, began: Instant, held: bool, ready: &mut Option<I
     let d = rt.lock();
     if began < d.ignore || text.is_empty() {
         return false;
+    }
+    let local = activate(
+        s(&d.options, "wake"),
+        text,
+        expected(&d, began, *ready),
+        false,
+    );
+    if d.ask.is_none()
+        && (matches!(&local,Action::Task(cmd) if clear_answer(cmd))
+            || (chatting(&d) && clear_answer(text)))
+    {
+        drop(d);
+        *ready = None;
+        rt.hide();
+        rt.emit("clear_answer", V::Null);
+        return true;
+    }
+    if let Action::Task(cmd) = local {
+        if let Some(edits) = plan_command(&cmd).filter(|_| !loopback::sharing(rt)) {
+            drop(d);
+            *ready = None;
+            match rt.spaces.spoken_plan(edits, began) {
+                Ok(()) => {
+                    rt.note("Правки приняты для проверки");
+                    rt.sync();
+                }
+                Err(e) => rt.note(e),
+            }
+            return true;
+        }
     }
     if loopback::sharing(rt) {
         if halted(s(&d.options, "halt"), text) {

@@ -22,11 +22,23 @@ impl Client {
             Some(0) => ("opencode-go", "deepseek-v4.1-flash"),
             Some(1) => ("opencode", "mimo-v2.6-flash-free"),
             Some(2) => ("opencode-go", "mimo-v2.6-flash"),
+            #[cfg(test)]
+            _ if model == "Qwen2.5-1.5B-Instruct" => ("talking-local", model),
             _ => bail!("Неизвестная модель"),
         };
         let mut patch = vec![];
         for id in ["agent-default-model", "acp"] {
             patch.push(json!({"id":id,"config":{"provider":provider,"model":name}}))
+        }
+        #[cfg(test)]
+        if provider == "talking-local" {
+            patch.push(
+                json!({"id":"llm-pi-ai","config":{"providers":{"talking-local":{
+                    "apiKeyEnv":"TALKING_LOCAL_KEY","api":"openai-completions",
+                    "baseURL":"http://127.0.0.1:18766/v1",
+                    "models":[{"id":model,"contextWindow":32768,"maxTokens":256}]
+                }}}}),
+            );
         }
         if provider == "opencode" {
             patch.push(json!({"id":"llm-pi-ai","config":{"providers":{"opencode":{"apiKeyEnv":"OPENCODE_API_KEY"}}}}))

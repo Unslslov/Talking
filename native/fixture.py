@@ -4,11 +4,56 @@ import sys
 import time
 
 def generate(prompt):
+    if prompt.startswith("ORCHESTRATE."):
+        args=json.loads(prompt.split("Данные: ",1)[1])
+        assert len(args["resources"])==3
+        return dict(action="plan",steps=[
+            dict(source=1,task="Read window",needs=[]),
+            dict(source=2,task="Read tab",needs=[]),
+            dict(source=3,task="Try existing report",needs=[1,2])])
+    if prompt.startswith("REPLAN."):
+        args=json.loads(prompt.split("Данные: ",1)[1])
+        assert args["step"]==dict(source=3,task="Try existing report",needs=[1,2])
+        assert args["reason"]=="File already exists"
+        return dict(action="repair",text="Write joint report")
+    if prompt.startswith("SUMMARIZE_PLAN."):
+        data=json.loads(prompt.split("Данные: ",1)[1])
+        assert [x["answer"] for x in data["results"]]==["Read window","Example","Report written"]
+        return dict(action="done",text="Joint report complete")
+    if prompt.startswith(("FILE_PLAN.","TAB_PLAN.")):
+        data=json.loads(prompt.split("Данные: ",1)[1])
+        i=len(data["history"])
+        if data["task"]=="Read tab":
+            assert data["inputs"]==[]
+            time.sleep(1)
+            return dict(action="done",text=data["view"]["body"])
+        if data["task"]=="Try existing report":
+            return dict(action="create",name="notes.txt",text="never replace")
+        if data["task"] in ("Write joint report","Write edited joint report"):
+            assert [v["step"] for v in data["inputs"]]==[1,2]
+            if not i:
+                return dict(action="create",name="joint.txt",text=" / ".join(v["result"] for v in data["inputs"]))
+            assert data["view"]["verified"]
+            return dict(action="done",text="Report written")
+        if data["task"]=="Check blocked":
+            return dict(action="create",name="blocked.txt",text="must not be written")
+        if prompt.startswith("TAB_PLAN."):
+            if not i:
+                time.sleep(2)
+                return dict(action="fill",id=0,text="parallel input")
+            return dict(action="done",text="tab verified")
+        if not i:
+            return dict(action="find",text="notes")
+        if i==1:
+            return dict(action="read",name=data["view"]["files"][0][0])
+        if i==2:
+            return dict(action="create",name="result.txt",text=data["view"]["content"].upper())
+        return dict(action="done",text="folder verified")
     if prompt.startswith("WINDOW_PLAN."):
         data=json.loads(prompt.split("Задача и наблюдения: ")[1])
         task=data["task"]
         if not data["verified"]:
-            time.sleep(2)
+            time.sleep(7 if task=="desktop cancel" else 2)
             if task=="parallel one":
                 item=next(c for c in data["window"]["controls"] if c["name"]=="Query")
                 return dict(action="fill",element=item["element"],text="verified planner value")

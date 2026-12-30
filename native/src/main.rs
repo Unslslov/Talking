@@ -2,6 +2,7 @@
 mod acp;
 mod agent;
 mod audio;
+mod cable;
 mod direct;
 mod draw;
 mod duplex;
@@ -277,6 +278,7 @@ struct State {
     /// The words of the running task and what has been done in it.
     task: String,
     trail: V,
+    action_checks: Vec<V>,
     /// The stage of the running task, its step and its beginning.
     doing: String,
     step: u32,
@@ -295,7 +297,8 @@ struct State {
 }
 struct Runtime {
     output: Mutex<Option<loopback::Session>>,
-    cable: Mutex<String>,
+    cable: Mutex<duplex::Route>,
+    testing: AtomicBool,
     playback: Mutex<duplex::Playback>,
     spaces: pc::workspace::Hub,
     link: Mutex<Option<acp::Client>>,
@@ -350,7 +353,13 @@ impl Runtime {
         v
     }
     fn sync(&self) {
-        self.emit("state", self.status())
+        self.emit("state", self.ui_status())
+    }
+    fn ui_status(&self) -> V {
+        let mut v = self.status();
+        v["draftPlan"] = self.spaces.draft_plan();
+        v["parallel"] = self.spaces.desktop();
+        v
     }
     fn ask(&self, message: &str, choices: Option<Vec<String>>, automatic: bool) -> Result<String> {
         // The task waits for its user as long as needed: silence is not a refusal.
@@ -866,6 +875,10 @@ impl Runtime {
             !d.busy && d.ask.is_none() && d.mic != "record",
             "Talking занят"
         );
+        ensure!(
+            !self.spaces.has_desktop(),
+            "Дождись завершения параллельных задач"
+        );
         let executing = route.as_ref().is_some_and(|(_, execute)| *execute);
         ensure!(!executing || !d.guide, "Сначала выключи подсказки");
         let guide = d.guide || route.is_some() && !executing;
@@ -895,6 +908,7 @@ impl Runtime {
         d.drops.clear();
         d.task.clone_from(&text);
         d.trail = V::Null;
+        d.action_checks.clear();
         d.doing.clear();
         d.step = 0;
         d.begun = Instant::now();
@@ -942,8 +956,36 @@ impl Runtime {
                 Err(e) => ("error", format!("{e:#}")),
             };
             let msg = tr(&msg);
+            let review = state == "done"
+                && rt.lock().action_checks.iter().any(|c| {
+                    matches!(s(c, "outcome"), "unconfirmed" | "observed" | "error")
+                        && matches!(
+                            s(c, "action"),
+                            "click"
+                                | "fill"
+                                | "enter"
+                                | "type"
+                                | "key"
+                                | "terminal"
+                                | "drag"
+                                | "launch"
+                                | "point"
+                                | "right"
+                                | "double"
+                                | "reveal"
+                        )
+                });
+            let warning =
+                tr("Есть действия без подтверждённого результата. Проверь их перед повтором.");
+            if review {
+                rt.note(&warning);
+            }
             if voice && state == "done" {
-                rt.speak(&msg)
+                if review {
+                    rt.speak(&format!("{warning} {msg}"))
+                } else {
+                    rt.speak(&msg)
+                }
             }
             let mut d = rt.lock();
             d.busy = false;
@@ -967,8 +1009,7 @@ impl Runtime {
             if !audio::chatting(&d) {
                 d.ignore = Instant::now()
             }
-            let report =
-                json!({"state":state,"text":msg,"metrics":d.metrics.summary(d.begun.elapsed())});
+            let report = json!({"state":state,"text":msg,"metrics":d.metrics.summary(d.begun.elapsed()),"needs_review":review,"action_checks":std::mem::take(&mut d.action_checks)});
             // Removing a drawing can add a local job while this one runs.
             if let Some((_, job)) = d.jobs.iter_mut().find(|(id, _)| id == &job_id) {
                 *job = report.clone();
@@ -1043,6 +1084,10 @@ impl Runtime {
             self.stop.store(false, SeqCst)
         }
         if name == "new_session" {
+            ensure!(
+                !self.spaces.has_desktop(),
+                "Дождись завершения параллельных задач"
+            );
             Self::reset(&mut d);
             d.ignore = Instant::now();
             drop(d);
@@ -1183,9 +1228,14 @@ impl Runtime {
             "hold" => self.hold(),
             "resume" => self.resume(),
             "cancel" => self.cancel(),
-            "release_spaces" => self.spaces.revoke(self, None),
+            "release_spaces" => self.spaces.release_external(),
+            "plan_folders" => return Ok(files::plan_folders()),
+            "plan_list" | "plan_save" | "plan_forget" => return self.spaces.plans(op, s(a, "id")),
+            "parallel_tabs" => return self.spaces.tabs(self),
+            "parallel_start" => return self.spaces.launch(self, a),
+            "parallel_stop" => self.spaces.stop_desktop(self, s(a, "key"))?,
             "reset" => return self.tool("new_session", a, false),
-            "status" => return Ok(self.status()),
+            "status" => return Ok(self.ui_status()),
             "windows" => return Ok(json!(pc::windows()?)),
             "listen" => {
                 let on = a["on"] == true;
@@ -1277,6 +1327,13 @@ impl Runtime {
             "voice_route" => {
                 let name = s(a, "name");
                 if !name.is_empty() {
+                    if name.contains("VB-Audio Virtual Cable") {
+                        let status = cable::status()?;
+                        ensure!(
+                            status["unsafeDefault"] != true && status["restart"] != true,
+                            "Check Windows default devices and restart status"
+                        );
+                    }
                     ensure!(
                         duplex::outputs()?
                             .as_array()
@@ -1286,7 +1343,11 @@ impl Runtime {
                         "Audio output unavailable"
                     );
                 }
-                *self.cable.lock().unwrap() = name.into();
+                let mut route = duplex::Route::new(name, a["micOnly"] == true)?;
+                if let duplex::Route::Cable(_, gain) = &mut route {
+                    *gain = a["gain"].as_u64().unwrap_or(100).min(100) as u16;
+                }
+                *self.cable.lock().unwrap() = route;
                 self.silence();
                 return Ok(V::Null);
             }
@@ -1371,7 +1432,10 @@ impl Runtime {
             }
             "guide" => {
                 let mut d = self.lock();
-                ensure!(!d.busy && d.ask.is_none(), "Talking занят");
+                ensure!(
+                    !d.busy && d.ask.is_none() && !self.spaces.has_desktop(),
+                    "Talking занят"
+                );
                 ensure!(
                     d.mode != "ubuntu" || a["on"] != true,
                     "Подсказки доступны для окна Windows и активной вкладки Chrome"
@@ -1446,9 +1510,29 @@ async fn command(
     if window.label() != "main" && op != "reply" {
         return Err(tr("Недоступно"));
     }
-    tauri::async_runtime::spawn_blocking(move || match rt.ui(&op, &args) {
-        Ok(V::String(v)) => Ok(json!(tr(&v))),
-        r => r.map_err(|e| tr(&format!("{e:#}"))),
+    // These local settings cannot be invoked by the task planner or MCP.
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = match op.as_str() {
+            "cable_gain" => {
+                if let duplex::Route::Cable(_, gain) = &mut *rt.cable.lock().unwrap() {
+                    *gain = args["gain"].as_u64().unwrap_or(100).min(100) as u16;
+                }
+                Ok(V::Null)
+            }
+            "edit_plan" => {
+                let v = rt.spaces.edit_plan(&args);
+                rt.sync();
+                v
+            }
+            "cable_status" => cable::status(),
+            "cable_install" if args["consent"] == true => cable::setup(),
+            "cable_test" if args["consent"] == true => duplex::signal(&rt),
+            _ => rt.ui(&op, &args),
+        };
+        match result {
+            Ok(V::String(v)) => Ok(json!(tr(&v))),
+            r => r.map_err(|e| tr(&format!("{e:#}"))),
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1458,6 +1542,7 @@ fn fresh(app: AppHandle, options: V) -> Core {
     Arc::new(Runtime {
         output: Mutex::default(),
         cable: Default::default(),
+        testing: AtomicBool::new(false),
         playback: Default::default(),
         spaces: Default::default(),
         app,
@@ -1492,6 +1577,7 @@ fn fresh(app: AppHandle, options: V) -> Core {
             stopped: None,
             task: String::new(),
             trail: V::Null,
+            action_checks: vec![],
             doing: String::new(),
             step: 0,
             metrics: Default::default(),
@@ -1517,6 +1603,9 @@ fn fresh(app: AppHandle, options: V) -> Core {
     })
 }
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--install-vb-cable") {
+        std::process::exit(cable::cli());
+    }
     if let Some(h) = std::env::args()
         .nth(1)
         .and_then(|v| v.strip_prefix("--capture=")?.parse::<isize>().ok())

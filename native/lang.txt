@@ -491,3 +491,39 @@ MCP · Разрешить агенту читать элементы окна и
 
 Разрешить общий ввод для одного действия? => Allow shared input for one action?
 Поле не подтвердило ввод => Field value could not be verified
+
+Окно уже занято => This window already has a task
+Остановлено => Stopped
+Дождись завершения параллельных задач => Wait for parallel tasks to finish
+
+Здесь уже выполняется задача => A task is already running here
+Нужна локальная папка => Select a local folder
+Передать содержимое файла модели? => Send this file’s contents to the model?
+Создать новый файл? => Create a new file?
+Передать текст страницы и элементы вкладки модели? => Send page text and controls to the model?
+Передать имена и размеры файлов этой папки модели? => Send file names and sizes in this folder to the model?
+
+Запись файлов запрещена в настройках => File editing is disabled in Settings
+Проверь имя и размер нового файла => Check the name and size of the new file
+
+Общий план => Shared plan
+Получит ответы шагов => Uses results from steps
+Выполняется общий план => A shared plan is running
+Повторяющийся ресурс => Duplicate resource
+Сначала заверши другие задачи и отключи рабочие пространства MCP => Finish other tasks and disconnect MCP workspaces first
+Передать поручение и названия ресурсов модели для составления плана? => Send the task and resource names to the model for planning?
+Выполнить план и объединить ответы моделью? => Run the plan and combine results with the model?
+План выполнен не полностью => Plan partially completed
+Пропущено => Skipped
+Отдельные результаты шагов => Individual step results
+Передать элементы окна модели для задачи? => Send window controls to the model for this task?
+Передать шаг и причину ошибки модели для замены? => Send failed step and reason to the model for repair?
+Принять замену шага? => Approve replacement step?
+Результат действия не подтверждён. Повтор остановлен. => Cannot verify the action. Stopped before repeating it.
+Есть действия без подтверждённого результата. Проверь их перед повтором. => Some actions could not be verified. Check them before retrying.
+Поле ввода изменилось => The input field changed
+
+Применить изменения плана? => Apply plan changes?
+Удалено => Removed
+Все шаги удалены => All steps removed
+Правки приняты для проверки => Changes queued for review

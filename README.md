@@ -30,7 +30,9 @@ Talking turns a request into actions in Windows programs, your own Chrome or a d
 
 ## Install
 
-There is no installer yet, so the first run builds the app from source. You need:
+For Windows x64, run **Talking-Setup.exe** if supplied with your release. It installs the app for the current user. WebView2 is required. The optional [VB-CABLE by VB-Audio](https://www.vb-cable.com/) component is donationware. Consider supporting VB-Audio with a donation. You can install it later in [Voice settings](docs/guide.md#voice-in-calls). Windows may require administrator approval for the driver. Restart Windows after driver installation.
+
+To [build the installer](native/README.md#windows-installer) or run from source, you need:
 
 - Windows 10 or 11, 64-bit
 - Git and Node.js 22.12 or later with npm

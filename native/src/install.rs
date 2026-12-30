@@ -284,7 +284,13 @@ fn gather(
     Ok(())
 }
 /// Downloads into `part` and goes on from where the last attempt stopped.
-fn load(url: &str, size: u64, part: &Path, stop: &AtomicBool, show: &dyn Fn(u64)) -> Result<()> {
+pub(crate) fn load(
+    url: &str,
+    size: u64,
+    part: &Path,
+    stop: &AtomicBool,
+    show: &dyn Fn(u64),
+) -> Result<()> {
     let mut out = File::options()
         .create(true)
         .append(true)

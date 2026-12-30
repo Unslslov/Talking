@@ -64,8 +64,9 @@ def execute(a,controls):
     op=a['action']
     value=a.get('text','')
     if op=='launch':
-        spawn(APPS[value])
+        app = spawn(APPS[value])
         time.sleep(1.7)
+        return dict(processAlive=app.poll() is None)
     elif op=='click':
         idx=a['id']
         if type(idx)!=int or not 0<=idx<len(controls): raise ValueError('invalid id')
@@ -99,11 +100,27 @@ if __name__=='__main__':
     (HOME/'.Xauthority').chmod(0o600)
     wm=launch()
     controls=[]
+    pending_paste=None
     for line in sys.stdin:
         a=json.loads(line)
         if a['action']=='close': break
         if wm.poll() is not None: raise RuntimeError(Path(log.name).read_text()[-600:])
+        before = saved() if a["action"] == "key" else None
         extra=execute(a,controls)
         state=observe()
+        if a["action"] == "type":
+            words = a["text"].split()
+            def occurrences(rows):
+                labels = [r[1] for r in rows]
+                return sum(labels[i:i+len(words)] == words for i in range(len(labels)))
+            extra["insertedTextVisible"] = bool(words and occurrences(controls) == 0
+                                                and occurrences(state["controls"]) == 1)
+        if a["action"] == "key" and a["text"].lower() == "ctrl+s":
+            after = saved()
+            extra["resultChanged"] = after is not None and after != before
+            if pending_paste:
+                extra["pasteSaved"] = (extra["resultChanged"] and pending_paste in after
+                                       and pending_paste not in (before or ""))
+        pending_paste = a.get("text") if a["action"] == "type" else None
         controls=state['controls']
         print(json.dumps(dict(state,**extra,saved=saved())),file=out,flush=True)

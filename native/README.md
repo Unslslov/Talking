@@ -6,6 +6,12 @@ The app starts in English, and [the language](../docs/guide.md#interface-languag
 
 The look is set by values in `ui/tokens.css`. `ui/theme.ts` and `src/themes.rs` put [themes](../docs/themes.md) on top of it. Use a value instead of a colour when you add styles, so themes reach the new part too.
 
+## Windows installer
+
+Run `native\build.cmd installer` from a Git checkout to build the x64 application and `native\target\release\Talking-Setup.exe`. The packaging step uses pinned downloads of NSIS and the original VB-Audio driver ZIP. It takes account.yml from the committed template. Do not put credentials in the template. The driver ZIP remains a separate file beside the unpackaged executable for local testing. Distribute only Talking-Setup.exe. The installer does not sign the app or the installer.
+
+To check the payload without changing the registered installation, run `./installer/build.ps1 -Probe` then `./installer/check.ps1` from native after a release build. This test build skips Start shortcuts, uninstall registration and driver setup. To check a machine with VB-CABLE already installed, run `cargo test --locked --bin talking installed_driver_is_ready -- --ignored`. With calls disconnected and VB-CABLE installed, run `node smoke.cjs release --cable-check` to play a brief test phrase through the cable and verify the meter, routing and stop controls. See [call setup](../docs/guide.md#voice-in-calls) and [VB-Audio distribution terms](https://vb-audio.com/Services/licensing.htm).
+
 ## Quick start
 
 - Ctrl + Enter runs a command. The first request creates a Harness session, unless Talking uses a direct connection. New session clears the context of the current dialogue in the app.

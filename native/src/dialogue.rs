@@ -115,12 +115,22 @@ impl Dialogue {
     }
 }
 impl Session {
-    pub(super) fn push(&mut self, source: &str, text: &str, question: Option<String>) {
+    pub(super) fn push(
+        &mut self,
+        source: &str,
+        text: &str,
+        question: Option<String>,
+        began: Instant,
+    ) {
+        let at = began.saturating_duration_since(self.started).as_millis();
+        if let Some(scene) = &mut self.scene {
+            scene.align(began, at);
+        }
         if self.lines.len() == 20 {
             self.lines.pop_front();
         }
         self.lines.push_back(format!(
-            "{} · {}",
+            "[{at} ms] {} · {}",
             source,
             text.trim().chars().take(500).collect::<String>()
         ));
@@ -144,7 +154,7 @@ pub(super) fn run(rt: Core, key: String, stop: Arc<AtomicBool>) {
             if blocked {
                 continue;
             }
-            let prompt = {
+            let (prompt, scene) = {
                 let mut slot = rt.output.lock().unwrap();
                 let Some(session) = slot.as_mut().filter(|v| v.key == key) else {
                     return;
@@ -161,9 +171,9 @@ pub(super) fn run(rt: Core, key: String, stop: Arc<AtomicBool>) {
                 let prompt = c.prompt(&session.lines);
                 session.asking = true;
                 rt.emit("output", session.view());
-                prompt
+                (prompt, session.scene.as_ref().map(scene::Scene::context))
             };
-            let result = agent::isolated("transcript", &rt, &prompt, &stop, &model);
+            let result = scene::ask(&rt, &prompt, &stop, &model, scene);
             if stop.load(SeqCst) {
                 return;
             }

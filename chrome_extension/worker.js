@@ -20,7 +20,7 @@ function web(address) {
 }
 
 // This function runs in the isolated extension world of a single tab.
-async function interact({action,id,text,stamp,real,once}) {
+async function interact({action,id,text,stamp,real,once,scoped}) {
   // The user's own input in the page goes first. Looking at it changes nothing.
   if (!globalThis.__talkingHand) {
     const hand=globalThis.__talkingHand={at:0}
@@ -112,7 +112,8 @@ async function interact({action,id,text,stamp,real,once}) {
     // Fields come first, then what is in sight, then the rest.
     const items=[...new Set([...all.filter(e=>near.has(e)&&field(e)),...all.filter(e=>near.has(e)),...all.filter(field),...all])].slice(0,150)
     const names=items.map(label)
-    globalThis.__talkingView={stamp,items,keys:items.map(lasting),href:location.href}
+    globalThis.__talkingView={stamp,items,keys:items.map(lasting),href:location.href,
+      reviewed:scoped?items.map((e,i)=>[names[i],field(e)?(e.value??e.innerText):null]):undefined}
     let body=document.body?.innerText||''
     if (body.length>8500) {
       // A chat stands at its end, and the last messages matter most there.
@@ -185,12 +186,22 @@ async function interact({action,id,text,stamp,real,once}) {
     let e=document.elementFromPoint(innerWidth*.6,innerHeight*.5)
     while (e && !(e.scrollHeight>e.clientHeight+40 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e=e.parentElement
     const by=/^(up|вверх)/i.test(text||'')?-.8:.8
+    const offset=()=>e?e.scrollTop:window.scrollY
+    const before=offset()
     if (e) e.scrollBy(0,Math.round(e.clientHeight*by))
     else window.scrollBy(0,Math.round(innerHeight*by))
-    return {}
+    for(let i=0;i<8;i++){
+      await new Promise(resolve=>setTimeout(resolve,30))
+      if ((!e||e.isConnected)&&(offset()-before)*by>0) return {scrolled:true}
+    }
+    return {scrolled:false}
   }
   const e=cache.items[id]
   if (!Number.isInteger(id) || !e?.isConnected || !visible(e) || lasting(e)!==cache.keys[id]) return {stale:true}
+  if (scoped) {
+    const before=cache.reviewed?.[id]
+    if (!before || before[0]!==label(e) || before[1] !== (field(e)?(e.value??e.innerText):null)) return {stale:true}
+  }
   // Follows what the page does after a press, to know whether it has listened.
   const track=e=>{
     globalThis.__talkingLast=e
@@ -241,6 +252,8 @@ async function interact({action,id,text,stamp,real,once}) {
     if (!once && real && tried.has(e)) return {press:true}
     tried.add(e)
     track(e)
+    const checked=()=>e.matches('input[type=checkbox],input[type=radio]')?e.checked:undefined
+    const beforeChecked=checked()
     // Menus and lists often react to the press itself, not to the click.
     const [x,y]=middle(e), inner=reached(e), spot=inner && e.contains(inner) ? inner : e
     const at={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,view:window,button:0,detail:1}
@@ -254,6 +267,10 @@ async function interact({action,id,text,stamp,real,once}) {
     spot.dispatchEvent(new PointerEvent('pointerup',finger))
     spot.dispatchEvent(new MouseEvent('mouseup',at))
     if (spot.isConnected) spot.dispatchEvent(new MouseEvent('click',at))
+    if(beforeChecked!==undefined){
+      await new Promise(resolve=>setTimeout(resolve,120))
+      return {checkedChanged:e.isConnected&&checked()===!beforeChecked}
+    }
     // Pause and playlists are not about starting.
     if (/play(?!list|er|back)|слушать|воспроизв|включить|▶/i.test(key(e))) return {play:true}
     // Nothing has to happen when a field is clicked.
@@ -674,7 +691,36 @@ async function guideTab(q) {
   if (!doc?.documentId || (await active())?.id!==tab.id) return {error:'Вкладка изменилась'}
   return {id:tab.id, host:doc.result.host, document:doc.documentId, title:doc.result.title, view:doc.result.view}
 }
+// Parallel jobs have no shared current tab, offered tabs or navigation fallback.
+async function scopedTab(q) {
+  const valid=t=>t&&!t.incognito&&!t.discarded&&t.status==='complete'&&/^https?:\/\//.test(t.url||'')
+  const info=t=>({tab:t.id,title:(t.title||'').slice(0,150),origin:new URL(t.url).origin})
+  if(q.action==='parallel_tabs')
+    return {tabs:(await chrome.tabs.query({})).filter(valid).map(info)}
+  if(!Number.isInteger(q.tab)) throw Error('Выбери вкладку')
+  const tab=await chrome.tabs.get(q.tab)
+  if(!valid(tab)||info(tab).origin!==q.origin) throw Error('Вкладка изменилась')
+  const target={tabId:q.tab}
+  if(q.document)target.documentIds=[q.document]
+  if(q.action==='parallel_bind'){
+    const [doc]=await chrome.scripting.executeScript({target,func:()=>location.origin})
+    if(!doc?.documentId||doc.result!==q.origin||info(tab).title!==q.title)throw Error('Вкладка изменилась')
+    return {...info(tab),document:doc.documentId}
+  }
+  if(!q.document||!['inspect','click','fill','scroll'].includes(q.op))throw Error('Нет привязки вкладки')
+  const stamp=q.op==='inspect'?crypto.randomUUID():q.stamp
+  if(!stamp)throw Error('Устаревший снимок')
+  const [doc]=await within(chrome.scripting.executeScript({target,func:interact,args:[{
+    action:q.op,stamp,id:q.id,text:q.text,once:true,scoped:true
+  }]}),9000,'Вкладка не отвечает')
+  const result=doc?.result
+  if(!result||doc.documentId!==q.document||result.stale||result.busy||result.link||result.press)
+    throw Error('Вкладка или элемент изменились')
+  if(result.error)throw Error(result.error)
+  return {...result,stamp,tab:q.tab,document:q.document,origin:q.origin}
+}
 async function run(q) {
+  if(['parallel_tabs','parallel_bind','parallel_step'].includes(q.action))return scopedTab(q)
   if (q.action==='guide_tab') return guideTab(q).catch(()=>({error:'Нет доступа к активной странице Chrome'}))
   try {return await perform(q)} catch (e) {
     if (e instanceof Trouble) return await without(e.message)
@@ -695,7 +741,7 @@ async function perform(q) {
   if (q.expectedView && q.expectedView!==version) throw Error('Страница изменилась. Выбери элемент заново.')
   if (q.action==='file') return await file(q)
   if (q.action==='download') return await brought()
-  let status='', note='', images, others, found, play=false, valueVerified
+  let status='', note='', images, others, found, play=false, valueVerified, targetVerified
   const was=current===undefined ? undefined : await chrome.tabs.get(current).catch(()=>{}), since=Date.now()
   if (q.action==='open') {
     const url=web(q.text)
@@ -741,6 +787,8 @@ async function perform(q) {
     if (!['click','fill','enter','right','hover','scroll','images'].includes(q.action)) throw Error('Недоступная команда Chrome.')
     const result=await inject(current,{...q,stamp:version})
     images=result.images;play=!!result.play;note=result.note||''
+    if(q.action==='click') targetVerified=result.checkedChanged
+    if(q.action==='scroll') targetVerified=result.scrolled===true
     if (q.action==='fill') valueVerified=result.verified===true
     if (q.more && q.expectedView && !result.stale && !result.link && !result.press && !result.note && !result.play) {
       // Preserve the original element references and their labels for the next step.
@@ -790,7 +838,8 @@ async function perform(q) {
   for (const n of [...owned,...lent]) {
     try {const t=await check(n);tabs.push([n,t.title?.slice(0,100)])} catch {forget(n)}
   }
-  return {...view,tabId:id,viewStamp:version,images,status,valueVerified,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
+  if(q.action==='open'||q.action==='go') targetVerified=web(tab.url).href===web(q.text).href
+  return {...view,tabId:id,viewStamp:version,images,status,valueVerified,targetVerified,found,same_site:others?.length?others:undefined,mine:owned.has(id),in_front:front?.id===id,user_looks_at:looking,url:web(tab.url).origin+web(tab.url).pathname,tabs}
 }
 async function connect() {
   if (port || !await chrome.permissions.contains({origins}) || port) return

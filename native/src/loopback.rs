@@ -138,7 +138,11 @@ fn capture(
 #[path = "dialogue.rs"]
 mod dialogue;
 use dialogue::{Dialogue, Mode};
+#[path = "scene.rs"]
+mod scene;
 pub struct Session {
+    scene: Option<scene::Scene>,
+    started: Instant,
     conversation: Dialogue,
     key: String,
     label: String,
@@ -176,7 +180,7 @@ pub fn microphone(rt: &Runtime, text: &str, began: Instant, addressed: Option<St
         return false;
     };
     if began >= s.conversation.started {
-        s.push(&tr("Микрофон"), text, addressed);
+        s.push(&tr("Микрофон"), text, addressed, began);
         rt.emit("output", s.view());
     }
     true
@@ -227,6 +231,17 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
     );
     let device = speech::device(&options);
     let conversation = Dialogue::new(a, &options)?;
+    let visual = scene::Scene::new(a, &options)?;
+    let mut speakers = if a["speakers"] == true {
+        ensure!(
+            !device.starts_with("hex:"),
+            "Use built-in speech recognition"
+        );
+        Some(speech::speakers::Speakers::open()?)
+    } else {
+        None
+    };
+    let screen = visual.as_ref().map(|v| v.target.clone());
     let automatic = conversation.mode != Mode::Observer;
     let mut sources = vec![];
     if a["system"] == true {
@@ -246,11 +261,14 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
             }
         }
     }
-    let label = sources
+    let mut label = sources
         .iter()
         .map(|(_, v)| v.as_str())
         .collect::<Vec<_>>()
         .join(", ");
+    if let Some(t) = &screen {
+        label.push_str(&format!(" + 🖥 {}", t.name));
+    }
     let key = id();
     let stop = Arc::new(AtomicBool::new(false));
     {
@@ -262,6 +280,8 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
         let mut slot = rt.output.lock().unwrap();
         ensure!(slot.is_none(), "Захват уже включён");
         let session = Session {
+            scene: visual,
+            started: Instant::now(),
             conversation,
             key: key.clone(),
             label,
@@ -274,12 +294,15 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
         *slot = Some(session);
         rt.emit("output", slot.as_ref().unwrap().view())
     }
+    if let Some(t) = screen {
+        scene::watch_window(rt.clone(), t, key.clone(), stop.clone());
+    }
     if automatic {
         dialogue::run(rt.clone(), key.clone(), stop.clone());
     }
     // Never block a WASAPI buffer while running recognition. Bound the queue
     // and report overload instead of silently turning stale audio into context.
-    let (tx, rx) = mpsc::sync_channel::<(String, Vec<i16>)>(8);
+    let (tx, rx) = mpsc::sync_channel::<(String, Instant, Vec<i16>)>(8);
     for (target, name) in sources {
         let (rt, key, stop, tx) = (rt.clone(), key.clone(), stop.clone(), tx.clone());
         thread::spawn(move || {
@@ -305,8 +328,8 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
                         update(&rt, &key, |s| s.ready += 1);
                         ready = true;
                     }
-                    for (_, pcm) in vad.feed(16000, chunk, Instant::now()) {
-                        tx.try_send((name.clone(), pcm))
+                    for (began, pcm) in vad.feed(16000, chunk, Instant::now()) {
+                        tx.try_send((name.clone(), began, pcm))
                             .map_err(|_| anyhow::anyhow!("Speech queue full"))?;
                     }
                     Ok(())
@@ -319,13 +342,24 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
     }
     let rt = rt.clone();
     thread::spawn(move || {
-        while let Ok((name, pcm)) = rx.recv() {
+        while let Ok((name, began, pcm)) = rx.recv() {
             if stop.load(SeqCst) {
                 break;
             }
+            let name = if let Some(net) = &mut speakers {
+                match net.identify(&name, &pcm) {
+                    Ok(label) => label,
+                    Err(e) => {
+                        fail(&rt, &key, e);
+                        break;
+                    }
+                }
+            } else {
+                name
+            };
             match speech::read(&device, &pcm) {
                 Ok(text) if !text.trim().is_empty() => update(&rt, &key, |s| {
-                    s.push(&name, &text, None);
+                    s.push(&name, &text, None, began);
                 }),
                 Ok(_) => (),
                 Err(e) => {
@@ -339,14 +373,14 @@ pub fn start(rt: &Core, a: &V) -> Result<()> {
 }
 
 // The transcript never enters the planner, voice command handlers or task
-// history. Each request uses a fresh text-only session.
+// history. Each request uses a fresh session.
 pub fn answer(rt: &Runtime, a: &V) -> Result<V> {
     let question = s(a, "question").trim();
     ensure!(
         (1..=1000).contains(&question.chars().count()),
         "Введите вопрос"
     );
-    let (key, stop, lines) = {
+    let (key, stop, lines, scene) = {
         let mut slot = rt.output.lock().unwrap();
         let session = slot
             .as_mut()
@@ -362,6 +396,7 @@ pub fn answer(rt: &Runtime, a: &V) -> Result<V> {
             session.key.clone(),
             session.stop.clone(),
             session.lines.clone(),
+            session.scene.as_ref().map(scene::Scene::context),
         )
     };
     let prompt = format!(
@@ -369,7 +404,7 @@ pub fn answer(rt: &Runtime, a: &V) -> Result<V> {
         json!({"question":question,"transcript":lines})
     );
     let model = s(&rt.lock().options, "model").to_owned();
-    let result = agent::isolated("transcript", rt, &prompt, &stop, &model).and_then(|value| {
+    let result = scene::ask(rt, &prompt, &stop, &model, scene).and_then(|value| {
         ensure!(value["action"] == "answer", "Ожидался текстовый ответ");
         Ok(json!({"key":key,"text":value["text"]}))
     });

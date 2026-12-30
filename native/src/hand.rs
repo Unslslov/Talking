@@ -60,8 +60,44 @@ pub fn click(root: HWND, p: POINT, op: &str) -> Result<HWND> {
     }
     Ok(h)
 }
+// Sample only the target's own vertical scrollbar. A wheel message alone is
+// insufficient: the control can be at the boundary or ignore the message.
+pub struct ScrollProbe {
+    root: HWND,
+    point: POINT,
+    target: HWND,
+    position: i32,
+    direction: i32,
+}
+fn vertical_position(target: HWND) -> Option<i32> {
+    let mut info = SCROLLINFO {
+        cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_POS | SIF_RANGE,
+        ..Default::default()
+    };
+    unsafe { GetScrollInfo(target, SB_VERT, &mut info) }.ok()?;
+    (info.nMax > info.nMin).then_some(info.nPos)
+}
+impl ScrollProbe {
+    pub fn begin(root: HWND, point: POINT, amount: i32) -> Option<Self> {
+        let target = child(root, point);
+        Some(Self {
+            root,
+            point,
+            target,
+            position: vertical_position(target)?,
+            direction: amount.signum(),
+        })
+    }
+    pub fn confirmed(&self) -> bool {
+        child(self.root, self.point) == self.target
+            && vertical_position(self.target).is_some_and(|p| {
+                p.saturating_sub(self.position).signum() == self.direction && self.direction != 0
+            })
+    }
+}
 /// Positive amounts scroll down.
-pub fn scroll(root: HWND, p: POINT, amount: i32) -> Result<()> {
+pub fn scroll(root: HWND, p: POINT, amount: i32) -> Result<bool> {
     scroll_checked(root, p, amount, || Ok(()))
 }
 pub fn scroll_checked(
@@ -69,7 +105,9 @@ pub fn scroll_checked(
     p: POINT,
     amount: i32,
     guard: impl Fn() -> Result<()>,
-) -> Result<()> {
+) -> Result<bool> {
+    guard()?;
+    let probe = ScrollProbe::begin(root, p, amount);
     let h = hover(root, p)?;
     for _ in 0..amount.unsigned_abs().min(30) {
         guard()?;
@@ -77,7 +115,8 @@ pub fn scroll_checked(
         post(h, WM_MOUSEWHEEL, delta << 16, pack(p.x, p.y))?;
         thread::sleep(Duration::from_millis(12))
     }
-    Ok(())
+    guard()?;
+    Ok(probe.is_some_and(|v| v.confirmed()))
 }
 pub fn path(a: POINT, b: POINT) -> Vec<POINT> {
     (1..=16)
@@ -142,6 +181,7 @@ fn edit_range(h: HWND, a: POINT, b: POINT) -> Result<Option<(u32, u32)>> {
     };
     Ok(Some((position(a)?, position(b)?)))
 }
+#[cfg(test)]
 pub fn drag(root: HWND, a: POINT, b: POINT, stop: &AtomicBool) -> Result<()> {
     drag_checked(root, a, b, |_| check(stop)).map(drop)
 }
@@ -185,7 +225,7 @@ pub fn drag_checked(
     result.map(|_| false)
 }
 /// The field that has the focus inside the window, or the last clicked one.
-fn focus(root: HWND, last: Option<HWND>) -> HWND {
+pub(crate) fn focus(root: HWND, last: Option<HWND>) -> HWND {
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
@@ -202,6 +242,93 @@ fn focus(root: HWND, last: Option<HWND>) -> HWND {
             .unwrap_or(root)
     }
 }
+pub(crate) fn popup(root: HWND) -> Option<bool> {
+    let mut info = GUITHREADINFO {
+        cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let thread = GetWindowThreadProcessId(root, None);
+        if thread == 0 {
+            return None;
+        }
+        GetGUIThreadInfo(thread, &mut info).ok()?;
+        if !info.flags.contains(GUI_POPUPMENUMODE) {
+            return Some(false);
+        }
+        (info.hwndMenuOwner == root || IsChild(root, info.hwndMenuOwner).as_bool()).then_some(true)
+    }
+}
+pub(crate) fn edit_selection(h: HWND) -> Option<(usize, usize)> {
+    let class = pc::class(h).to_ascii_lowercase();
+    if class != "edit" && !class.starts_with("windowsforms10.edit.") {
+        return None;
+    }
+    guard(h).ok()?;
+    if edit_message(h, EM_GETPASSWORDCHAR, 0, 0).ok()? != 0
+        || edit_message(h, WM_GETTEXTLENGTH, 0, 0).ok()? >= 32768
+    {
+        return None;
+    }
+    let pair = edit_message(h, EM_GETSEL, 0, 0).ok()?;
+    Some(((pair & 65535) as usize, (pair >> 16) as usize))
+}
+// Verify a changed range on the same field without reading its contents.
+pub(crate) struct SelectionProbe {
+    field: HWND,
+    before: (usize, usize),
+    expected: (usize, usize),
+    double: bool,
+}
+impl SelectionProbe {
+    pub fn pointer(root: HWND, p: POINT, end: POINT, op: &str) -> Option<Self> {
+        if !matches!(op, "point" | "double" | "drag") {
+            return None;
+        }
+        let field = child(root, p);
+        if child(root, end) != field {
+            return None;
+        }
+        let before = edit_selection(field)?;
+        let (a, b) = edit_range(field, p, end).ok()??;
+        if op == "drag" && a == b {
+            return None;
+        }
+        Some(Self {
+            field,
+            before,
+            expected: (a.min(b) as usize, a.max(b) as usize),
+            double: op == "double",
+        })
+    }
+    pub fn keys(field: HWND, keys: &[u16]) -> Option<Self> {
+        if keys != [17, 65] {
+            return None;
+        }
+        let before = edit_selection(field)?;
+        let len = edit_message(field, WM_GETTEXTLENGTH, 0, 0).ok()? as usize;
+        (len > 0).then_some(Self {
+            field,
+            before,
+            expected: (0, len),
+            double: false,
+        })
+    }
+    pub fn confirmed(&self, field: HWND) -> bool {
+        if field != self.field {
+            return false;
+        }
+        let Some(now) = edit_selection(field) else {
+            return false;
+        };
+        now != self.before
+            && if self.double {
+                now.0 <= self.expected.0 && self.expected.0 < now.1
+            } else {
+                now == self.expected
+            }
+    }
+}
 fn guard(h: HWND) -> Result<()> {
     // ES_PASSWORD
     ensure!(
@@ -216,6 +343,8 @@ pub fn text(root: HWND, last: Option<HWND>, text: &str, stop: &AtomicBool) -> Re
     guard(h)?;
     for c in text.encode_utf16() {
         check(stop)?;
+        ensure!(focus(root, last) == h, "Поле ввода изменилось");
+        guard(h)?;
         post(h, WM_CHAR, c as usize, 1)?
     }
     Ok(())
@@ -305,8 +434,45 @@ mod tests {
             thread::sleep(Duration::from_millis(5))
         }
     }
-    // Check the selection independently of the slower desktop-wide mouse
-    // test, which also pumps other messages and takes a screenshot.
+    #[test]
+    fn scroll_evidence_requires_the_requested_direction() -> Result<()> {
+        unsafe {
+            let field = CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP | WS_VSCROLL,
+                0,
+                0,
+                200,
+                200,
+                None,
+                None,
+                Some(GetModuleHandleW(None)?.into()),
+                None,
+            )?;
+            let set = |n| {
+                let info = SCROLLINFO {
+                    cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                    fMask: SIF_RANGE | SIF_POS,
+                    nMax: 100,
+                    nPos: n,
+                    ..Default::default()
+                };
+                windows::Win32::UI::Controls::SetScrollInfo(field, SB_VERT, &info, false);
+            };
+            set(10);
+            let start =
+                ScrollProbe::begin(field, POINT { x: 20, y: 20 }, 1).context("No scrollbar")?;
+            assert!(!start.confirmed());
+            set(5);
+            assert!(!start.confirmed());
+            set(12);
+            assert!(start.confirmed());
+            DestroyWindow(field)?;
+        }
+        Ok(())
+    }
     #[test]
     fn edit_selection_without_activation() -> Result<()> {
         unsafe {
@@ -337,8 +503,22 @@ mod tests {
             GetCursorPos(&mut cursor)?;
             for (a, b) in [(left, right), (right, left)] {
                 edit_message(field, EM_SETSEL, 0, 0)?;
+                let probe = SelectionProbe::pointer(field, a, b, "drag").unwrap();
+                let double = SelectionProbe::pointer(field, left, left, "double").unwrap();
+                assert!(!probe.confirmed(field));
                 assert!(drag_checked(field, a, b, |_| Ok(()))?);
+                assert!(probe.confirmed(field));
+                assert!(double.confirmed(field));
+                let same = SelectionProbe::pointer(field, a, b, "drag").unwrap();
+                assert!(!same.confirmed(field));
                 assert_eq!(edit_message(field, EM_GETSEL, 0, 0)?, 2 | (5 << 16));
+                assert_eq!(edit_selection(field), Some((2, 5)));
+                let caret = SelectionProbe::pointer(field, left, left, "point").unwrap();
+                edit_message(field, EM_SETSEL, 2, 2)?;
+                assert!(caret.confirmed(field));
+                let all = SelectionProbe::keys(field, &[17, 65]).unwrap();
+                edit_message(field, EM_SETSEL, 0, -1)?;
+                assert!(all.confirmed(field));
             }
             let mut after = POINT::default();
             GetCursorPos(&mut after)?;

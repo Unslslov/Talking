@@ -93,7 +93,7 @@ To have Talking click, turn off **Show only** and choose **Run steps** in Memory
 
 
 - **Simple commands without the model.** "Open Calculator" runs right away if the name exactly matches a program in the Start menu and its window is not open yet. Other commands go through the model.
-- **Action series.** One model reply can contain up to 8 steps, for example filling in fields and pressing a button. If an element changes, the series stops and the model receives the new state. With a direct connection, a series in Windows runs on the fly: each step starts as soon as the model has written it, while the rest is still arriving. Every step goes through the same checks and confirmations. If a step fails or you step in, the rest of the reply is dropped. The window is examined once, after the last step. In Chrome, Talking checks the entire series for risks before it starts. It sends one step at a time and drops the remaining steps if you interrupt or the next element has changed.
+- **Action series.** One model reply may propose up to eight actions. Talking can fill several fields and then perform one more action, such as a click. It reads back each field before continuing. Update the Chrome extension together with Talking so it can confirm each value. When a field fails verification, remaining steps are discarded. After any action other than filling a field, Talking reads the interface again before deciding what to do next. If an expected new label is missing after a click, Talking checks once more without clicking again. A visible change alone cannot prove that a transaction succeeded.
 - **Repeated actions.** When the model proposes the same action on an unchanged set of controls, Talking waits one second and looks again. If the model still proposes the same action, Talking stops. A delayed menu can appear during the wait. If Talking cannot confirm a submission, check the result before starting another task. The guard can also stop a deliberate second submission to the same destination within a task.
 - **Persistent connection.** Harness starts once and serves every request in the session. It starts ahead of time when you turn the microphone on, and closes after 10 idle minutes with the microphone off.
 - **Listening while you speak.** Words appear in the caption as you say them, about 0.3 seconds behind your voice. Talking does not wait for the end of the phrase:
@@ -126,6 +126,8 @@ Everything else that you say during a task is understood by a separate request t
 
 While Listen is on, the microphone is active. WebRTC VAD detects speech, and GigaAM recognizes every phrase locally, including conversations nearby. The sound stays in memory and is not saved. Ordinary phrases without the wake word are not shown, added to the journal or sent to the model. The wake word must come first. After the wake word alone, the next phrase is treated as a command. Talking does not verify who is speaking, so other people or speakers may activate it. Turn Listen off to use F8 dictation.
 
+Say “Дипсик, очисти ответ” with your configured wake word or “Очисти ответ” in Conversation to clear the latest reply. Earlier journal entries remain. This command does not approve an action or erase conversation history on a model server.
+
 ## Computer audio
 
 On Windows build 20348 or later, open **Settings → Voice → Computer audio**. Install a local speech model first. Get permission from participants before capturing a call.
@@ -133,7 +135,8 @@ On Windows build 20348 or later, open **Settings → Voice → Computer audio**.
 1. Choose **Selected apps** and check up to four entries, or choose **All computer audio except Talking**. Refresh the list after starting a call. Selection follows the window process and its children, so multiple tabs or windows can share a source. Sound produced by a separate service may require the all-audio option.
 2. Choose a conversation mode. **Observer** is the default. It keeps captions local until you manually send a question. For automatic modes, review the selected model and allow automatic sharing for this session. This can incur model usage costs.
 3. To combine your microphone with computer audio, first enable **Conversation** on the main screen and select **Include Conversation microphone** in Voice settings. While linked, ordinary microphone speech becomes captions instead of starting tasks. The stop phrase ends the linked session. Without linking, microphone commands and Conversation keep their usual behavior.
-4. Click **Start captions**. The source is independent of the automation target. App captions are labeled by process, system playback has one mixed label and microphone speech has a separate label. Headphones help prevent a microphone from picking up playback. Individual callers in the same app are not identified.
+4. Click **Start captions**. The source is independent of the automation target. App captions are labeled by process, system playback has one mixed label and microphone speech has a separate label. Headphones help prevent a microphone from picking up playback. With the built-in recognizer, enable **Group voices within each audio source** for session-only speaker numbers. On first use Talking downloads the WeSpeaker model (about 26 MB). Short or overlapping speech can be unlabeled or assigned incorrectly. Numbers are estimates, never proof of identity.
+   To share visual context, select a window and explicitly enable frame sharing for the selected model. Talking samples that window about once a second into a short memory buffer. Each manual or automatic request can include one nearby frame (within two seconds of speech). If no suitable frame is available, the request uses text only. Keep private information out of that window.
 5. Read the transcript and results in Voice settings or click **View captions** in the main window. To send a question manually, enter it and click **Send captions and question to model**.
 6. Click **Stop and clear** or the main window's stop button for computer audio. Ctrl + Alt + F12 also ends capture. Closing a selected window ends the session. If Conversation was already on, it resumes its usual handling of nearby speech after capture ends. Turn it off when finished.
 
@@ -219,14 +222,61 @@ Direct input, used when Own mouse is off, needs a separate confirmation for ever
 
 In My Computer mode Talking opens discord.com in your Chrome. For the desktop client, add "in the Discord app for Windows" to the command.
 
+## Parallel window tasks
+
+1. Select **Window** and turn off **Show only**. In the first selector choose **Window**, **Chrome tab** or **Files**. Select a visible window, an open tab, or enter an absolute local folder path such as `C:\Work\Notes`.
+2. Type a task of up to 2,000 characters and click **Run in parallel**. Review the target and model before approving. Keep secrets out of the selected resources and instructions.
+3. Pick another resource and repeat. For example, ask one planner to summarize a Chrome page while another finds meeting notes and writes a summary to a new file. They do not receive each other's observations or answers.
+4. The list shows each task and its verified step count. Matching window titles also show the handle. Use **Stop** on one row to cancel only that task. Double Esc or Ctrl+Alt+F12 cancels all tasks. Completed replies and errors appear in the journal. Stopping cannot undo a dispatched action.
+
+Model requests can overlap and may incur separate charges. Approvals appear one at a time. Every write requires confirmation even in Auto. Each task has up to 12 steps. The ordinary Run button is unavailable while parallel tasks are active. Each resource can belong to only one task at a time.
+
+- **Window** uses accessible controls in a single window. The planner can read labels, fill fields and click controls with an expected new label.
+- **Chrome tab** requires the [Chrome extension](chrome.md) version 1.15.0. It can read the page text and controls, fill fields and click within the selected document. A reload or document replacement invalidates the task. Clicks do not get retried. Chrome commands use the bridge one at a time.
+- **Files** lists or filters up to 100 names and sizes directly inside the chosen folder. Each file read requires separate consent to send its content to the model. Supported inputs are UTF-8 TXT, MD, JSON, CSV and LOG files, up to 32 KiB each and 64 KiB total. The planner can propose a new TXT or MD file of up to 8,000 UTF-8 bytes. Review its name and text before creation. Talking reads it back and never replaces an existing file. Subfolders, linked paths and network drives are excluded.
+
+## One plan across apps
+
+Use **Window → + Add to plan** to pin up to six windows, Chrome documents or local folders. Change the selector and repeat for each resource. To remove an item, click its chip. Only pinned resources go into a shared plan. An example request is “Compare the totals in the report window and the Chrome dashboard. Save the differences as a new summary.md in the selected folder.”
+
+For a local shortlist, enter a request such as “Compare Word with Example and save a report in Downloads” and click **Suggest resources**. Talking checks window titles, app names, Chrome tab titles and domains, the folder field, Downloads, Documents and Desktop. Quote paths containing spaces, for example "C:\Reports 2026". It keeps manual selections and skips duplicate labels. Review the numbered resources, remove extra entries and add missing ones. Suggestions do not start a job.
+
+To update a numbered shared plan, choose a pending step during review or execution. Change its instruction or remove it. Running and completed steps are locked. Check dependent steps before approving the revised plan. For example, say “Дипсик, измени четвёртый шаг, сохрани в DOCX, а пятый вообще убери”. Use the configured wake word and an unlinked microphone.
+
+Choose **Build plan**. The first approval allows the model to receive your request and the resource names, including window titles, site origins and folder paths. Review the proposed steps and their dependencies before authorizing execution. The planner can propose up to eight steps. Each step stays within one selected resource. Access to page content, window controls and files still uses the individual approval prompts.
+
+Independent steps on different resources can run concurrently. Steps using the same resource run one at a time. A step receives only the answers from its listed predecessors. The final model call combines the successful answers. If a step fails, its dependents are skipped and the journal shows the failure and the available results. If the final model call fails, the journal retains the individual answers.
+
+**Repair** is available before the first operation of a step if a file name is taken, a Chrome control is missing or a window click lacks an expected label. Review what goes to the model, then approve the proposed instruction separately. The resource and dependencies stay fixed. Completed answers are reused. Talking allows one replacement per step and two per run. Declining a repair stops the plan. Refused actions and uncertain writes are never retried by the planner.
+
+After all steps succeed, **Save plan** keeps the instructions, dependencies and resource names locally in %LOCALAPPDATA%\Talking\plans.json (up to 20 plans). This file is plain text. Requests and step instructions can contain private information. Screens, step results and approvals are excluded. **Saved plans** → **Load plan** finds current windows and tabs by name and site. For ambiguous or missing matches, add the remaining resources in order. Removing a resource during replay clears its following slots too. Check paths and replace old folders if needed. **Replay plan** asks for fresh approval and repeats the work, including any approved writes. **Delete plan** removes the selected entry from the library. Files created by a run remain in place.
+
+A shared plan runs on its own. Finish independent tasks and disconnect MCP workspaces before starting it. **Stop** cancels the entire plan, including pending steps. Changes already made remain in place. Each planning, execution and summary request can incur a separate charge.
+
 ## Compatibility with foreground input
 
-In the controls settings, list executable names separated by commas, for example `winword.exe, editor.exe`. With **Own mouse** enabled in Computer mode, Talking can request shared input for a pointer or keyboard action in a listed program. Approval allows one action and brings that window forward. A refusal stops the action. Window workspaces keep their background controls. Apps requiring physical hardware events can still reject Windows synthetic input.
+In the controls settings, list executable names separated by commas, for example `winword.exe, editor.exe`. With **Own mouse** enabled in Computer mode, Talking can request shared input for a pointer or keyboard action in a listed program. Approval allows one action and brings that window forward. A refusal stops the action. Window workspaces keep their background controls. Approved foreground pointing uses absolute Windows SendInput motion packets across the virtual desktop. Talking checks the resulting cursor position before pressing a button. It releases the button if a drag loses focus or crosses an obscured point. Apps requiring physical hardware events can still reject Windows synthetic input. Background Word input and foreground input use separate paths.
 
 ## Voice in calls
 
-In **Settings → Voice**, use **Find virtual cables**. Choose a dedicated VB-CABLE or VoiceMeeter playback device and apply it to spoken replies. In Discord or Zoom select its matching recording endpoint as the microphone. Other participants hear synthesized replies routed there. To include your microphone as well, mix it with the cable in your audio software. Keep call playback in headphones. Obtain consent from participants before sharing or transcribing. Talking does not install drivers.
+Talking-Setup.exe installs Talking for the current Windows x64 user. The optional virtual microphone component runs the original VB-CABLE installer. If you skip it, open **Settings → Voice → Set up Discord or Zoom → Install VB-CABLE** later. The same package is already on disk. Approve Windows elevation, click **Install Driver** in the vendor window and restart Windows when convenient. Setup never restarts the PC itself. Uninstalling Talking leaves the shared driver and your profile in place.
+
+[VB-CABLE by VB-Audio](https://www.vb-cable.com/) is donationware. Please support the developer by donating or purchasing a license. Check [distribution and professional licensing](https://vb-audio.com/Services/licensing.htm) before organizational deployment.
+
+Use **Check devices** to see Windows defaults. If needed, restore your normal microphone and headphones in Windows sound settings. Talking does not change Windows defaults. It detects the driver service, checks both endpoints and compares the boot identifier after an installation it initiated when available. Leave calls before using **Play test phrase**. This sends actual speech to the cable and measures the returning signal locally. Any program already listening to the cable can hear it.
+
+In **Settings → Voice**, choose **Find virtual cables**. For VB-CABLE choose **CABLE Input** in Talking and **CABLE Output** as the microphone in Discord or Zoom. Keep headphones as the call playback device and a physical microphone as the Windows default input. Obtain consent from participants before sharing or transcribing.
+
+Choose a mode and click **Apply voice routing**.
+
+- **Talking only** routes synthesized replies to the selected cable.
+- **My microphone only** forwards the Windows default microphone and suppresses synthesized speech.
+- **My microphone and Talking** sends both streams to the same playback endpoint. Windows mixes them locally.
+
+The two level controls adjust microphone and assistant gain independently. Synthesized speech changes take effect on the next reply. The microphone meter shows the local level after applying the microphone slider. Confirm actual reception with a participant.
+
+Microphone sharing requires WebView2 access to the microphone and the selected playback device. It runs continuously until stopped, including when you close settings. A device change stops microphone forwarding. Stop sharing before changing modes. The local microphone route does not require OpenAI.
 
 **OpenAI Realtime** is an independent paid voice conversation. Set `OPENAI_API_KEY` for the Talking process and restart it. Use **Connect microphone to OpenAI** to start a WebRTC session. The microphone streams directly to OpenAI. Desktop captions and planner context are separate. Playback is local by default. To route replies to a cable, select it and check the Realtime routing option before connecting. WebView2 must expose the same named playback device and support output selection. If selection fails the session stops.
 
-**Stop voice sharing** ends Realtime and restores local speech output. Ctrl+Alt+F12 also stops desktop audio capture. Closing the settings panel alone leaves sharing active.
+**Stop voice sharing** stops microphone forwarding, ends Realtime and restores local speech output. Ctrl+Alt+F12 also stops desktop audio capture. Closing the settings panel alone leaves sharing active.

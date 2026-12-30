@@ -5,6 +5,17 @@ use std::io::{BufRead, BufReader};
 use ureq::tls::{RootCerts, TlsConfig};
 /// The address, the name of the model there and the key.
 fn endpoint(model: &str) -> Result<(Access, String)> {
+    #[cfg(test)]
+    if model == "Qwen2.5-1.5B-Instruct" {
+        return Ok((
+            Access {
+                base: "http://127.0.0.1:18766/v1".into(),
+                key: "local".into(),
+                kind: Kind::Plain,
+            },
+            model.into(),
+        ));
+    }
     if let Some((service, id)) = keys::custom(model) {
         return Ok((service.access()?, id.into()));
     }

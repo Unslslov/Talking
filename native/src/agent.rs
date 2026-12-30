@@ -361,16 +361,31 @@ fn bind(list: &mut Vec<V>, mode: &str, state: &V) -> Result<()> {
     for i in 0..list.len() {
         let a = &mut list[i];
         if let Some(expected) = a["expect"].as_str() {
-            let col = if mode == "chrome" { 1 } else { 2 };
+            let col = if matches!(mode, "chrome" | "ubuntu") {
+                1
+            } else {
+                2
+            };
             ensure!(
-                a["action"] == "click"
-                    && mode != "ubuntu"
-                    && !state["controls"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|r| r[col] == expected.trim()),
-                "Expected a new label after click"
+                matches!(
+                    s(a, "action"),
+                    "click"
+                        | "enter"
+                        | "right"
+                        | "hover"
+                        | "scroll"
+                        | "point"
+                        | "double"
+                        | "drag"
+                        | "type"
+                        | "key"
+                        | "launch"
+                ) && !state["controls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|r| r[col] == expected.trim()),
+                "Expected a new label after action"
             );
         }
         if let Some(n) = a["id"].as_str().and_then(|v| v.trim().parse::<u64>().ok()) {
@@ -581,7 +596,7 @@ pub fn forget(rt: &Runtime) {
 pub fn early(rt: &Core, task: &str) {
     let options = {
         let d = rt.lock();
-        if d.guide || d.busy || d.ask.is_some() || !d.auto {
+        if d.guide || d.busy || d.ask.is_some() || !d.auto || rt.spaces.has_desktop() {
             return;
         }
         rt.stop.store(false, SeqCst);
@@ -642,6 +657,7 @@ pub fn ahead(rt: &Core, task: &str, stray: bool) {
     let mut task = task.trim().to_owned();
     // Such commands do not need the model. Harness answers one request at a time.
     if rt.lock().guide
+        || rt.spaces.has_desktop()
         || !rt.straight()
         || pc::known(&task)
         || local_question(&task).is_some()
@@ -1157,6 +1173,31 @@ impl Work<'_> {
                 executed.as_deref().unwrap_or(&self.acts),
                 &mut view.state,
             );
+            // Keep the initial failure even if verification times out or is cancelled.
+            // Only action names and evidence types leave the planner.
+            let record_from = {
+                let mut d = rt.lock();
+                if self.mode == "ubuntu" && view.state["pasteSaved"] == true {
+                    if let Some(last) = d
+                        .action_checks
+                        .last_mut()
+                        .filter(|v| v["mode"] == "ubuntu" && v["action"] == "type")
+                    {
+                        last["outcome"] = json!("verified");
+                        last["evidence"] = json!("saved_text_readback");
+                    }
+                }
+                let start = d.action_checks.len();
+                if let Some(checks) = view.state["verification"]["steps"].as_array() {
+                    for check in checks {
+                        d.action_checks.push(json!({
+                            "mode":self.mode, "action":check["action"],
+                            "outcome":check["outcome"], "evidence":check["evidence"]
+                        }));
+                    }
+                }
+                start
+            };
             if let Some(name) = audit.missing.clone() {
                 ensure!(
                     !view.state["error"].is_string(),
@@ -1179,7 +1220,19 @@ impl Work<'_> {
                 view.state["verification"] = previous;
                 view.state["verification"]["outcome"] = json!("verified");
                 view.state["verification"]["waiting_for"] = V::Null;
+                if let Some(last) = view.state["verification"]["steps"]
+                    .as_array_mut()
+                    .and_then(|v| v.last_mut())
+                {
+                    last["outcome"] = json!("verified");
+                    last["evidence"] = json!("new_label");
+                    if let Some(entry) = rt.lock().action_checks[record_from..].last_mut() {
+                        entry["outcome"] = last["outcome"].clone();
+                        entry["evidence"] = last["evidence"].clone();
+                    }
+                }
             }
+            self.progress.observed(&view.state);
             self.count(&view.state)?;
             let intro = self.brief(view.rules);
             rt.lock().trail = json!({
@@ -1222,6 +1275,19 @@ impl Work<'_> {
                 continue;
             }
             let past = self.history.clone();
+            if self.unified
+                && self.mode != "ubuntu"
+                && matches!(s(&self.acts[0], "action"), "terminal" | "reveal")
+                && !self.progress.allow(
+                    self.mode,
+                    &view.state,
+                    &self.acts[0],
+                    self.pc.as_ref().and_then(pc::Computer::identity),
+                )?
+            {
+                self.acts = vec![look()];
+                continue;
+            }
             if self.serve(&view.state)? {
                 served = Some(vec![self.acts[0].clone()]);
                 remember(&mut self.history, &self.acts[0]);
@@ -1230,6 +1296,11 @@ impl Work<'_> {
             }
             let past: Vec<&V> = past.iter().collect();
             let (mode, pc) = (&*self.mode, self.pc.as_ref());
+            // A read-back of each field is available before the next write.
+            // Every other action needs a new observation before another decision.
+            if let Some(i) = self.acts.iter().position(|a| a["action"] != "fill") {
+                self.acts.truncate(i + 1);
+            }
             risk::vet(rt, mode, &view.state, pc, &past, &mut self.acts)?;
             let mut accepted = 0;
             for a in &mut self.acts {
@@ -1293,13 +1364,14 @@ impl Work<'_> {
             None => None,
         };
         let mut image = None;
-        let (state, rules) = match self.mode.as_str() {
+        let (mut state, rules) = match self.mode.as_str() {
             "chrome" => {
                 let sid = &self.sid;
                 rt.lock().web = true;
                 // Validate and approve the entire plan together, but retain control
                 // between writes. Only the extension can attest the old DOM is pinned.
                 let mut state = V::Null;
+                let mut completed = 0;
                 for (i, a) in acts.iter().enumerate() {
                     rt.idle()?;
                     if rt.overruled() {
@@ -1320,10 +1392,23 @@ impl Work<'_> {
                         remember(&mut self.history, a)
                     }
                     state = chrome_step(rt, sid, q)?;
-                    if !more || state["partial"] != true || state["error"].is_string() {
+                    if state["error"].is_string() {
+                        break;
+                    }
+                    if a["action"] == "fill" && state["valueVerified"] != true {
+                        if state["partial"] == true {
+                            state =
+                                chrome_step(rt, sid, json!({"session":sid,"action":"inspect"}))?;
+                        }
+                        state["error"] = json!("Поле не подтвердило ввод");
+                        break;
+                    }
+                    completed += 1;
+                    if !more || state["partial"] != true {
                         break;
                     }
                 }
+                state["completed_steps"] = json!(completed);
                 self.stamp = state
                     .as_object_mut()
                     .and_then(|v| v.remove("viewStamp"))
@@ -1363,6 +1448,9 @@ impl Work<'_> {
         };
         check(&rt.stop)?;
         drop(guard);
+        if image.is_some() {
+            state["freshFrame"] = json!(true);
+        }
         Ok(View {
             state,
             rules,
@@ -1455,7 +1543,7 @@ impl Work<'_> {
         } else {
             include_str!("../prompts/batch.txt")
         };
-        format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits}{} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния. Для click с известной новой подписью добавляй expect с её точным текстом. verification.observed означает изменение, unconfirmed — нет доказательства. Не выдавай их за подтверждение и не повторяй запись вслепую.",include_str!("../prompts/end.txt"),lang::speech())
+        format!("Ты управляешь одним интерфейсом. Не вызывай инструменты Harness. Ответ строго один JSON с action, id и text. Добавляй в него первым полем now: общая фраза для пользователя, чем ты сейчас занят, 2–4 слова от первого лица, например \"Ищу песню в Spotify\". Без кнопок, id и технических слов, меняй её только при новом этапе. Действия: {rules}{batch}{} {limits}{} Выполняй только текущую задачу, не повторяй сделанное. Бери id только из текущего состояния. Когда после нажатия, ввода, прокрутки, наведения, перетаскивания или запуска ожидается новая подпись, укажи её точный текст в expect. В Ubuntu это одно слово OCR. verification.steps[].evidence подтверждает только указанное наблюдение. Код выхода 0 не подтверждает внешний эффект. verification.observed означает изменение, unconfirmed — нет доказательства. Не выдавай их за подтверждение и не повторяй запись вслепую.",include_str!("../prompts/end.txt"),lang::speech())
     }
     /// Asks the model for the next steps. A series in Windows runs while it is
     /// still being written and stays in `live`.
@@ -1580,7 +1668,9 @@ impl Work<'_> {
             self.acts = vec![look()];
             return None;
         }
-        lessons::take(rt, done, &self.places, &self.shown);
+        if !self.progress.needs_review() {
+            lessons::take(rt, done, &self.places, &self.shown);
+        }
         rt.note(format!("Задача завершена · шагов {}", self.step));
         Some(s(done, "text").into())
     }
@@ -1652,7 +1742,7 @@ impl Work<'_> {
                 match rt.set_cursor(&a, &obtain) {
                     Ok(v) => Ok((
                         "note",
-                        json!({"cursor":"Курсор Talking установлен","installed":v["installed"]}),
+                        json!({"cursor":"Курсор Talking установлен","applied":v["applied"],"installed":v["installed"]}),
                     )),
                     Err(e) if ends(rt, &e) => Err(e),
                     Err(e) => Ok(("error", json!(format!("Курсор не установлен. {e:#}")))),
@@ -1741,10 +1831,10 @@ fn fly(
             live._keep = pc.prepare_input(rt, std::slice::from_ref(&a));
         }
         let go = pc.advance(rt, &mut live.run, &a)?;
-        if go {
+        if go || live.run.fault.is_some() {
             live.acts.push(a)
         }
-        Ok(go && live.acts.last().is_none_or(|a| !a["expect"].is_string()))
+        Ok(go && live.acts.last().is_some_and(|a| a["action"] == "fill"))
     })();
     live.spent += begin.elapsed();
     result
@@ -1756,6 +1846,22 @@ pub(crate) fn isolated(
     stop: &AtomicBool,
     model: &str,
 ) -> Result<V> {
+    contextual(purpose, rt, prompt, stop, model, None)
+}
+pub(crate) fn contextual(
+    purpose: &'static str,
+    rt: &Runtime,
+    prompt: &str,
+    stop: &AtomicBool,
+    model: &str,
+    image: Option<&String>,
+) -> Result<V> {
+    if image.is_some() {
+        ensure!(
+            rt.lock().options["no_image"] != true,
+            "Screenshots disabled"
+        );
+    }
     ensure!(rt.lock().options["model"] == model, "Model changed");
     let metrics = metrics::Metrics::default().for_request(purpose);
 
@@ -1765,14 +1871,20 @@ pub(crate) fn isolated(
             model,
             &mut vec![],
             prompt,
-            None,
+            image,
             stop,
             &|| false,
             None,
             &metrics,
         )?
     } else {
-        acp::Client::open(model, &V::Null, stop)?.prompt(prompt, None, stop, &|| false, &metrics)?
+        acp::Client::open(model, &V::Null, stop)?.prompt(
+            prompt,
+            image,
+            stop,
+            &|| false,
+            &metrics,
+        )?
     };
     check(stop)?;
     let value = agent::parse(s(&reply, "answer"))?;

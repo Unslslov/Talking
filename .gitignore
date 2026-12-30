@@ -53,3 +53,6 @@ id_ed25519*
 *.iso
 *.qcow2
 mcp-backups/
+
+/clients/dist/
+/clients/__pycache__/

@@ -1,6 +1,6 @@
 import "@fontsource-variable/onest";
 import "./app.css";
-import { stopVoice } from "./call";
+import { cableLevel, stopVoice } from "./call";
 // The language comes first: the stage reads the greeting from the page.
 import { flat, rich } from "./rich";
 import { language, setLanguage, tr } from "./lang";
@@ -113,11 +113,30 @@ type OutputSession = {
 };
 let output: OutputSession | null = null;
 type State = {
+  draftPlan?: { id: string; task: string };
   speaking: boolean;
   guide: boolean;
   walk: boolean;
   guideStep: number;
   workspaces: number;
+  parallel?: {
+    key: string;
+    name: string;
+    task: string;
+    steps: number;
+    stopping?: boolean;
+    revision?: number;
+    workflow?: {
+      task: string;
+      source: string;
+      state: string;
+      needs: number[];
+    }[];
+    h?: number;
+    pid?: number;
+    tab?: number;
+    folder?: string;
+  }[];
   mode: string;
   auto: boolean;
   paused: boolean;
@@ -374,6 +393,232 @@ function status() {
   );
 }
 setInterval(status, 300);
+type BrowserTab = { tab: number; origin: string; title: string };
+let browserTabs: BrowserTab[] = [];
+let tabRequest = 0;
+const scope = () =>
+  state.mode === "window" ? select("scope").value : "window";
+const selectedTab = () =>
+  browserTabs.find((t) => String(t.tab) === select("tabChoice").value);
+async function loadTabs() {
+  const request = ++tabRequest;
+  const node = select("tabChoice");
+  const old = node.value;
+  browserTabs = [];
+  node.replaceChildren(new Option(tr("Select a Chrome tab…"), ""));
+  render(state);
+  const tabs = await call<BrowserTab[]>("parallel_tabs");
+  if (request !== tabRequest || scope() !== "chrome") return;
+  browserTabs = tabs;
+  for (const t of tabs)
+    node.add(
+      new Option(t.title + " · " + t.origin + " · #" + t.tab, String(t.tab)),
+    );
+  if (tabs.some((t) => String(t.tab) === old)) node.value = old;
+  render(state);
+}
+type Source =
+  | { scope: "window"; target: Target }
+  | { scope: "chrome"; target: BrowserTab }
+  | { scope: "files"; folder: string };
+const sources: Source[] = [];
+type Hint = { scope: Source["scope"]; name: string; origin: string };
+type SavedPlan = { id: string; task: string; hints: Hint[] };
+let template: SavedPlan | undefined;
+let savedPlans: SavedPlan[] = [];
+let matching = false;
+let notice = "";
+function planMenu(plans: SavedPlan[]) {
+  savedPlans = plans;
+  select("savedPlans").replaceChildren(
+    ...plans.map((p) => new Option(p.task, p.id)),
+  );
+  for (const id of ["savedPlans", "loadPlan", "forgetPlan"])
+    el(id).hidden = !plans.length;
+  notice = plans.length ? "" : tr("No saved plans");
+  render(state);
+}
+on("browsePlans", async () => planMenu(await call<SavedPlan[]>("plan_list")));
+on("savePlan", async () => {
+  const draft = state.draftPlan;
+  if (draft) planMenu(await call<SavedPlan[]>("plan_save", { id: draft.id }));
+});
+on("forgetPlan", async () => {
+  const id = select("savedPlans").value;
+  if (template?.id === id) exitReplay();
+  planMenu(await call<SavedPlan[]>("plan_forget", { id }));
+});
+function exitReplay() {
+  template = undefined;
+  notice = "";
+  sources.length = 0;
+  render(state);
+}
+on("cancelTemplate", exitReplay);
+function planWords(v: string) {
+  return (
+    v
+      .toLowerCase()
+      .replace(/ё/g, "е")
+      .match(/[\p{L}\d]+/gu) ?? []
+  );
+}
+async function suggest(plan?: SavedPlan) {
+  const task = plan?.task ?? input.value.trim();
+  if (!task) {
+    input.focus();
+    return;
+  }
+  matching = true;
+  render(state);
+  try {
+    const paths = /["«]([a-z]:\\[^"»\r\n]+)["»]|([a-z]:\\[^\s,;"»]+)/gi;
+    const terms = new Set(planWords(task.replace(paths, " ")));
+    const contains = (v: string) =>
+      planWords(v).some((w) => w.length >= 3 && terms.has(w));
+    const [windows, tabs, folders] = await Promise.all([
+      call<Target[]>("windows"),
+      !plan || plan.hints.some((h) => h.scope === "chrome")
+        ? call<BrowserTab[]>("parallel_tabs").catch(() => null)
+        : [],
+      call<Record<string, string>>("plan_folders"),
+    ]);
+    if (
+      state.mode !== "window" ||
+      state.guide ||
+      state.parallel?.length ||
+      (!plan && task !== input.value.trim())
+    )
+      return;
+    const candidates: Source[] = [
+      ...(windows ?? []).map((target) => ({
+        scope: "window" as const,
+        target,
+      })),
+      ...(tabs ?? []).map((target) => ({ scope: "chrome" as const, target })),
+    ];
+    function add(source: Source) {
+      if (
+        sources.length < 6 &&
+        !sources.some((s) => identityOf(s) === identityOf(source))
+      )
+        sources.push(source);
+    }
+    if (plan) {
+      template = plan;
+      input.value = task;
+      sources.length = 0;
+      for (const hint of plan.hints) {
+        if (hint.scope === "files") {
+          add({ scope: "files", folder: hint.name });
+          continue;
+        }
+        const live = candidates.filter(
+          (s) =>
+            s.scope === hint.scope &&
+            (s.scope === "window"
+              ? s.target.name === hint.name
+              : s.scope === "chrome" &&
+                s.target.origin === hint.origin &&
+                s.target.title === hint.name),
+        );
+        if (live.length !== 1) break;
+        add(live[0]!);
+      }
+      return;
+    }
+    if (terms.has("word") || terms.has("ворд")) terms.add("winword");
+    if (terms.has("блокнот")) terms.add("notepad");
+    const found = candidates.filter((s) =>
+      s.scope === "window"
+        ? contains(s.target.name)
+        : s.scope === "chrome" &&
+          (contains(s.target.title) ||
+            contains(
+              s.target.origin
+                .replace(/^https?:\/\/(www\.)?/, "")
+                .split(".")
+                .slice(0, -1)
+                .join(" "),
+            )),
+    );
+    const label = (s: Source) =>
+      s.scope === "window"
+        ? s.target.name
+        : s.scope === "chrome"
+          ? s.target.origin + " " + s.target.title
+          : s.folder;
+    for (const c of found)
+      if (found.filter((s) => label(s) === label(c)).length === 1) add(c);
+    for (const m of task.matchAll(paths))
+      add({ scope: "files", folder: m[1] ?? m[2]! });
+    if (/рабоч(?:ий стол|ем столе|его стола)/iu.test(task))
+      terms.add("desktop");
+    const aliases: Record<string, string> = {
+      downloads: "downloads загрузки загрузках загрузок",
+      desktop: "desktop",
+      documents: "documents документы документах документов",
+    };
+    for (const [key, folder] of Object.entries(folders ?? {}))
+      if (folder && contains(aliases[key] ?? ""))
+        add({ scope: "files", folder });
+    const folder = field("folderPath").value.trim();
+    if (folder && contains(folder.split("\\").pop() ?? ""))
+      add({ scope: "files", folder });
+    notice =
+      tr("Check the selection and add missing resources manually.") +
+      (tabs ? "" : " " + tr("Chrome unavailable"));
+  } finally {
+    matching = false;
+    render(state);
+  }
+}
+on("suggestPlan", () => suggest());
+on("loadPlan", () => {
+  const plan = savedPlans.find((p) => p.id === select("savedPlans").value);
+  if (plan) return suggest(plan);
+});
+function currentSource(): Source | undefined {
+  if (scope() === "files") {
+    const folder = field("folderPath").value.trim();
+    return folder ? { scope: "files", folder } : undefined;
+  }
+  if (scope() === "chrome") {
+    const target = selectedTab();
+    return target ? { scope: "chrome", target } : undefined;
+  }
+  return state.target ? { scope: "window", target: state.target } : undefined;
+}
+function identityOf(s: Source) {
+  if (s.scope === "files") return "f:" + s.folder.toLowerCase();
+  if (s.scope === "chrome") return "t:" + s.target.tab;
+  return "w:" + s.target.h;
+}
+function describeSource(s: Source) {
+  if (s.scope === "files") return s.folder;
+  if (s.scope === "chrome")
+    return s.target.title + " · " + s.target.origin + " · #" + s.target.tab;
+  return s.target.name + " · #" + s.target.h;
+}
+function sourceTray() {
+  const tray = el("planSources");
+  tray.hidden = !sources.length;
+  tray.replaceChildren(
+    ...sources.map((s, i) => {
+      const remove = document.createElement("button");
+      const name = describeSource(s);
+      remove.type = "button";
+      remove.disabled = launching;
+      remove.textContent = i + 1 + " · " + name + " ×";
+      remove.title = tr("Remove") + " · " + name;
+      remove.onclick = () => {
+        sources.splice(i, template ? sources.length : 1);
+        render(state);
+      };
+      return remove;
+    }),
+  );
+}
 function render(next: State) {
   state = next;
   const { settings, mode, busy, mic, auto, usage } = state;
@@ -392,6 +637,183 @@ function render(next: State) {
     "releaseSpaces",
     tr("Disconnect MCP workspaces ({})", String(state.workspaces || 0)),
   );
+  const plans = state.parallel ?? [];
+  const parallel = plans.length > 0;
+  const workflow = plans.find((p) => p.workflow);
+  const hideTools = mode !== "window" || !!state.guide || parallel;
+  if (hideTools) {
+    sources.length = 0;
+    template = undefined;
+    notice = "";
+  }
+  el("planTools").hidden = hideTools;
+  btn("cancelTemplate").hidden = !template;
+  input.readOnly = !!template;
+  btn("suggestPlan").hidden = !!template;
+  btn("savePlan").hidden =
+    !state.draftPlan || savedPlans.some((p) => p.id === state.draftPlan?.id);
+  btn("savePlan").title =
+    tr("Save task, steps and resource names locally") +
+    " · " +
+    (state.draftPlan?.task ?? "");
+  for (const id of [
+    "suggestPlan",
+    "browsePlans",
+    "loadPlan",
+    "forgetPlan",
+    "savePlan",
+    "cancelTemplate",
+  ])
+    btn(id).disabled = matching || launching || busy;
+  const nextHint = template?.hints[sources.length];
+  text(
+    "planHint",
+    template
+      ? nextHint
+        ? tr("Add next resource") +
+          " · " +
+          nextHint.scope +
+          " · " +
+          nextHint.name
+        : tr("Check resources before replay")
+      : notice,
+  );
+  const composing = sources.length > 0 || !!template;
+  sourceTray();
+  el("planSteps").hidden = !workflow?.workflow?.length;
+  el("stepButtons").replaceChildren();
+  el("stepButtons").hidden = !workflow?.workflow?.some(
+    (s) => s.state === "waiting",
+  );
+  const phases: Record<string, string> = {
+    removed: "Removed",
+    waiting: "Pending",
+    running: "In progress",
+    done: "Done",
+    error: "Failed",
+    skipped: "Skipped",
+  };
+  el("planSteps").replaceChildren(
+    ...(workflow?.workflow ?? []).map((step, i) => {
+      const li = document.createElement("li");
+      li.dataset.phase = step.state;
+      const needs = step.needs.length
+        ? " · " + tr("Uses steps {}", step.needs.join(", "))
+        : "";
+      li.textContent =
+        tr(phases[step.state]) +
+        " · " +
+        step.task +
+        needs +
+        " — " +
+        step.source;
+      if (step.state === "waiting" && workflow && !workflow.stopping) {
+        const action = () => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = tr("Edit step {}", "" + (i + 1));
+          b.onclick = () =>
+            openStep(
+              workflow.key,
+              workflow.revision ?? 0,
+              i + 1,
+              step.task,
+              step.source,
+            ).catch(fail);
+          return b;
+        };
+        li.append(" ", action());
+        el("stepButtons").append(action());
+      }
+      return li;
+    }),
+  );
+  if (mode !== "window" || state.guide) select("scope").value = "window";
+  const kind = scope();
+  const extra = kind !== "window";
+  select("scope").disabled = busy || !!state.guide;
+  select("target").hidden = extra;
+  select("tabChoice").hidden = kind !== "chrome";
+  field("folderPath").hidden = kind !== "files";
+  btn("refresh").hidden = kind === "files";
+  const tab = selectedTab();
+  const path = field("folderPath").value.trim();
+  const taken =
+    kind === "chrome"
+      ? !tab || plans.some((p) => p.tab === tab.tab)
+      : kind === "files"
+        ? !path ||
+          plans.some((p) => p.folder?.toLowerCase() === path.toLowerCase())
+        : !state.target ||
+          plans.some(
+            (p) => p.h === state.target?.h && p.pid === state.target?.pid,
+          );
+  const candidate = currentSource();
+  const blocked =
+    busy ||
+    !!state.guide ||
+    mic === "record" ||
+    !!workflow ||
+    launching ||
+    matching;
+  btn("addSource").hidden = parallel || !!state.guide;
+  btn("addSource").disabled =
+    blocked ||
+    taken ||
+    (!!template && nextHint?.scope !== candidate?.scope) ||
+    sources.length >= 6 ||
+    !candidate ||
+    sources.some((s) => identityOf(s) === identityOf(candidate));
+  btn("parallelStart").disabled =
+    blocked || !!nextHint || (!composing && taken);
+  text(
+    "parallelStart",
+    tr(template ? "Replay plan" : composing ? "Build plan" : "Run in parallel"),
+  );
+  btn("parallelStart").title = tr(
+    composing
+      ? "Review the proposed steps before running"
+      : "Run independently in the selected window, tab or folder",
+  );
+  el("targetBox").hidden = mode !== "window" || !!workflow;
+  const jobs = el("parallelJobs");
+  jobs.hidden = !parallel;
+  jobs.replaceChildren(
+    ...plans.map((p) => {
+      const row = document.createElement("div");
+      const title = document.createElement("span");
+      const name = plans.some(
+        (other) => other.key !== p.key && other.name === p.name,
+      )
+        ? p.name + " · #" + p.h
+        : p.name;
+      title.textContent = name + " · " + p.task;
+      title.title = title.textContent;
+      const steps = document.createElement("small");
+      steps.textContent = p.workflow
+        ? !p.workflow.length
+          ? tr("Planning…")
+          : p.workflow.every((v) => v.state === "done")
+            ? tr("Combining results…")
+            : tr("Completed · {}", p.steps + "/" + p.workflow.length)
+        : tr("Verified steps · {}", String(p.steps));
+      const stop = document.createElement("button");
+      stop.disabled = !!p.stopping;
+      stop.type = "button";
+      stop.className = "small";
+      stop.textContent = tr("Stop");
+      stop.setAttribute("aria-label", tr("Stop task in {}", name));
+      stop.onclick = () => {
+        stop.disabled = true;
+        void call("parallel_stop", { key: p.key }).catch((e) => {
+          stop.disabled = false;
+          fail(e);
+        });
+      };
+      row.append(title, steps, stop);
+      return row;
+    }),
+  );
   const guide = !!state.guide;
   const walk = guide && !!state.walk;
   const waiting = walk && busy && state.guideStep > 0;
@@ -400,20 +822,23 @@ function render(next: State) {
   field("walk").disabled = busy || !guide;
   btn("guideNext").hidden = !waiting;
   field("guide").checked = guide;
-  field("guide").disabled = busy || mode === "ubuntu";
+  field("guide").disabled =
+    busy || parallel || composing || extra || mode === "ubuntu";
   text(
     "guideHint",
-    mode === "ubuntu"
-      ? tr("Available for Windows and Chrome")
-      : waiting
-        ? tr("Step {} · Your turn", String(state.guideStep))
-        : walk
-          ? tr("You perform each step")
-          : guide
-            ? mode === "window"
-              ? tr("Selected window · No clicks or typing")
-              : tr("Active Chrome tab · No clicks or typing")
-            : tr("Explain and point for one task"),
+    extra
+      ? tr("Parallel task · Each write requires approval")
+      : mode === "ubuntu"
+        ? tr("Available for Windows and Chrome")
+        : waiting
+          ? tr("Step {} · Your turn", String(state.guideStep))
+          : walk
+            ? tr("You perform each step")
+            : guide
+              ? mode === "window"
+                ? tr("Selected window · No clicks or typing")
+                : tr("Active Chrome tab · No clicks or typing")
+              : tr("Explain and point for one task"),
   );
   field("auto").checked = auto;
   field("voice").checked = state.named;
@@ -427,13 +852,16 @@ function render(next: State) {
   const submitLabel = busy ? tr("Refine") : guide ? tr("Show only") : tr("Run");
   btn("send").title = submitLabel + " · Ctrl + Enter";
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
-    b.disabled = busy || (guide && b.dataset.mode === "ubuntu");
+    b.disabled =
+      busy ||
+      (parallel && b.dataset.mode !== "window") ||
+      (guide && b.dataset.mode === "ubuntu");
     b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
     b.classList.toggle("selected", b.dataset.mode === mode);
     if (b.dataset.mode === mode) mark(b);
   }
   setVolume(Number(settings.volume));
-  el("targetBox").hidden = mode !== "window";
+
   select("target").disabled = busy;
   btn("refresh").disabled = busy;
   $("#model > span").textContent = state.modelName;
@@ -441,7 +869,7 @@ function render(next: State) {
     shownModel = settings.model;
     void badge();
   }
-  btn("send").disabled = mic === "record";
+  btn("send").disabled = mic === "record" || parallel || extra || composing;
   text("sendLabel", submitLabel);
   input.placeholder = busy
     ? tr("Refine the task as it runs…")
@@ -475,7 +903,7 @@ function render(next: State) {
         ? tr("Finish dictation (F8)")
         : tr("Dictate (F8)");
   // Everything else may be opened and changed while Talking works.
-  btn("reset").disabled = busy || mic === "record";
+  btn("reset").disabled = busy || parallel || mic === "record";
   field("voice").disabled = mic === "record";
   text(
     "session",
@@ -555,7 +983,17 @@ on(
     workspace("window", targets[select("target").selectedIndex - 1] ?? null),
   "change",
 );
-on("refresh", refresh);
+on(
+  "scope",
+  async () => {
+    render(state);
+    if (scope() === "chrome") await loadTabs();
+  },
+  "change",
+);
+on("tabChoice", () => render(state), "change");
+on("folderPath", () => render(state), "input");
+on("refresh", () => (scope() === "chrome" ? loadTabs() : refresh()));
 const roles: Record<string, [string, string]> = {
   observer: [
     "Observer",
@@ -590,6 +1028,7 @@ function dialogueControls() {
   el("dialogueConsent").hidden = !auto;
   if (consentModel !== state.settings.model) {
     consentModel = state.settings.model;
+    field("sceneShare").checked = false;
     field("dialogueShare").checked = false;
   }
   text(
@@ -600,8 +1039,14 @@ function dialogueControls() {
     ),
   );
   text("dialogueHelp", tr(roles[mode][1], state.settings.wake));
+  const scene = select("sceneWindow");
+  scene.disabled = !!state.settings.no_image;
+  if (scene.disabled) scene.value = "";
+  el("sceneConsent").hidden = !scene.value;
   btn("outputStart").disabled =
-    (auto && !field("dialogueShare").checked) || (mic.checked && !state.chat);
+    (!!scene.value && !field("sceneShare").checked) ||
+    (auto && !field("dialogueShare").checked) ||
+    (mic.checked && !state.chat);
 }
 for (const id of [
   "dialogueMode",
@@ -642,6 +1087,9 @@ function outputView(next: OutputSession | null) {
   if (output?.key !== next?.key) {
     field("dialogueShare").checked = false;
     field("dialogueVoice").checked = false;
+    field("sceneShare").checked = false;
+    select("sceneWindow").value = "";
+    field("speakerLabels").checked = false;
     field("dialogueMic").checked = false;
     select("dialogueMode").value = "observer";
     text("outputAnswer", "");
@@ -666,8 +1114,25 @@ function outputView(next: OutputSession | null) {
   btn("outputAsk").disabled = !next?.lines.length || next.asking;
 }
 let audioTargets: Target[] = [];
+let sceneTargets: Target[] = [];
+on(
+  "sceneWindow",
+  () => {
+    field("sceneShare").checked = false;
+    dialogueControls();
+  },
+  "change",
+);
+on("sceneShare", dialogueControls, "change");
 async function outputApps() {
   const targets = (await call<Target[] | null>("windows")) ?? [];
+  sceneTargets = targets;
+  select("sceneWindow").replaceChildren(
+    new Option(tr("No screen sharing"), ""),
+    ...targets.map((t, i) => new Option(t.name, String(i))),
+  );
+  field("sceneShare").checked = false;
+  dialogueControls();
   audioTargets = targets.filter(
     (v, i) => targets.findIndex((t) => t.pid === v.pid) === i,
   );
@@ -703,6 +1168,14 @@ on("outputStart", async () => {
   await call("output_start", {
     ...(select("outputMode").value === "all" ? { system: true } : { windows }),
     ...(mic ? { mic } : {}),
+    ...(field("speakerLabels").checked ? { speakers: true } : {}),
+    ...(select("sceneWindow").value && field("sceneShare").checked
+      ? {
+          screen: sceneTargets[Number(select("sceneWindow").value)],
+          shareScreen: true,
+          model: consentModel,
+        }
+      : {}),
     ...(mode === "observer" ? {} : { mode, share, speak, model: consentModel }),
   });
 });
@@ -791,7 +1264,50 @@ on("stop", () =>
 );
 on("hold", () => call(state.paused ? "resume" : "hold"));
 on("dockStop", () => call("cancel"));
+let launching = false;
+on("addSource", () => {
+  const source = currentSource();
+  if (source && !btn("addSource").disabled) {
+    sources.push(source);
+    render(state);
+  }
+});
+async function runParallel() {
+  const v = input.value.trim();
+  if (!v) {
+    input.focus();
+    return;
+  }
+  if (launching || btn("parallelStart").disabled) return;
+  launching = true;
+  try {
+    const kind = scope();
+    const args =
+      kind === "chrome"
+        ? { scope: kind, target: selectedTab() }
+        : kind === "files"
+          ? { scope: kind, folder: field("folderPath").value.trim() }
+          : { target: state.target };
+    const resources = sources.slice();
+    render(state);
+    await call("parallel_start", {
+      text: v,
+      ...(resources.length ? { resources } : args),
+      ...(template ? { template: template.id } : {}),
+    });
+    template = undefined;
+    notice = "";
+    sources.length = 0;
+    if (input.value.trim() === v) input.value = "";
+    dictated = "";
+  } finally {
+    launching = false;
+    render(state);
+  }
+}
+on("parallelStart", runParallel);
 on("send", async () => {
+  if (state.parallel?.length) return;
   const v = input.value.trim();
   if (!v) {
     input.focus();
@@ -833,7 +1349,14 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.ctrlKey && e.key === "Enter") {
     e.preventDefault();
-    btn("send").click();
+    btn(
+      scope() !== "window" ||
+        state.parallel?.length ||
+        template ||
+        sources.length
+        ? "parallelStart"
+        : "send",
+    ).click();
   }
   if (e.key === "Escape") btn("stop").click();
 });
@@ -1968,6 +2491,50 @@ on("saveFile", () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 });
+const editor = $<HTMLDialogElement>("#editStep");
+const instruction = $<HTMLTextAreaElement>("#stepInstruction");
+let editing: { key: string; revision: number; step: number } | undefined;
+async function openStep(
+  key: string,
+  revision: number,
+  step: number,
+  task: string,
+  source: string,
+) {
+  if (editing) return;
+  editing = { key, revision, step };
+  try {
+    await call("edit_plan", { ...editing, op: "hold" });
+    instruction.value = task;
+    text("stepScope", step + " · " + source);
+    text("stepError", "");
+    editor.showModal();
+    instruction.focus();
+  } catch (e) {
+    editing = undefined;
+    throw e;
+  }
+}
+async function finishStep(op: string) {
+  if (!editing) return;
+  try {
+    await call("edit_plan", { ...editing, op, text: instruction.value.trim() });
+  } catch (e) {
+    if (op !== "resume") {
+      text("stepError", String(e));
+      return;
+    }
+  }
+  editing = undefined;
+  editor.close();
+}
+on("saveStep", () => finishStep("edit"));
+on("removeStep", () => finishStep("remove"));
+on("leaveStep", () => finishStep("resume"));
+editor.oncancel = (e) => {
+  e.preventDefault();
+  void finishStep("resume");
+};
 async function reply(v: string) {
   await call("reply", { key, text: v });
   // The keyed dismiss event closes only the corresponding prompt.
@@ -2063,6 +2630,9 @@ type EventData = {
   log: string;
   say: string;
   result: { state: string; text: string; metrics?: TaskMetrics };
+  parallel_result: { name: string; task: string; text: string; state: string };
+  cable_level: number;
+  clear_answer: null;
   voice_stop: null;
   listening: string | null;
   hearing: string;
@@ -2094,6 +2664,12 @@ async function init() {
   await listen<EventMessage>("talking", ({ payload }) => {
     const { kind, data } = payload;
     switch (kind) {
+      case "parallel_result":
+        log(
+          [data.name, data.task, data.text].filter(Boolean).join(" · "),
+          data.state,
+        );
+        break;
       case "output":
         outputView(data);
         break;
@@ -2135,6 +2711,23 @@ async function init() {
         finish = data.state === "done" ? tr("Done") : "";
         status();
         break;
+      case "cable_level":
+        cableLevel(data);
+        break;
+      case "clear_answer": {
+        const card = btn("latest");
+        if (
+          !card.hidden &&
+          (card.classList.contains("done") || card.classList.contains("say"))
+        ) {
+          const replies = el("log").querySelectorAll(".entry.done,.entry.say");
+          replies.item(replies.length - 1)?.remove();
+          card.hidden = true;
+          card.querySelector("span")!.textContent = "";
+        }
+        text("outputAnswer", "");
+        break;
+      }
       case "voice_stop":
         void stopVoice();
         break;

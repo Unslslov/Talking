@@ -169,6 +169,54 @@ async function main() {
     assert.equal(await page.locator("#cables").inputValue(), "");
     assert.equal(await page.locator("#endVoice").isVisible(), false);
     console.log("Virtual output discovery OK", outputs - 1);
+    // Explicit, local-only diagnostic. Run outside calls with a dedicated cable.
+    if (process.argv.includes("--cable-check")) {
+      await page.locator("#callGuide summary").click();
+      await page.waitForFunction(
+        () => document.querySelector("#driverInfo").textContent.length > 0,
+      );
+      const info = await page.locator("#driverInfo").innerText();
+      assert.match(info, /VB-CABLE is ready/);
+      assert.ok(await page.locator("#driverInstall").isHidden());
+      await page.locator("#driverTest").click();
+      await page.waitForFunction(
+        () => document.querySelector("#testPeak").value > 0,
+        null,
+        { timeout: 8500 },
+      );
+      await page.waitForFunction(
+        () =>
+          document
+            .querySelector("#testResult")
+            .textContent.includes("confirmed"),
+        null,
+        { timeout: 8500 },
+      );
+      console.log(await page.locator("#testResult").innerText());
+      await page
+        .locator("#cables")
+        .selectOption("CABLE Input (VB-Audio Virtual Cable)");
+      await page.locator("#routeVoice").click();
+      await page.waitForFunction(() =>
+        document
+          .querySelector("#routeState")
+          .textContent.includes("CABLE Input"),
+      );
+      await page.locator("#stopVoice").click();
+      await page.locator("#stopVoice").waitFor({ state: "hidden" });
+      await page.locator("#routeVoice").click();
+      await page.waitForFunction(() =>
+        document
+          .querySelector("#routeState")
+          .textContent.includes("CABLE Input"),
+      );
+      await page.locator("#options button.primary").click();
+      await page.locator("#panel").waitFor({ state: "hidden" });
+      await page.locator("#endVoice").click();
+      await page.locator("#endVoice").waitFor({ state: "hidden" });
+      console.log("Cable wizard, signal meter and stop OK");
+      return;
+    }
     await page.click("[data-section=permissions]");
     await page.locator("[name=no_edit]").check();
     await page.locator("#options button.primary").click();
@@ -271,6 +319,31 @@ async function main() {
       { env, windowsHide: true },
     );
     let guideTab, series, releaseFill;
+    const scopedTab = {
+      tab: 123,
+      title: "Example",
+      origin: "https://example.test",
+      document: "doc-123",
+    };
+    let fieldValue = "";
+    function scopedReply(q) {
+      if (q.action === "parallel_tabs") return { tabs: [scopedTab] };
+      if (q.action === "parallel_bind") return scopedTab;
+      assert.equal(q.tab, 123);
+      assert.equal(q.document, "doc-123");
+      if (q.op === "fill") {
+        assert.equal(q.stamp, "stamp-123");
+        fieldValue = q.text;
+        return { ...scopedTab, verified: true };
+      }
+      assert.equal(q.op, "inspect");
+      return {
+        ...scopedTab,
+        stamp: "stamp-123",
+        body: "Example",
+        controls: [[0, "INPUT Query"]],
+      };
+    }
     const pendingFill = new Promise((resolve) => (releaseFill = resolve));
     chrome.stdout.on("data", (buf) => {
       const q = JSON.parse(buf.subarray(4));
@@ -278,11 +351,12 @@ async function main() {
       const body = Buffer.from(
         JSON.stringify({
           id: q.id,
-          result:
-            q.request.action === "guide_tab"
+          result: q.request.action.startsWith("parallel_")
+            ? scopedReply(q.request)
+            : q.request.action === "guide_tab"
               ? guideTab
               : q.request.more
-                ? { partial: true }
+                ? { partial: true, valueVerified: true }
                 : {
                     version: manifest.version,
                     guide: true,
@@ -467,6 +541,10 @@ async function main() {
           .replace(
             "[void]$form.ShowDialog()",
             `$other=New-Object Windows.Forms.Form
+          # The system menu exposes thread-dependent UIA runtime IDs.
+          # Keep the fixture focused on its own controls.
+          $form.ControlBox=$false
+          $other.ControlBox=$false
           $other.Text=$form.Text
           $editor=New-Object Windows.Forms.TextBox
           $editor.AccessibleName='Test entry'
@@ -590,6 +668,222 @@ async function main() {
     const selected = (await tool("status")).target;
     assert.equal(selected.pid, form.pid);
     assert.equal(selected.h, formHandle);
+    {
+      const launch = async (value) => {
+        await page.locator("#input").fill(value);
+        await page.locator("#parallelStart").click();
+        await page
+          .locator("#question")
+          .getByText(new RegExp(value))
+          .first()
+          .waitFor();
+        await page.locator("#allow").click();
+        await page.locator("#question").waitFor({ state: "hidden" });
+      };
+      await launch("desktop cancel");
+      assert.ok(await page.locator("#parallelStart").isDisabled());
+      assert.equal((await tool("list_workspaces")).workspaces.length, 0);
+      await page
+        .locator("#target")
+        .selectOption({ label: twins.find((t) => t !== target) });
+      await launch("desktop finish");
+      const jobs = page.locator("#parallelJobs>div");
+      assert.equal(await jobs.count(), 2);
+      await jobs
+        .filter({ hasText: "desktop cancel" })
+        .locator("button")
+        .click();
+      await page.locator("#latest.cancelled").waitFor();
+      await page.locator("#parallelJobs").waitFor({ state: "hidden" });
+      await page
+        .locator("#latest.done")
+        .getByText(/desktop finish/)
+        .waitFor();
+      await page.locator("#target").selectOption({ label: target });
+      await wait(250);
+      console.log("Parallel desktop jobs and independent cancellation OK");
+      const folder = path.join(temp, "parallel-folder");
+      fs.mkdirSync(folder);
+      fs.writeFileSync(path.join(folder, "notes.txt"), "test note");
+      await page.locator("#scope").selectOption("files");
+      await page.locator("#folderPath").fill(folder);
+      await launch("Check blocked");
+      await page
+        .locator("#latest.error")
+        .getByText(/File editing is disabled/)
+        .waitFor();
+      await page.locator("#parallelJobs").waitFor({ state: "hidden" });
+      assert.ok(!fs.existsSync(path.join(folder, "blocked.txt")));
+      const setEditBlocked = async (no_edit) => {
+        const request = tool("update_settings", { changes: { no_edit } });
+        await page.locator("#allow").click();
+        assert.equal((await request).applied, true);
+        await page.locator("#question").waitFor({ state: "hidden" });
+      };
+      await setEditBlocked(false);
+      await page.locator("#scope").selectOption("chrome");
+      await page.locator("#tabChoice").selectOption("123");
+      await launch("Check tab");
+      await page.locator("#scope").selectOption("files");
+      await page.locator("#folderPath").fill(folder);
+      await launch("Check folder");
+      const remaining = ["notes.txt", "result.txt", "parallel input"];
+      while (remaining.length) {
+        await page.waitForFunction(
+          (labels) => {
+            const dialog = document.querySelector("#question");
+            return (
+              (dialog.open &&
+                labels.some((label) => dialog.innerText.includes(label))) ||
+              document.querySelector("#parallelJobs").hidden
+            );
+          },
+          remaining,
+          { timeout: 12000 },
+        );
+        const approval = await page.locator("#question").innerText();
+        const match = remaining.findIndex((label) => approval.includes(label));
+        assert.ok(match >= 0, await page.locator("#log").textContent());
+        console.log("Reviewing", remaining.splice(match, 1)[0]);
+        await page.locator("#allow").click();
+      }
+      await page
+        .locator("#parallelJobs")
+        .waitFor({ state: "hidden", timeout: 12000 });
+      assert.equal(fieldValue, "parallel input");
+      assert.equal(
+        fs.readFileSync(path.join(folder, "result.txt"), "utf8"),
+        "TEST NOTE",
+      );
+      assert.equal(
+        fs.readFileSync(path.join(folder, "notes.txt"), "utf8"),
+        "test note",
+      );
+      await page.locator("#scope").selectOption("window");
+      await page.locator("#addSource").click();
+      await page
+        .locator("#input")
+        .fill('Create a joint report from Example in "' + folder + '"');
+      await page.locator("#suggestPlan").click();
+      await page
+        .locator("#planSources button")
+        .nth(2)
+        .waitFor({ timeout: 5000 });
+      assert.equal(await page.locator("#planSources button").count(), 3);
+      async function runJoint(output, replay) {
+        await page.locator("#parallelStart").click();
+        const reviews = [
+          ...(replay ? [] : ["Send the task and resource names"]),
+          "Run the plan",
+          "Send window",
+          "Send page text",
+          "Send file names",
+          ...(replay ? [] : ["Send failed step", "Approve replacement step"]),
+          "joint.txt",
+        ];
+        while (reviews.length) {
+          await page.waitForFunction(
+            (labels) => {
+              const dialog = document.querySelector("#question");
+              return (
+                dialog.open &&
+                labels.some((label) => dialog.innerText.includes(label))
+              );
+            },
+            reviews,
+            { timeout: 12000 },
+          );
+          const approval = await page.locator("#question").innerText();
+          const pos = reviews.findIndex((label) => approval.includes(label));
+          const label = reviews.splice(pos, 1)[0];
+          console.log("Plan review", label);
+          if (replay && label === "Run the plan") {
+            await page.locator("#stepButtons button").nth(2).click();
+            await page
+              .locator("#stepInstruction")
+              .fill("Write edited joint report");
+            await page.locator("#saveStep").click();
+            await page.locator("#editStep").waitFor({ state: "hidden" });
+            reviews.push("Apply plan changes");
+          }
+          if (label === "Apply plan changes")
+            assert.ok(approval.includes("Write edited joint report"));
+          if (label === "Approve replacement step") {
+            assert.match(approval, /Try existing report.*Write joint report/);
+            reviews.push("Send file names");
+          }
+          if (label === "Send file names") {
+            assert.ok(
+              approval.includes(
+                reviews.includes("Send failed step")
+                  ? "Try existing report"
+                  : replay
+                    ? "Write edited joint report"
+                    : "Write joint report",
+              ),
+            );
+          }
+          if (label === "Run the plan") {
+            assert.ok(
+              approval.includes("Uses results from steps [1, 2]"),
+              approval,
+            );
+            assert.ok(!fs.existsSync(path.join(output, "joint.txt")));
+          }
+          if (label === "joint.txt")
+            assert.ok(approval.includes("Read window / Example"));
+          await page.locator("#allow").click();
+        }
+        await page
+          .locator("#parallelJobs")
+          .waitFor({ state: "hidden", timeout: 12000 });
+        await page
+          .locator("#latest.done")
+          .getByText(/Joint report complete/)
+          .waitFor({ timeout: 10000 });
+        assert.equal(
+          fs.readFileSync(path.join(output, "joint.txt"), "utf8"),
+          "Read window / Example",
+        );
+      }
+      await runJoint(folder, false);
+      assert.equal(
+        fs.readFileSync(path.join(folder, "notes.txt"), "utf8"),
+        "test note",
+      );
+      await page.locator("#savePlan").click();
+      await page.locator("#loadPlan").waitFor();
+      const libraryFile = path.join(temp, "Talking", "plans.json");
+      const stored = JSON.parse(fs.readFileSync(libraryFile, "utf8"));
+      assert.equal(stored[0].steps[2].task, "Write joint report");
+      assert.doesNotMatch(
+        JSON.stringify(stored),
+        /doc-123|Read window \/ Example|Report written/,
+      );
+      await page.locator("#loadPlan").click();
+      await page.locator("#cancelTemplate").waitFor();
+      if (await page.locator("#planSources button").count())
+        await page.locator("#planSources button").first().click();
+      await page.locator("#scope").selectOption("window");
+      await page.locator("#addSource").click();
+      await page.locator("#scope").selectOption("chrome");
+      await page.locator("#tabChoice").selectOption("123");
+      await page.locator("#addSource").click();
+      const second = path.join(temp, "replay");
+      fs.mkdirSync(second);
+      await page.locator("#scope").selectOption("files");
+      await page.locator("#folderPath").fill(second);
+      await page.locator("#addSource").click();
+      await runJoint(second, true);
+      await page.locator("#forgetPlan").click();
+      await page.locator("#loadPlan").waitFor({ state: "hidden" });
+      assert.deepEqual(JSON.parse(fs.readFileSync(libraryFile, "utf8")), []);
+      console.log("Plan matching, repair, replay and deletion OK");
+      await page.locator("#scope").selectOption("window");
+      console.log("Joint window, tab and file plan OK");
+      await setEditBlocked(true);
+      console.log("Parallel Chrome and folder plans OK");
+    }
     {
       const twins = (await tool("list_windows")).windows.filter(
         (w) => w.pid === form.pid,
@@ -742,8 +1036,11 @@ async function main() {
         cursor,
         expect: "Apply options",
       });
-      await page.locator("#allow").click();
-      assert.equal((await approved).outcome, "verified");
+      const [approvedResult] = await Promise.all([
+        approved,
+        page.locator("#allow").click(),
+      ]);
+      assert.equal(approvedResult.outcome, "verified");
       await assert.rejects(press(before.revision));
       await wait(300);
       assert.deepEqual(clicks, ["step-click"]);
@@ -797,8 +1094,11 @@ async function main() {
         }),
       );
       const pendingPoint = tool("window_action", gesture);
-      await page.locator("#allow").click();
-      assert.equal((await pendingPoint).dispatched, true);
+      const [pendingPointResult] = await Promise.all([
+        pendingPoint,
+        page.locator("#allow").click(),
+      ]);
+      assert.equal(pendingPointResult.dispatched, true);
       assert.deepEqual(gestures, ["gesture idle Left"]);
       await assert.rejects(tool("window_action", gesture));
       const otherView = () =>
@@ -814,8 +1114,13 @@ async function main() {
           action,
           ...fields,
         });
-        await page.locator("#allow").click();
-        return pending;
+        const [result] = await Promise.all([
+          pending.catch((cause) => {
+            throw new Error("Window action failed: " + action, { cause });
+          }),
+          page.locator("#allow").click(),
+        ]);
+        return result;
       };
       assert.equal(
         (
@@ -993,7 +1298,7 @@ async function main() {
     assert.equal(outcome.state, "error", JSON.stringify(outcome));
     assert.match(
       outcome.text,
-      /interface did not change|Интерфейс не изменился/,
+      /Cannot verify the action. Stopped before repeating it|Результат действия не подтверждён. Повтор остановлен/,
     );
     assert.deepEqual(clicks, ["idle-click"]);
     await run("test-form-delay", "Menu OK");
@@ -1074,13 +1379,23 @@ async function main() {
       await page.locator("#settings").click();
       await page.locator('[data-section="memory"]').click();
     };
-    fs.writeFileSync(path.join(temp, "user-step"), "reset");
+    const resetWalk = async () => {
+      const file = path.join(temp, "user-step");
+      fs.writeFileSync(file, "reset");
+      for (let i = 0; i < 100 && fs.existsSync(file); i++) await wait(25);
+      assert.ok(!fs.existsSync(file), "Fixture did not process reset");
+    };
+    await resetWalk();
     await openMemory();
     await page.locator("#lessons").getByText("Show steps").click();
     for (const n of [1, 2]) {
       for (let i = 0; i < 60 && (await tool("status")).guideStep !== n; i++)
         await wait(100);
-      assert.equal((await tool("status")).guideStep, n);
+      assert.equal(
+        (await tool("status")).guideStep,
+        n,
+        await page.locator("#latest").textContent(),
+      );
       assert.equal(clicks.filter((c) => c === "step-click").length, n + 1);
       await arrow.waitFor({ state: "attached" });
       fs.writeFileSync(path.join(temp, "user-step"), "");
@@ -1091,8 +1406,8 @@ async function main() {
       .waitFor({ timeout: 8000 });
     assert.equal(clicks.filter((c) => c === "step-click").length, 4);
     const execute = async () => {
-      fs.writeFileSync(path.join(temp, "user-step"), "reset");
-      await wait(350);
+      await resetWalk();
+
       await openMemory();
       await page.locator("#lessons").getByText("Run steps").click();
       await page
@@ -1134,7 +1449,7 @@ async function main() {
     assert.equal(clicks.filter((c) => c === "step-click").length, 7);
     assert.equal((await tool("status")).walk, false);
     await openMemory();
-    fs.writeFileSync(path.join(temp, "user-step"), "reset");
+    await resetWalk();
     await page.locator(".routeActions summary").click();
     await page
       .getByPlaceholder("Fill first · field label")

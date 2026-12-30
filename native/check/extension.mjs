@@ -13,6 +13,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, native, site } from "./lib.mjs";
 const PAGES = {
+  "/check":
+    '<title>Check</title><input type="checkbox" aria-label="Approve"><input type="checkbox" aria-label="Revert" onchange="this.checked=false">',
+  "/scroll": '<title>Scroll</title><div style="height:500vh">scroll here</div>',
   "/chat": `<title>Chat</title>
     <div id=log></div>
     <textarea placeholder="Message"></textarea><button id=send><svg></svg></button>
@@ -248,4 +251,78 @@ test("guide_tab only identifies the active document and never takes it over", as
     await first.close();
     await second.close();
   }
+});
+
+test("parallel tabs keep separate DOM handles and reject replaced documents", async () => {
+  const left = await context.newPage(),
+    right = await context.newPage();
+  await Promise.all([
+    left.goto(server.url + "/chat"),
+    right.goto(server.url + "/chat"),
+  ]);
+  const list = await run("parallel_tabs");
+  const pair = list.tabs
+    .filter(
+      (t) => t.origin === new URL(server.url).origin && t.title === "Chat",
+    )
+    .sort((a, b) => b.tab - a.tab)
+    .slice(0, 2);
+  assert.equal(pair.length, 2, JSON.stringify(list));
+  const [one, two] = await Promise.all(
+    pair.map((t) => run("parallel_bind", t)),
+  );
+  const page = (tab, op, more = {}) =>
+    run("parallel_step", { ...tab, op, ...more });
+  const [a, b] = await Promise.all([
+    page(one, "inspect"),
+    page(two, "inspect"),
+  ]);
+  const fill = (tab, view, value) =>
+    page(tab, "fill", {
+      stamp: view.stamp,
+      id: id(view, "TEXTAREA"),
+      text: value,
+    });
+  assert.ok((await fill(two, a, "wrong")).error);
+  assert.equal((await fill(one, a, "first")).verified, true);
+  assert.equal((await fill(two, b, "second")).verified, true);
+  assert.deepEqual(
+    (
+      await Promise.all(
+        [left, right].map((p) => p.locator("textarea").inputValue()),
+      )
+    ).sort(),
+    ["first", "second"],
+  );
+  const previous = await page(one, "inspect");
+  await Promise.all(
+    [left, right].map((p) =>
+      p.locator("textarea").evaluate((node) => (node.value = "manual change")),
+    ),
+  );
+  assert.ok((await fill(one, previous, "stale edit")).error);
+  await Promise.all([left.reload(), right.reload()]);
+  assert.ok((await fill(one, a, "stale")).error);
+  assert.equal(await left.locator("textarea").inputValue(), "");
+  await left.close();
+  await right.close();
+});
+
+test("navigation matches the full URL and scrolling requires motion in the requested direction", async () => {
+  const v = await run("open", {
+    text: server.url + "/scroll?probe=1",
+    new: true,
+  });
+  assert.equal(v.targetVerified, true);
+  assert.equal((await run("scroll", { text: "up" })).targetVerified, false);
+  assert.equal((await run("scroll", { text: "down" })).targetVerified, true);
+  assert.equal((await run("scroll", { text: "up" })).targetVerified, true);
+});
+
+test("a click requires a stable checkbox transition", async () => {
+  const v = await run("open", { text: server.url + "/check", new: true });
+  const ok = await run("click", { id: id(v, "Approve") });
+  assert.equal(ok.targetVerified, true);
+  const reverted = await run("click", { id: id(ok, "Revert") });
+  assert.equal(reverted.targetVerified, false);
 });

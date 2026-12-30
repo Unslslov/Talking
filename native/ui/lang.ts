@@ -1,15 +1,121 @@
 // The interface is written in English. Russian comes from this table.
 const russian: Record<string, string> = {
+  "Add this resource to one shared plan": "Добавить этот ресурс в общий план",
+  "Suggest resources": "Подобрать ресурсы",
+  "Save plan": "Сохранить план",
+  "Saved plans": "Мои планы",
+  "Load plan": "Загрузить план",
+  "Delete plan": "Удалить план",
+  "Exit replay": "Выйти из повтора",
+  "No saved plans": "Нет сохранённых планов",
+  "Check the selection and add missing resources manually.":
+    "Проверь выбор и добавь недостающие ресурсы вручную.",
+  "Chrome unavailable": "Chrome недоступен",
+  "Save task, steps and resource names locally":
+    "Сохранить поручение, шаги и названия ресурсов на компьютере",
+  "Add next resource": "Добавь следующий ресурс",
+  "Check resources before replay": "Проверь ресурсы перед повтором",
+  "Replay plan": "Повторить план",
+  "+ Add to plan": "+ В план",
+  "Plan resources": "Ресурсы плана",
+  "Build plan": "Составить план",
+  "Review the proposed steps before running":
+    "Проверь предложенные шаги до запуска",
+  Pending: "В очереди",
+  "In progress": "В работе",
+  Skipped: "Пропущено",
+  "Uses steps {}": "Результаты шагов {}",
+  "Completed · {}": "Выполнено · {}",
+  "Planning…": "Составляю план…",
+  "Combining results…": "Объединяю ответы…",
+  Files: "Файлы",
+  "Task scope": "Область задачи",
+  "Run independently in the selected window, tab or folder":
+    "Выполнить отдельно в выбранном окне, вкладке или папке",
+  "Chrome tab": "Вкладка Chrome",
+  "Local folder path": "Путь к локальной папке",
+  "Select a Chrome tab…": "Выбери вкладку Chrome…",
+  "Parallel task · Each write requires approval":
+    "Параллельная задача · Изменения требуют согласия",
+  "Run in parallel": "Запустить параллельно",
+  "Run this command independently in the selected window":
+    "Выполнить команду отдельно в выбранном окне",
+  "Verified steps · {}": "Проверено шагов · {}",
+  "Stop task in {}": "Остановить задачу в {}",
   "Ask for shared input in these apps":
     "Запрашивать общий ввод в этих приложениях",
   "Computer mode only. Each pointer or keyboard action needs approval and brings the app forward.":
     "Только в режиме компьютера. Каждое действие указателем или клавиатурой требует согласия и выводит окно вперёд.",
+  "Set up Discord or Zoom": "Настроить Discord или Zoom",
+  "1. Check VB-CABLE. Installation needs administrator access and a restart. Your computer will not restart automatically.":
+    "1. Проверь VB-CABLE. Для установки нужны права администратора и перезагрузка. Компьютер не перезагрузится автоматически.",
+  "Check devices": "Проверить устройства",
+  "Install VB-CABLE": "Установить VB-CABLE",
+  "Support VB-Audio with a donation or license.":
+    "Поддержать VB-Audio можно пожертвованием или покупкой лицензии.",
+  "2. Leave calls before playing the test phrase through CABLE Input. The meter checks CABLE Output locally.":
+    "2. Выйди из звонков перед тестом. Фраза прозвучит в CABLE Input. Индикатор проверит сигнал на CABLE Output.",
+  "Play test phrase": "Воспроизвести тестовую фразу",
+  "Cable level": "Уровень сигнала в кабеле",
+  "3. Choose your app and set the input manually. Keep headphones as the output.":
+    "3. Выбери приложение и укажи микрофон вручную. Для вывода оставь наушники.",
+  "Call app": "Приложение для звонка",
+  "Discord → User Settings → Voice & Video → Input Device → CABLE Output.":
+    "Discord → Настройки пользователя → Голос и видео → Устройство ввода → CABLE Output.",
+  "Zoom → Settings → Audio → Microphone → CABLE Output.":
+    "Zoom → Настройки → Звук → Микрофон → CABLE Output.",
+  "In Talking, select CABLE Input below, choose who speaks and apply. Ask a participant to confirm what they heard.":
+    "В Talking ниже выбери CABLE Input, укажи, кто говорит, и примени настройки. Уточни у собеседника, что он услышал.",
+  "My microphone": "Мой микрофон",
+  "Talking speech": "Озвучка Talking",
+  "Microphone level": "Уровень микрофона",
+  "Restart Windows to finish installation.":
+    "Перезагрузи Windows для завершения установки.",
+  "VB-CABLE is ready.": "VB-CABLE готов.",
+  "VB-CABLE is installed but unavailable. Check Windows sound settings.":
+    "VB-CABLE установлен, но недоступен. Проверь настройки звука Windows.",
+  "VB-CABLE is missing.": "VB-CABLE не установлен.",
+  "Use Talking-Setup.exe to add the driver package.":
+    "Запусти Talking-Setup.exe, чтобы добавить пакет драйвера.",
+  "Check your Windows default microphone and headphones before sharing.":
+    "Перед передачей проверь основной микрофон и наушники Windows.",
+  "Previous devices": "Предыдущие устройства",
+  "Windows defaults": "Основные устройства Windows",
+  "Testing the cable…": "Проверяю кабель…",
+  "Local signal confirmed": "Локальный сигнал подтверждён",
+  "Waiting for the driver installer…": "Ожидаю завершения установки драйвера…",
+  "Disconnect from calls and try again.":
+    "Выйди из звонков и повтори проверку.",
+  "Edit step {}": "Изменить шаг {}",
+  "Change pending step": "Изменить ожидающий шаг",
+  "Step instruction": "Поручение для шага",
+  "Remove step": "Удалить шаг",
+  "Queue change": "Применить правку",
+  "Removing a step also skips its dependent steps. Review changes before the next steps start.":
+    "При удалении шага зависимые шаги тоже будут пропущены. Перед запуском следующих шагов подтверди изменения.",
+  "Window for visual context": "Окно для визуального контекста",
+  "No screen sharing": "Без изображения экрана",
+  "Send one frame near the latest utterance to the selected model with each question or automatic reply":
+    "Передавать выбранной модели один кадр рядом с последней репликой при каждом вопросе или автоматическом ответе",
+  "Group voices within each audio source":
+    "Различать голоса внутри каждого источника",
+  "Experimental. Downloads WeSpeaker once (27 MB). Voice groups are local to this session. Overlapping voices may be mixed.":
+    "Экспериментально. WeSpeaker скачивается один раз (27 МБ). Метки голосов действуют только в этом сеансе. Одновременная речь может смешиваться.",
   "Voice in calls": "Голос в звонках",
   "Get permission from participants. Select the matching cable output as the microphone in Discord or Zoom. This replaces your microphone.":
     "Получи согласие участников. В Discord или Zoom выбери выход того же кабеля вместо микрофона.",
   "Find virtual cables": "Найти виртуальные кабели",
   "Local playback": "Локальное воспроизведение",
-  "Apply to spoken replies": "Применить к озвучке",
+  "Voices in the call": "Голоса в звонке",
+  "Talking only": "Только Talking",
+  "My microphone only": "Только мой микрофон",
+  "My microphone and Talking": "Мой микрофон и Talking",
+  "Apply voice routing": "Применить настройки голоса",
+  "Apply to share your Windows default microphone continuously until stopped. Use headphones. Realtime is separate.":
+    "После применения микрофон Windows по умолчанию будет передаваться до остановки. Используй наушники. Realtime работает отдельно.",
+  "Choose a physical microphone in Windows":
+    "Выбери физический микрофон в Windows",
+  "Microphone sharing stopped": "Передача микрофона остановлена",
   "Paid session using OPENAI_API_KEY. Sends the microphone to OpenAI until stopped. Use headphones.":
     "Платный сеанс через OPENAI_API_KEY. До остановки звук микрофона передаётся в OpenAI. Используй наушники.",
   "Also send Realtime replies to the selected cable":

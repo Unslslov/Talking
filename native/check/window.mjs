@@ -597,3 +597,405 @@ test("realtime uses explicit consent and emergency stops tracks and routing", as
   ]);
   await healthy();
 });
+
+test("parallel tasks keep their own window and stop independently", async () => {
+  await page.setViewportSize({ width: 810, height: 600 });
+  const first = { h: 101, pid: 5, name: "Report", monitor: "DISPLAY1" };
+  const second = { ...first, h: 102 };
+  const opts = { mode: "window", settings: { ...defaults(), language: "ru" } };
+  await push({ ...opts, target: first });
+  const launch = page.locator("#parallelStart");
+  await page.locator("#input").fill("Read totals");
+  await launch.click();
+  assert.deepEqual(await asked("parallel_start"), [
+    { target: first, text: "Read totals" },
+  ]);
+  const a = { ...first, key: "one", steps: 0, task: "Read totals" };
+  const b = { ...second, key: "two", steps: 1, task: "Read dates" };
+  await push({ ...opts, target: first, parallel: [a] });
+  assert.equal(await launch.isDisabled(), true);
+  assert.equal(await page.locator("#send").isDisabled(), true);
+  await push({ ...opts, target: second, parallel: [a] });
+  assert.equal(await launch.isEnabled(), true);
+  await push({ ...opts, target: second, parallel: [a, b] });
+  assert.match(
+    await page.locator("#parallelJobs").innerText(),
+    /Проверено шагов · 1/,
+  );
+  assert.match(await page.locator("#parallelJobs").innerText(), /#101/);
+  assert.match(await page.locator("#parallelJobs").innerText(), /#102/);
+  await page.locator("#parallelJobs button").first().click();
+  assert.deepEqual(await asked("parallel_stop"), [{ key: "one" }]);
+  await push({ ...opts, target: first, parallel: [b] });
+  assert.equal(await page.locator("#parallelJobs button").count(), 1);
+  assert.equal(await launch.isEnabled(), true);
+  assert.equal(
+    await page.evaluate(
+      () =>
+        document.querySelector("main").scrollWidth <=
+        document.querySelector("main").clientWidth,
+    ),
+    true,
+  );
+  await healthy();
+});
+
+test("shared plan sends only pinned resources and renders dependent steps", async () => {
+  await page.setViewportSize({ width: 810, height: 600 });
+  const target = { h: 123, pid: 5, name: "Sales report", monitor: "DISPLAY1" };
+  const opts = {
+    mode: "window",
+    target,
+    settings: { ...defaults(), language: "ru" },
+  };
+  await push(opts);
+  await page.locator("#addSource").click();
+  assert.ok(await page.locator("#addSource").isDisabled());
+  await page.locator("#scope").selectOption("files");
+  const folder = "C:\\reports";
+  await page.locator("#folderPath").fill(folder);
+  await page.locator("#addSource").click();
+  await page.locator("#folderPath").fill("C:\\other");
+  await page.locator("#input").fill("Summarize");
+  assert.ok(await page.locator("#send").isDisabled());
+  assert.equal(
+    await page.locator("#parallelStart").innerText(),
+    "Составить план",
+  );
+  await page.locator("#parallelStart").click();
+  assert.deepEqual((await asked("parallel_start")).at(-1), {
+    text: "Summarize",
+    resources: [
+      { scope: "window", target },
+      { scope: "files", folder },
+    ],
+  });
+  await push({
+    ...opts,
+    parallel: [
+      {
+        key: "group",
+        name: "Plan",
+        task: "Summarize",
+        steps: 1,
+        workflow: [
+          { source: "Sales", task: "Read", state: "done", needs: [] },
+          { source: "Folder", task: "Save", state: "running", needs: [1] },
+        ],
+      },
+    ],
+  });
+  assert.equal(await page.locator("#planSteps li").count(), 2);
+  assert.match(
+    await page.locator("#planSteps").innerText(),
+    /Результаты шагов 1/,
+  );
+  await page.locator("#parallelJobs button").click();
+  assert.deepEqual((await asked("parallel_stop")).at(-1), { key: "group" });
+  await healthy();
+});
+
+test("local plan suggestions require review and skip duplicate titles", async () => {
+  const target = {
+    h: 11,
+    pid: 3,
+    name: "Draft · WINWORD",
+    monitor: "DISPLAY1",
+  };
+  const tab = { tab: 123, title: "Example", origin: "https://example.test" };
+  await page.evaluate(
+    ({ target, tab }) => {
+      answers.windows = [
+        target,
+        { ...target, h: 12, name: "Notes" },
+        { ...target, h: 13, name: "Notes" },
+        { ...target, h: 14, name: "Downloads" },
+      ];
+      answers.parallel_tabs = [tab];
+      answers.plan_folders = { downloads: "C:\\Downloads" };
+    },
+    { target, tab },
+  );
+  await push({ mode: "window", target });
+  await page
+    .locator("#input")
+    .fill('Сравни Word с Example и Notes в загрузках "C:\\Downloads"');
+  await page.locator("#suggestPlan").click();
+  const chips = page.locator("#planSources button");
+  assert.equal(await chips.count(), 3);
+  assert.deepEqual(await asked("parallel_start"), []);
+  await chips.nth(1).click();
+  await page.locator("#parallelStart").click();
+  assert.deepEqual((await asked("parallel_start")).at(-1).resources, [
+    { scope: "window", target },
+    { scope: "files", folder: "C:\\Downloads" },
+  ]);
+  await healthy();
+});
+test("saved plan rebinds live resources and waits for ambiguous slots", async () => {
+  const target = { h: 999, pid: 4, name: "Draft", monitor: "DISPLAY1" };
+  await page.evaluate((target) => {
+    answers.windows = [target];
+    answers.parallel_tabs = [1, 2].map((tab) => ({
+      tab,
+      title: "Example",
+      origin: "https://example.test",
+    }));
+    answers.plan_list = [
+      {
+        id: "saved",
+        task: "Review",
+        hints: [
+          { scope: "window", name: "Draft" },
+          {
+            scope: "chrome",
+            title: "Example",
+            name: "Example",
+            origin: "https://example.test",
+          },
+        ],
+      },
+    ];
+  }, target);
+  await push({ mode: "window", target });
+  await page.locator("#browsePlans").click();
+  await page.locator("#loadPlan").click();
+  assert.match(await page.locator("#planSources").innerText(), /#999/);
+  assert.ok(await page.locator("#parallelStart").isDisabled());
+  await page.locator("#scope").selectOption("chrome");
+  await page.locator("#tabChoice").selectOption("2");
+  await page.locator("#addSource").click();
+  await page.locator("#parallelStart").click();
+  const request = (await asked("parallel_start")).at(-1);
+  assert.equal(request.template, "saved");
+  assert.equal(request.resources[1].target.tab, 2);
+  await healthy();
+});
+
+async function setupCall(mode) {
+  await page.evaluate(() => {
+    window.answers.voice_outputs = ["CABLE Input"];
+    const ctx = new AudioContext();
+    const devices = new EventTarget();
+    window.outputList = [
+      { kind: "audiooutput", label: "CABLE Input", deviceId: "dedicated" },
+    ];
+    devices.enumerateDevices = async () => window.outputList;
+    devices.getUserMedia = async () => {
+      const stream = ctx.createMediaStreamDestination().stream;
+      window.localTrack = stream.getAudioTracks()[0];
+      Object.defineProperty(window.localTrack, "label", {
+        value: window.inputLabel || "Headset",
+      });
+      if (window.delay)
+        await new Promise((resolve) => (window.resumeMic = resolve));
+      return stream;
+    };
+    Object.defineProperty(navigator, "mediaDevices", { value: devices });
+    window.played = [];
+    HTMLMediaElement.prototype.setSinkId = async function (id) {
+      Object.defineProperty(this, "sinkId", { value: id });
+    };
+    HTMLMediaElement.prototype.play = async function () {
+      window.played.push(this.sinkId);
+    };
+  });
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#listCables").click();
+  await page.locator("#cables").selectOption("CABLE Input");
+  await page.locator("#callMode").selectOption(mode);
+  assert.equal(await page.evaluate(() => !!window.localTrack), false);
+}
+for (const mode of ["mic", "both"])
+  test("call microphone route and disconnection: " + mode, async () => {
+    await setupCall(mode);
+    await page.locator("#routeVoice").click();
+    await page.waitForFunction(() => window.played.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.played), ["dedicated"]);
+    assert.deepEqual(await asked("voice_offer"), []);
+    assert.deepEqual(await asked("voice_route"), [
+      mode === "mic"
+        ? { name: "CABLE Input", micOnly: true }
+        : { name: "CABLE Input" },
+    ]);
+    await page.evaluate(() =>
+      navigator.mediaDevices.dispatchEvent(new Event("devicechange")),
+    );
+    await page.waitForFunction(() => window.localTrack.readyState === "ended");
+    assert.deepEqual((await asked("voice_route")).at(-1), { name: "" });
+    await healthy();
+  });
+test("reject cable feedback and ambiguous sinks without local fallback", async () => {
+  await setupCall("both");
+  await page.evaluate(() => (window.inputLabel = "CABLE Output"));
+  await page.locator("#routeVoice").click();
+  await page.waitForFunction(() => window.localTrack?.readyState === "ended");
+  await page.evaluate(() => {
+    window.localTrack = null;
+    window.inputLabel = "Headset";
+    window.outputList.push({ ...window.outputList[0], deviceId: "duplicate" });
+  });
+  await page.locator("#routeVoice").click();
+  await page.waitForFunction(() => window.localTrack?.readyState === "ended");
+  assert.deepEqual(await page.evaluate(() => window.played), []);
+  assert.deepEqual(await asked("voice_route"), []);
+  await healthy();
+});
+test("emergency stop cancels a late microphone grant", async () => {
+  await setupCall("both");
+  await page.evaluate(() => (window.delay = true));
+  await page.locator("#routeVoice").click();
+  await page.waitForFunction(() => !!window.resumeMic);
+  await page.evaluate(() => window.push("voice_stop", null));
+  await page.evaluate(() => window.resumeMic());
+  await page.waitForFunction(() => window.localTrack.readyState === "ended");
+  assert.deepEqual(await page.evaluate(() => window.played), []);
+  assert.deepEqual(await asked("voice_route"), []);
+  await healthy();
+});
+
+test("call setup checks devices, tests the cable and passes voice gain", async () => {
+  await page.evaluate(() => {
+    window.answers.voice_outputs = ["CABLE Input"];
+    window.answers.cable_status = {
+      installed: true,
+      ready: true,
+      defaults: ["Mic", "Speakers"],
+    };
+    window.answers.cable_test = { active: 43 };
+  });
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#callGuide summary").click();
+  await page.waitForFunction(
+    () => !document.querySelector("#driverTest").disabled,
+  );
+  assert.ok(await page.locator("#driverInstall").isHidden());
+  await page.locator("#driverTest").click();
+  await page.waitForFunction(() =>
+    document.querySelector("#testResult").textContent.includes("43"),
+  );
+  assert.deepEqual(await asked("cable_test"), [{ consent: true }]);
+  await page.locator("#callApp").selectOption("Zoom");
+  assert.ok(await page.locator("#zoomSteps").isVisible());
+  await page.locator("#listCables").click();
+  await page.locator("#cables").selectOption("CABLE Input");
+  await page.locator("#voiceGain").fill("38");
+  await page.locator("#routeVoice").click();
+  assert.deepEqual(await asked("voice_route"), [
+    { name: "CABLE Input", gain: 38 },
+  ]);
+  assert.deepEqual(await asked("cable_install"), []);
+  await healthy();
+});
+test("optional driver requires a click and blocks tests pending reboot", async () => {
+  await page.evaluate(() => {
+    window.answers.cable_status = {
+      installed: false,
+      bundled: true,
+      defaults: ["Mic", "Speakers"],
+    };
+    window.answers.cable_install = {
+      installed: true,
+      bundled: true,
+      ready: true,
+      restart: true,
+      defaults: ["Mic", "Speakers"],
+    };
+  });
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#callGuide summary").click();
+  await page.locator("#driverInstall").waitFor();
+  assert.deepEqual(await asked("cable_install"), []);
+  await page.locator("#driverInstall").click();
+  await page.waitForFunction(() =>
+    document.querySelector("#driverInfo").textContent.includes("Restart"),
+  );
+  assert.ok(await page.locator("#driverTest").isDisabled());
+  assert.ok(await page.locator("#driverInstall").isHidden());
+  assert.deepEqual(await asked("cable_install"), [{ consent: true }]);
+  await healthy();
+});
+
+test("prevent microphone sharing when Windows defaults use the cable", async () => {
+  await setupCall("both");
+  await page.evaluate(() => {
+    document.querySelector("#cables").selectedOptions[0].value =
+      "CABLE Input (VB-Audio Virtual Cable)";
+    window.answers.cable_status = { ready: true, unsafeDefault: true };
+  });
+  await page.locator("#routeVoice").click();
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#routeState")
+      .textContent.includes("default microphone"),
+  );
+  assert.deepEqual(await asked("voice_route"), []);
+  assert.equal(await page.evaluate(() => !!window.localTrack), false);
+  await healthy();
+});
+
+test("pending step editor preserves identity and excludes running steps", async () => {
+  await push({
+    mode: "window",
+    parallel: [
+      {
+        key: "shared",
+        steps: 0,
+        name: "Plan",
+        task: "Read",
+        revision: 4,
+        workflow: [
+          { source: "One", task: "Reading", state: "running", needs: [] },
+          { source: "Two", task: "Draft", state: "waiting", needs: [1] },
+        ],
+      },
+    ],
+  });
+  assert.equal(await page.locator("#planSteps button").count(), 1);
+  await page.locator("#planSteps button").click();
+  assert.equal(await page.locator("#stepInstruction").inputValue(), "Draft");
+  await page.locator("#stepInstruction").fill("Write DOCX");
+  await page.locator("#saveStep").click();
+  assert.deepEqual(await asked("edit_plan"), [
+    { op: "hold", key: "shared", revision: 4, step: 2 },
+    { op: "edit", key: "shared", revision: 4, step: 2, text: "Write DOCX" },
+  ]);
+  await page.locator("#planSteps button").click();
+  await page.locator("#removeStep").click();
+  assert.equal((await asked("edit_plan")).at(-1).op, "remove");
+  await healthy();
+});
+test("screen and speakers require independent explicit choices", async () => {
+  const app = { h: 39, pid: 44, name: "Demo", monitor: "1" };
+  await page.evaluate((t) => {
+    answers.windows = [t];
+  }, app);
+  await page.locator("#settings").click();
+  await page.locator("[data-section=voice]").click();
+  await page.locator("#outputMode").selectOption("all");
+  await page.locator("#sceneWindow").selectOption("0");
+  assert.ok(await page.locator("#outputStart").isDisabled());
+  await page.locator("#speakerLabels").check();
+  await page.locator("#sceneShare").check();
+  await page.locator("#outputStart").click();
+  const [request] = await asked("output_start");
+  assert.deepEqual(request.screen, app);
+  assert.ok(
+    request.model && request.speakers && request.shareScreen && request.system,
+  );
+  await healthy();
+});
+test("clear answer keeps the previous message", async () => {
+  await page.evaluate(() => {
+    push("result", { text: "First", state: "done" });
+    push("result", { text: "Second", state: "done" });
+    push("clear_answer", null);
+  });
+  assert.equal(await page.locator("#log .entry.done").count(), 1);
+  assert.equal(await page.locator("#latest").evaluate((e) => e.hidden), true);
+  assert.match(await page.locator("#log .entry.done").textContent(), /First/);
+  await healthy();
+});

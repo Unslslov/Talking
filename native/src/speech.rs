@@ -1,6 +1,8 @@
 //! Speech recognition inside Talking: GigaAM on ONNX Runtime. One set of files
 //! writes text while the user speaks and reads the whole phrase once it ends.
 use super::*;
+#[path = "speakers.rs"]
+pub(crate) mod speakers;
 use ort::{
     environment::Environment,
     ep,
